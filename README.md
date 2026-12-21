@@ -4,7 +4,17 @@
 
 **[Скачать VDI 0.6.0 для VirtualBox](dist/ApertumOS-0.6.0-vdi.zip)** · [Контрольные суммы](dist/SHA256SUMS) · [SDK и формат пакетов](SDK.md)
 
-![Диспетчер задач Horizon с двумя запущенными программами](docs/tasks.png)
+## Рабочий стол Horizon
+
+[![Рабочий стол Apertum OS 0.6.0 с меню запуска и окном «Обзор»](docs/horizon-menu.png)](docs/horizon-menu.png)
+
+Снимки сделаны в VirtualBox. Нажмите на любой кадр, чтобы открыть его в разрешении 1920 × 1080.
+
+| Paint и галерея | Файлы и калькулятор |
+| :---: | :---: |
+| [![Рисунок горного пейзажа в Paint и сохранённый Paint-1.bmp в галерее](docs/horizon-art.png)](docs/horizon-art.png) | [![Файлы на диске и история вычислений на фоне «Сияние»](docs/horizon-files.png)](docs/horizon-files.png) |
+| **Оформление рабочего стола** | **Сеть и пакеты** |
+| [![Палитра «Сирень», фон «Лагуна» и контекстное меню](docs/horizon-style.png)](docs/horizon-style.png) | [![Проверка интернета и каталог пакетов в терминале](docs/horizon-network.png)](docs/horizon-network.png) |
 
 ## Экран и автоматический запуск 0.6.0
 
