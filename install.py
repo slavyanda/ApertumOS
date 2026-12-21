@@ -1,7 +1,7 @@
 """Offline installer and updater for a dedicated VirtualBox VM."""
 import sys,subprocess,tempfile
 from pathlib import Path
-from disk import format_disk,upgrade,DATA,uuid4
+from disk import expand,format_disk,upgrade,DATA,uuid4
 tool=Path(r'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe')
 def run(*a):
     return subprocess.check_output([str(tool),*map(str,a)],encoding='utf8')
@@ -33,9 +33,13 @@ def install(vm,initial=False,paths=(),import_only=False):
             run('clonemedium','disk',old,snapshot,'--format','RAW')
             raw=bytearray(snapshot.read_bytes())
         print('Rollback VDI:',old)
-    before=raw[DATA*512:]
+    if import_only and len(raw)==64*1024**2:
+        raise RuntimeError("Update to Horizon 0.6.0 before importing")
+    raw=expand(raw)
+    before=memoryview(raw)[DATA*512:].tobytes()
     upgrade(raw,esp if esp is not None else raw[2048*512:10240*512])
-    if raw[DATA*512:]!=before: raise RuntimeError('Data partition changed')
+    if memoryview(raw)[DATA*512:]!=before: raise RuntimeError('Data partition changed')
+    del before
     if paths:
         from inbox import stage
         stage(raw,paths)

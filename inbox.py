@@ -1,10 +1,25 @@
 from pathlib import Path
 import zlib,struct,secrets,re
 from disk import DATA
+def image_copy(path):
+    # Conversion takes place on the host. Never modify the source.
+    from io import BytesIO
+    from PIL import Image,ImageOps
+    with Image.open(path) as src:
+        src=ImageOps.exif_transpose(src)
+        src.thumbnail((464,276),Image.Resampling.LANCZOS)
+        rgba=src.convert("RGBA")
+        bg=Image.new("RGB",src.size,"white")
+        bg.paste(rgba,mask=rgba.getchannel("A"))
+        out=BytesIO()
+        bg.quantize(256).save(out,"BMP")
+        return out.getvalue()
+
 def stage(raw,paths):
     if not paths:return
     if len(paths)>16:raise ValueError("Maximum 16 files")
     base=(DATA+2304)*512
+    large=False
     table=bytearray(512)
     struct.pack_into('<III',table,0,0x31504f44,secrets.randbelow(0xfffffffe)+1,len(paths))
     seen=set()
@@ -20,18 +35,33 @@ def stage(raw,paths):
             struct.pack_into('<I',data,8,crc)
         else:
             key=path.name
-            if len(data)>32704 or not re.fullmatch('[a-zA-Z0-9._-]{1,39}',key):raise ValueError("Expected ASCII filename and <=32704 bytes")
+            if path.suffix.lower() in (".png",".jpg",".jpeg",".webp") or (path.suffix.lower()==".bmp" and len(data)>131071):
+                data=image_copy(path)
+                key=path.stem+".bmp"
+                print("Imported as",key)
+            if len(key.encode())>255 or not re.fullmatch(r'[ -~А-Яа-яЁё]+',key) or key.strip()!=key:
+                raise ValueError("Invalid UTF-8 name or name too long")
+            header=64 if len(key.encode())<=39 else 272
+            if len(data)>131071:raise ValueError("File too large for AFS3")
             kind=5
             if path.suffix.lower()=='.txt':
                 s=data.decode('utf-8-sig').replace('\r\n','\n')
-                if any(c!='\n' and not(' '<=c<='~' or 'А'<=c<='я') for c in s):raise ValueError('Unsupported text characters')
+                if any(c!='\n' and not(' '<=c<='~' or 'А'<=c<='я' or c in 'Ёё') for c in s):raise ValueError('Unsupported text characters')
                 data=s.encode('utf-8')
                 kind=1
-            data=struct.pack('<4I40s8x',0x314c4946,len(data),zlib.crc32(data),kind,key.encode('ascii'))+data
+            data=struct.pack('<4I',0x314c4946 if header==64 else 0x324c4946,len(data),zlib.crc32(data),kind)+key.encode().ljust(header-16,b'\0')+data
         if key in seen:raise ValueError("Duplicate name")
         seen.add(key)
-        offset=base+512+i*32768
-        raw[offset:offset+32768]=data.ljust(32768,b'\0')
+        # Small payloads keep the compact layout. Large payloads use the
+        # reserved tail after the last AFS3 data bank.
+        if len(data)>32768:
+            if len(raw)!=256*1024**2:raise ValueError("Requires AFS3")
+            offset=(DATA+5120+768*512+i*257)*512
+            large=True
+        else:
+            offset=base+512+i*32768
+        raw[offset:offset+len(data)]=data
         struct.pack_into('<I',table,12+4*i,len(data))
+    if large:struct.pack_into('<I',table,0,0x32504f44)
     struct.pack_into('<I',table,508,zlib.crc32(table[:508]))
     raw[base:base+512]=table

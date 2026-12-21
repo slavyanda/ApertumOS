@@ -1,4 +1,4 @@
-// AFS2: mirrored metadata plus two 64 KiB extents per inode.
+// AFS3: mirrored metadata plus two 128 KiB extents per inode.
 // Write data to the inactive extent first. Commit the new index last.
 enum {
   ROOT = COUNT,
@@ -10,36 +10,65 @@ enum {
   APP,
   BIN,
   META = BASE + 4096,
-  STORE = BASE + 4352,
+  STORE = BASE + 5120,
   DROP = BASE + 2304
 };
 typedef struct {
-  char name[40];
+  char name[256];
   U parent, type, size, bank, crc, flags;
 } Node;
 typedef struct {
   U magic, gen, current, theme, speed, ru, batch, crc;
-  B pad[480];
+  B palette, background, solid, still, pad[476];
   Node node[COUNT];
 } Index;
-_Static_assert(sizeof(Index) == 33 * 512, "index");
+_Static_assert(sizeof(Index) == 421 * 512, "index");
+_Static_assert(STORE + COUNT * 512 < SECTORS - 34, "data bounds");
 static Index fs, lastFs, testFs;
 #define nodes fs.node
+static int trashView;
 static int cwd = ROOT, selection, focusList[COUNT], items;
 static B changed[COUNT];
+// Recycled roots keep their parent. Their descendants stay linked and hidden.
+static int under(int i, int root) {
+  while (i != ROOT) {
+    if (i == root)
+      return 1;
+    i = nodes[i].parent;
+  }
+  return 0;
+}
+static int hidden(int i) {
+  while (i != ROOT) {
+    if (nodes[i].flags)
+      return 1;
+    i = nodes[i].parent;
+  }
+  return 0;
+}
 static int idByName(int dir, char *s) {
   for (int i = 0; i < COUNT; i++)
-    if (nodes[i].type && nodes[i].parent == dir && eq(nodes[i].name, s))
+    if (nodes[i].type && !nodes[i].flags && nodes[i].parent == dir &&
+        eq(nodes[i].name, s))
       return i;
   return -1;
 }
 static int legal(char *s) {
   int n = length(s);
-  if (!n || n > 39 || eq(s, ".") || eq(s, ".."))
+  if (!n || n > 255 || *s == ' ' || s[n - 1] == ' ' || eq(s, ".") ||
+      eq(s, ".."))
     return 0;
-  for (; *s; s++)
-    if (*s < 33 || *s > 126 || *s == '/')
-      return 0;
+  while (*s) {
+    B c = *s++;
+    if (c >= 32 && c <= 126 && c != '/')
+      continue;
+    B d = *s++;
+    if (c == 208 && (d == 129 || (d >= 144 && d <= 191)))
+      continue;
+    if (c == 209 && ((d >= 128 && d <= 143) || d == 145))
+      continue;
+    return 0;
+  }
   return 1;
 }
 static int create(int dir, char *name, int type) {
@@ -63,12 +92,48 @@ static void erase(int i) {
 static void listDir() {
   items = 0;
   for (int i = 0; i < COUNT; i++)
-    if (nodes[i].type && nodes[i].parent == cwd)
+    if (nodes[i].type &&
+        (trashView ? nodes[i].flags
+                   : (!nodes[i].flags && nodes[i].parent == cwd)))
       focusList[items++] = i;
   selection = clamp(selection, 0, max(0, items - 1));
   page = selection / 8;
 }
-static int extent(int i, int bank) { return STORE + (i * 2 + bank) * 128; }
+static int recycle(int i) {
+  if (i <= 0 || i >= INBOX || !nodes[i].type || nodes[i].type == APP ||
+      hidden(i) || under(cwd, i))
+    return 0;
+  if (under(file, i)) {
+    file = 0;
+    pos = 0;
+  }
+  nodes[i].flags = 1;
+  return 1;
+}
+static int restore(int i) {
+  if (i <= 0 || i >= INBOX || !nodes[i].flags)
+    return 0;
+  int parent = nodes[i].parent;
+  if (hidden(parent) || idByName(parent, nodes[i].name) >= 0)
+    return 0;
+  nodes[i].flags = 0;
+  return 1;
+}
+static void purge(int i) {
+  if (i <= 0 || i >= INBOX || !nodes[i].flags)
+    return;
+  // Items recycled independently must survive purging their former parent.
+  for (int j = 1; j < INBOX; j++)
+    if (j != i && nodes[j].flags && under(j, i))
+      nodes[j].parent = ROOT;
+  B remove[COUNT];
+  for (int j = 0; j < COUNT; j++)
+    remove[j] = nodes[j].type && under(j, i);
+  for (int j = 1; j < INBOX; j++)
+    if (remove[j])
+      erase(j);
+}
+static int extent(int i, int bank) { return STORE + (i * 2 + bank) * 256; }
 static U indexCrc(Index *s) {
   U old = s->crc;
   s->crc = 0;
@@ -77,23 +142,26 @@ static U indexCrc(Index *s) {
   return c;
 }
 static int readIndex(int which) {
-  if (!transfer(META + 64 * which, &testFs, 33, 0))
+  if (!transfer(META + 512 * which, &testFs, 421, 0))
     return -1;
   if (!testFs.magic && !testFs.gen && !testFs.crc)
     return 0;
-  if (testFs.magic != 0x32534641 || indexCrc(&testFs) != testFs.crc ||
+  if (testFs.magic != 0x33534641 || indexCrc(&testFs) != testFs.crc ||
       testFs.theme > 2 || testFs.speed < 1 || testFs.speed > 2 ||
       testFs.ru > 1 || testFs.current >= COUNT)
     return -1;
   Node *t = testFs.node;
-  if (t[0].type != TXT || t[testFs.current].type != TXT ||
-      t[INBOX].type != DIR || t[APPS].type != DIR)
+  if (t[0].parent != ROOT || t[INBOX].parent != ROOT ||
+      t[APPS].parent != ROOT || t[0].type != TXT ||
+      t[testFs.current].type != TXT || t[INBOX].type != DIR ||
+      t[APPS].type != DIR)
     return -1;
   for (int i = 0; i < COUNT; i++)
     if (t[i].type) {
       Node a = t[i];
-      if (a.type > BIN || a.name[39] || !legal(a.name) || a.size >= CAP ||
-          a.bank > 1 || a.parent > ROOT)
+      if (a.type > BIN || a.name[255] || a.flags > 1 ||
+          (a.flags && (!i || i >= INBOX || a.type == APP)) || !legal(a.name) ||
+          a.size >= CAP || a.bank > 1 || a.parent > ROOT)
         return -1;
       int p = a.parent;
       for (int j = 0; p != ROOT; j++) {
@@ -130,6 +198,10 @@ static int syncVolume() {
   if (!mounted)
     return 0;
   fs.theme = theme;
+  fs.palette = palette;
+  fs.background = background;
+  fs.solid = solid;
+  fs.still = still;
   fs.speed = speed;
   fs.ru = ru;
   fs.current = file;
@@ -152,12 +224,12 @@ static int syncVolume() {
     ioError = 0;
     return 1;
   }
-  fs.magic = 0x32534641;
+  fs.magic = 0x33534641;
   fs.gen = generation + 1;
   fs.crc = indexCrc(&fs);
   int next = slot == 0 ? 1 : 0;
-  if (!transfer(META + 64 * next + 1, fs.node, 32, 1) ||
-      !transfer(META + 64 * next, &fs, 1, 1)) {
+  if (!transfer(META + 512 * next + 1, fs.node, 420, 1) ||
+      !transfer(META + 512 * next, &fs, 1, 1)) {
     ioError = 1;
     return 0;
   }
@@ -188,9 +260,13 @@ static void loadVolume() {
     recovered = a < 0 || b < 0;
     generation = fs.gen;
     theme = fs.theme;
+    palette = fs.palette % 3;
+    background = fs.background % 3;
+    solid = fs.solid & 1;
+    still = fs.still & 1;
     speed = fs.speed;
     ru = fs.ru;
-    file = fs.current;
+    file = hidden(fs.current) ? 0 : fs.current;
   } else {
     if (a || b) {
       ioError = 1;
@@ -221,10 +297,10 @@ static int resolve(char *path) {
       path++;
       continue;
     }
-    char part[40];
+    char part[256];
     int j = 0;
     while (*path && *path != '/') {
-      if (j == 39)
+      if (j == 255)
         return -1;
       part[j++] = *path++;
     }
@@ -244,6 +320,7 @@ static int directory(int d) {
   return d == ROOT || (d >= 0 && d < COUNT && nodes[d].type == DIR);
 }
 static void enterDir(int d) {
+  trashView = 0;
   cwd = d;
   selection = 0;
   listDir();
@@ -257,6 +334,16 @@ static char *word(char **p) {
   while (**p == ' ')
     (*p)++;
   char *s = *p;
+  if (**p == '"') {
+    s = ++(*p);
+    while (**p && **p != '"')
+      (*p)++;
+    if (**p)
+      *(*p)++ = 0;
+    while (**p == ' ')
+      (*p)++;
+    return s;
+  }
   while (**p && **p != ' ')
     (*p)++;
   if (**p)
@@ -282,10 +369,10 @@ static void fullPath(int d) {
     ids[n++] = d;
     d = nodes[d].parent;
   }
-  char path[61] = "/";
+  char path[260] = "/";
   while (n) {
     char *s = nodes[ids[--n]].name;
-    if (length(path) + length(s) > 58) {
+    if (length(path) + length(s) > 257) {
       logline(path);
       path[0] = 0;
     }
@@ -303,8 +390,8 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
   }
   if (eq(cmd, "ls") && directory(i)) {
     for (int j = 0; j < COUNT; j++)
-      if (nodes[j].type && nodes[j].parent == i) {
-        char row[48];
+      if (nodes[j].type && !nodes[j].flags && nodes[j].parent == i) {
+        char row[260];
         copy(row, nodes[j].type == DIR ? "[D] " : "    ");
         copy(row + 4, nodes[j].name);
         logline(row);
@@ -350,14 +437,8 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
     if (!*a || i <= 0 || i >= INBOX || i == cwd || nodes[i].type == APP ||
         ((nodes[i].type == DIR) != eq(cmd, "rmdir")))
       goto fail;
-    for (int j = 0; j < COUNT; j++)
-      if (nodes[j].type && nodes[j].parent == i)
-        goto fail;
-    if (file == i) {
-      file = 0;
-      pos = 0;
-    }
-    erase(i);
+    if (!recycle(i))
+      goto fail;
   } else if (eq(cmd, "cp") || eq(cmd, "mv") || eq(cmd, "ren")) {
     if (i < 0 || i >= INBOX || !*a || nodes[i].type == APP)
       goto fail;

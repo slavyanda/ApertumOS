@@ -1,18 +1,21 @@
 from pathlib import Path
+import build_tls
+build_tls.prepare()
 import struct, subprocess, sys, ziglang
 from PIL import Image,ImageFont,ImageDraw
 z=str(Path(ziglang.__file__).parent/'zig.exe')
-font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15)
 with open('font.h','w') as f:
- print('static const unsigned char glyph[320][180]={',file=f)
- for i in range(320):
-  im=Image.new('L',(10,18))
-  ImageDraw.Draw(im).text((0,0),chr(i if i<256 else i+784),fill=255,font=font)
-  print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
- print('};',file=f)
+ for scale in (1,2,3):
+  font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15*scale)
+  print(f'static const unsigned char glyph{scale}[322][{180*scale*scale}]={{',file=f)
+  for i in range(322):
+   im=Image.new('L',(10*scale,18*scale))
+   ImageDraw.Draw(im).text((0,0),chr(1025 if i==320 else i if i<256 else i+784),fill=255,font=font)
+   print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
+  print('};',file=f)
 def run(*a): subprocess.run([z,*a],check=True)
-run('cc','-target','x86_64-windows-gnu','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
-run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj')
+run('cc','-target','x86_64-windows-gnu','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
+run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib')
 app=Path('BOOTX64.EFI').read_bytes()
 # FAT16, 2 FATs, 32 root sectors
 b=bytearray(8192*512)

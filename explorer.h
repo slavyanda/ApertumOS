@@ -1,8 +1,9 @@
 static int form, formIndex;
-static char typed[40];
+static char typed[256];
+static int nameRu, namePos;
 static void prompt(int action) {
   notice = "";
-  if (cwd == APPS || (action == 1 && cwd == INBOX))
+  if (trashView ? action != 4 : (cwd == APPS || (action == 1 && cwd == INBOX)))
     return;
   if (action != 1 && !items)
     return;
@@ -13,20 +14,21 @@ static void prompt(int action) {
   typed[0] = 0;
   if (action != 1)
     copy(typed, nodes[formIndex].name);
+  namePos = length(typed);
 }
 static void formKey(int k, char c) {
-  if (k == 1) {
+  if (k == 1 || form == 5) {
     form = 0;
     return;
   }
-  if (form != 3) {
-    int n = length(typed);
-    if (k == 14 && n)
-      typed[n - 1] = 0;
-    if (c > 32 && c != '/' && n < 39) {
-      typed[n] = c;
-      typed[n + 1] = 0;
-    }
+  if (form <= 2) {
+    if (k == 65)
+      nameRu ^= 1;
+    if (c && length(typed) + (nameRu ? 2 : 1) > 255)
+      notice = "Лимит имени 255 байт";
+    else if (c || k == 14 || k == 83)
+      notice = "";
+    edit(typed, &namePos, sizeof typed, k, c, nameRu);
   }
   if (k != 28)
     return;
@@ -35,8 +37,14 @@ static void formKey(int k, char c) {
       notice = "Проверьте имя и свободное место";
       return;
     }
+  } else if (form == 4) {
+    if (trashView && formIndex > 0 && formIndex < INBOX &&
+        nodes[formIndex].flags) {
+      purge(formIndex);
+      notice = "Удалено навсегда";
+    }
   } else if (formIndex <= 0 || formIndex >= INBOX || !nodes[formIndex].type ||
-             nodes[formIndex].parent != cwd) {
+             nodes[formIndex].flags || nodes[formIndex].parent != cwd) {
     form = 0;
     return;
   } else if (form == 2) {
@@ -47,22 +55,14 @@ static void formKey(int k, char c) {
     }
     copy(nodes[formIndex].name, typed);
   } else {
-    for (int i = 0; i < COUNT; i++)
-      if (nodes[i].type && nodes[i].parent == formIndex) {
-        notice = "Сначала очистите папку";
-        return;
-      }
-    if (file == formIndex) {
-      file = 0;
-      pos = 0;
-    }
-    erase(formIndex);
+    if (recycle(formIndex))
+      notice = "Перемещено в корзину";
   }
   form = 0;
   listDir();
 }
 static void newfile() {
-  if (cwd == APPS || cwd == INBOX)
+  if (trashView || cwd == APPS || cwd == INBOX)
     enterDir(ROOT);
   char name[40] = "note-";
   int j = -1;
@@ -85,13 +85,20 @@ static void activateEntry() {
     return;
   int i = focusList[selection];
   notice = "";
+  if (trashView) {
+    notice = restore(i) ? "Восстановлено"
+                        : "Имя занято или родительская папка в корзине";
+    listDir();
+    return;
+  }
   if (nodes[i].type == DIR)
     enterDir(i);
   else if (nodes[i].type == TXT)
     openText(i);
-  else if (nodes[i].type == BIN)
-    notice = "Двоичный файл";
-  else if (okPkg(i))
+  else if (nodes[i].type == BIN) {
+    if (!showImage(i))
+      notice = "Формат не поддерживается";
+  } else if (okPkg(i))
     pkgView = i;
   else
     notice = "Ошибка пакета";
@@ -131,6 +138,23 @@ static void fileKey(int k, char c) {
     return;
   }
   notice = "";
+  if (c == 'i' && items) {
+    form = 5;
+    formIndex = focusList[selection];
+    return;
+  }
+  if (c == 'b' || (trashView && k == 14)) {
+    trashView ^= 1;
+    selection = 0;
+    listDir();
+    return;
+  }
+  if (trashView && k == 83) {
+    prompt(4);
+    return;
+  }
+  if (trashView && c)
+    return;
   if (c == 'm')
     prompt(1);
   if (c == 'r')
@@ -149,6 +173,10 @@ static void fileKey(int k, char c) {
     activateEntry();
 }
 static void fileClick(int x, int y) {
+  if (form == 5) {
+    form = 0;
+    return;
+  }
   if (form) {
     if (hit(x, y + 187, 180, 34))
       formKey(28, 0);
@@ -165,7 +193,14 @@ static void fileClick(int x, int y) {
       packageAction(83);
     return;
   }
-  if (hit(x + 160, y, 88, 34))
+  if (hit(x + 256, y, 96, 34))
+    fileKey(0, 'b');
+  else if (trashView && hit(x + 74, y, 174, 34)) {
+    if (hit(x + 74, y, 84, 34))
+      fileKey(28, 0);
+    else if (hit(x + 160, y, 88, 34))
+      fileKey(83, 0);
+  } else if (hit(x + 160, y, 88, 34))
     prompt(1);
   else if (hit(x, y, 66, 34))
     fileKey(14, 0);
@@ -179,18 +214,60 @@ static void fileClick(int x, int y) {
     for (int i = 0; i < 8 && page * 8 + i < items; i++)
       if (hit(x, y + 52 + i * 36, 570, 34)) {
         selection = page * 8 + i;
-        activateEntry();
+        if (!trashView)
+          activateEntry();
         return;
       }
 }
 static void explorer(int x, int y) {
+  if (form == 5) {
+    Node *node = &nodes[formIndex];
+    txt(x, y, mint, trashView ? "Корзина   /   Свойства" : "Свойства");
+    card(x, y + 36, 570, 146, ink);
+    char *s = node->name;
+    for (int row = 0; *s && row < 5; row++) {
+      char part[121];
+      int n = 0;
+      for (int col = 0; col < 60 && s[n]; col++)
+        n = step(s, n);
+      memcpy(part, s, n);
+      part[n] = 0;
+      txt(x + 14, y + 47 + row * 25, white, part);
+      s += n;
+    }
+    txt(x, y + 200, muted, "Папка");
+    txt(x + 100, y + 200, white,
+        node->parent == ROOT ? "/" : clipName(nodes[node->parent].name, 49));
+    txt(x, y + 233, muted, "Имя");
+    txt(txt(x + 100, y + 233, white, num(length(node->name))), y + 233, muted,
+        " байт UTF-8");
+    txt(x, y + 266, muted, "Размер");
+    if (node->type == DIR)
+      txt(x + 100, y + 266, white, "Папка");
+    else
+      txt(txt(x + 100, y + 266, white, num(node->size)), y + 266, muted,
+          " байт");
+    button(x, y + 304, 170, "Esc   Назад", 1);
+    return;
+  }
   if (form) {
     txt(x, y + 25, mint,
         form == 1   ? "Новая папка"
         : form == 2 ? "Переименование"
-                    : "Удалить без корзины?");
+        : form == 3 ? "Переместить в корзину?"
+                    : "Удалить навсегда со всем содержимым?");
+    if (form <= 2) {
+      txt(x + 305, y + 25, mint, nameRu ? "F7   RU" : "F7   EN");
+      txt(txt(x + 440, y + 25, muted, num(length(typed))), y + 25, muted,
+          " / 255 Б");
+    }
     card(x, y + 80, 555, 44, ink);
-    txt(x + 10, y + 92, white, typed);
+    int start = tailStart(typed, namePos, 54), col = 0;
+    for (int i = start; i < namePos; i = step(typed, i))
+      col++;
+    txt(x + 10, y + 92, white, clipName(typed + start, 58));
+    if (form <= 2)
+      box(x + 10 + col * 9, y + 92, 2, 18, mint);
     txt(x, y + 141, muted, notice);
     button(x, y + 187, 180, "Enter   ОК", 1);
     button(x + 205, y + 187, 160, "Esc   Отмена", 0);
@@ -220,20 +297,21 @@ static void explorer(int x, int y) {
     return;
   }
   button(x, y, 66, "..", 0);
-  button(x + 74, y, 84, "+ Файл", 1);
-  button(x + 160, y, 88, "+ Папка", 0);
-  char label[18] = {0};
-  if (cwd != ROOT)
-    memcpy(label, nodes[cwd].name, 17);
-  txt(x + 256, y + 8, mint, cwd == ROOT ? "/" : label);
+  button(x + 74, y, 84, trashView ? "Вернуть" : "+ Файл", 1);
+  button(x + 160, y, 88, trashView ? "Удалить" : "+ Папка", 0);
+  button(x + 256, y, 96, trashView ? "Назад" : "Корзина", trashView);
+  txt(x + 362, y + 8, mint,
+      trashView     ? num(items)
+      : cwd == ROOT ? "/"
+                    : clipName(nodes[cwd].name, 6));
   button(x + 420, y, 70, "<", 0);
   button(x + 500, y, 70, ">", 0);
   if (!items)
-    txt(x, y + 80, muted, "Папка пуста");
+    txt(x, y + 80, muted, trashView ? "Корзина пуста" : "Папка пуста");
   for (int i = 0; i < 8 && page * 8 + i < items; i++) {
     int row = page * 8 + i, j = focusList[row], v = y + 52 + i * 36;
     Node *t = nodes + j;
-    button(x, v, 570, t->name, row == selection);
+    button(x, v, 570, clipName(t->name, 43), row == selection);
     txt(x + 416, v + 8, row == selection ? ink : white,
         t->type == DIR   ? "Папка"
         : t->type == PKG ? "Пакет"

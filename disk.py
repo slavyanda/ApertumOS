@@ -2,7 +2,7 @@
 from pathlib import Path
 from uuid import UUID,uuid4
 import zlib,struct,sys
-SECTORS=131072
+SECTORS=524288
 ESP=2048
 DATA=12288
 MARK=b'APERTUM-VOLUME43'
@@ -24,6 +24,48 @@ def format_disk():
         raw[512*base:512*base+len(parts)]=parts
     raw[512*DATA:512*DATA+16]=MARK
     return raw
+def expand(raw):
+    """Build AFS3 on a separate disk, preserving both valid AFS2 generations."""
+    if len(raw)==512*SECTORS:return raw
+    if (len(raw)!=512*131072 or raw[512:520]!=b'EFI PART' or raw[1152:1168]!=kind
+        or struct.unpack_from('<QQ',raw,1184)!=(DATA,131072-34)
+        or raw[DATA*512:DATA*512+16]!=MARK):
+        raise ValueError('Not a 64 MiB Apertum volume')
+    new=format_disk()
+    new[DATA*512:(DATA+4096)*512]=raw[DATA*512:(DATA+4096)*512]
+    def remap(i):
+        return {254:766,255:767,256:768}.get(i,i)
+    valid=used=0
+    for slot in range(2):
+        start=(DATA+4096+64*slot)*512
+        old=raw[start:start+33*512]
+        if not any(old):continue
+        used+=1
+        magic,gen,current,theme,speed,ru,batch,crc=struct.unpack_from('<8I',old)
+        struct.pack_into('<I',old,28,0)
+        if magic!=0x32534641 or zlib.crc32(old)!=crc:continue
+        idx=bytearray(421*512)
+        idx[:512]=old[:512]
+        struct.pack_into('<III',idx,0,0x33534641,gen,remap(current))
+        for i in range(256):
+            name,parent,typ,n,bank,check,_=struct.unpack_from('<40s6I',old,512+i*64)
+            if not typ:continue
+            if bank>1 or n>=65536 or parent>256 or typ>5 or name[-1]:break
+            j=remap(i)
+            off=(DATA+4352+(2*i+bank)*128)*512
+            data=raw[off:off+n]
+            if zlib.crc32(data)!=check:break
+            dst=(DATA+5120+(2*j+bank)*256)*512
+            new[dst:dst+n]=data
+            struct.pack_into('<256s6I',idx,512+280*j,name.split(b'\0')[0],remap(parent),typ,n,bank,check,0)
+        else:
+            struct.pack_into('<I',idx,28,zlib.crc32(idx))
+            dst=(DATA+4096+512*slot)*512
+            new[dst:dst+len(idx)]=idx
+            valid+=1
+    if used and not valid:raise ValueError('No valid AFS2 generation')
+    return new
+
 def upgrade(raw,esp):
     if (len(raw)!=512*SECTORS or raw[512:520]!=b'EFI PART' or
         raw[1152:1168]!=kind or raw[512*DATA:512*DATA+16]!=MARK or
@@ -36,4 +78,4 @@ def upgrade(raw,esp):
     return raw
 if __name__=='__main__':
     raw=bytearray(Path(sys.argv[1]).read_bytes()) if len(sys.argv)>1 else format_disk()
-    Path('Horizon.raw').write_bytes(upgrade(raw,Path('esp.img').read_bytes()))
+    Path('Horizon.raw').write_bytes(upgrade(expand(raw),Path('esp.img').read_bytes()))

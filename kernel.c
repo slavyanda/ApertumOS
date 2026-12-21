@@ -1,4 +1,5 @@
 #include "font.h"
+int _fltused = 0;
 typedef unsigned char B;
 typedef unsigned int U;
 typedef unsigned long long L;
@@ -13,6 +14,30 @@ void *memcpy(void *p, const void *s, L n) {
   const B *r = s;
   while (n--)
     *q++ = *r++;
+  return p;
+}
+L strlen(const char *s) {
+  L n = 0;
+  while (s[n])
+    n++;
+  return n;
+}
+int memcmp(const void *p, const void *q, L n) {
+  const B *a = p, *b = q;
+  for (L i = 0; i < n; i++)
+    if (a[i] != b[i])
+      return a[i] - b[i];
+  return 0;
+}
+void *memmove(void *p, const void *q, L n) {
+  B *a = p;
+  const B *b = q;
+  if ((L)a < (L)b)
+    return memcpy(p, q, n);
+  while (n) {
+    n--;
+    a[n] = b[n];
+  }
   return p;
 }
 typedef L (*Fn)(void *, ...);
@@ -46,28 +71,14 @@ static inline B in(U port) {
 typedef void (*Reset)(U, L, L, void *);
 #include "acpi.h"
 static Reset resetSystem;
+#include "display.h"
 L boot(void *image, void *table) {
   powerInit(table);
   resetSystem = *(Reset *)(*(B **)((B *)table + 88) + 104);
   Fn *bs = *(Fn **)((B *)table + 96);
 
-  U id[] = {0x9042a9de, 0x4a3823dc, 0xde7afb96, 0x6a5180d0};
-  GOP *g = 0;
-  if (bs[40](id, 0, &g))
+  if (!displayInit(bs, table))
     return 3;
-  for (U j = 0; j < g->m->count; j++) {
-    Info *i;
-    L len;
-    if (!g->query(g, j, &len, &i) && i->w == 1024 && i->h == 768 &&
-        i->format < 2 && !g->set(g, j))
-      break;
-  }
-  Info *i = g->m->i;
-  if (i->w < 1024 || i->h < 768 || i->format > 1)
-    return 3;
-  pitch = i->pitch;
-  swapRGB = !i->format;
-  video = g->m->fb + (i->h - 768) / 2 * pitch + (i->w - 1024) / 2;
   for (int k = 0; k < 4; k++) {
     L len = sizeof map, key, step;
     U ver;
@@ -130,6 +141,13 @@ static void ps2() {
   send(246);
   readps();
   ctl(212);
+  send(243);
+  if (readps() == 250) {
+    ctl(212);
+    send(200);
+    readps();
+  }
+  ctl(212);
   send(244);
   readps();
 }
@@ -143,9 +161,12 @@ static void kernel() {
   ps2();
   init();
   timer_init();
+  if (ethernetInit())
+    startDhcp();
   int idx = 0, last = -1, dirty = 1;
   B p[3];
   for (;;) {
+    int ox = mx, oy = my, commit = 0;
     for (int n = 0; n < 128; n++) {
       int s = in(100);
       if (!(s & 1))
@@ -157,11 +178,15 @@ static void kernel() {
         p[idx++] = a;
         if (idx == 3) {
           idx = 0;
-          mouse((signed char)p[1], -(signed char)p[2], p[0] & 1);
-          dirty = 1;
+          int buttons = p[0] & 3;
+          commit |= buttons != held;
+          mouse(p[1] - ((p[0] & 16) ? 256 : 0), ((p[0] & 32) ? 256 : 0) - p[2],
+                buttons);
+          dirty |= buttons || commit;
         }
       } else {
         key(a);
+        commit = 1;
         dirty = 1;
       }
     }
@@ -171,17 +196,31 @@ static void kernel() {
       prior = ticks;
       runtimeClock++;
       repaint |= schedule();
+      repaint |= netPoll();
     }
     int sec = rtc(0);
-    if (dirty || last != sec || (repaint && runtimeClock - frame >= 5)) {
-      frame = runtimeClock;
-      repaint = 0;
-      last = sec;
-      if (dirty)
-        syncVolume();
-      draw(rtc(4), rtc(2), sec);
-      dirty = 0;
+    static L lastAnimation;
+    int animated = 0;
+    if (runtimeClock != lastAnimation) {
+      lastAnimation = runtimeClock;
+      animated = animate();
     }
+    int moved = mx != ox || my != oy;
+    if (moved && !held && !lock)
+      dirty |= hoverChanged(ox, oy) ||
+               (front() == PAINT && hit(canvasX, canvasY, CW, CH));
+    if (dirty || animated || last != sec ||
+        (repaint && runtimeClock - frame >= 2)) {
+      frame = runtimeClock;
+      int moving = moved && !commit && !animated && !repaint && last == sec;
+      last = sec;
+      if (commit)
+        syncVolume();
+      repaint = 0;
+      draw(rtc(4), rtc(2), sec, moving);
+      dirty = 0;
+    } else if (moved && !lock)
+      pointerFrame();
     if (ticks > 3)
       asm volatile("hlt");
     else

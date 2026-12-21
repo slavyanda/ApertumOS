@@ -75,32 +75,41 @@ static int okPkg(int j) {
 }
 static void imports() {
   U table[128];
-  static B data[32768];
-  if (!mounted || !transfer(DROP, table, 1, 0) || table[0] != 0x31504f44 ||
+  enum { WIDE_DROP = STORE + COUNT * 512 };
+  _Static_assert(WIDE_DROP + 16 * 257 < SECTORS - 34, "import bounds");
+  static B data[257 * 512];
+  if (!mounted || !transfer(DROP, table, 1, 0) ||
+      (table[0] != 0x31504f44 && table[0] != 0x32504f44) ||
       table[1] == fs.batch || table[2] > 16 ||
       checksum(table, 508) != table[127])
     return;
   for (U i = 0; i < table[2]; i++) {
     U size = table[3 + i];
-    if (size < 64 || size > 32768 || !transfer(DROP + 1 + i * 64, data, 64, 0))
+    U lba = size > 32768 ? WIDE_DROP + i * 257 : DROP + 1 + i * 64;
+    if (size < 64 || size > sizeof data ||
+        (size > 32768 && table[0] != 0x32504f44) ||
+        !transfer(lba, data, (size + 511) / 512, 0))
       continue;
-    if (dword(data) == 0x314c4946) {
+    if (dword(data) == 0x314c4946 || dword(data) == 0x324c4946) {
+      U header = dword(data) == 0x314c4946 ? 64 : 272;
+      if (size < header)
+        continue;
       U n = dword(data + 4), kind = dword(data + 12);
       char *name = (char *)data + 16;
-      if (name[39] || !legal(name) || n != size - 64 ||
-          checksum(data + 64, n) != dword(data + 8) ||
+      if (name[header == 64 ? 39 : 255] || !legal(name) || n >= CAP ||
+          n != size - header || checksum(data + header, n) != dword(data + 8) ||
           (kind != TXT && kind != BIN))
         continue;
       if (kind == TXT) {
         int good = 1;
         for (U k = 0; k < n; k++) {
-          B ch = data[64 + k];
+          B ch = data[header + k];
           if (!ch) {
             good = 0;
             break;
           }
           if (ch >= 128 && ((ch != 208 && ch != 209) || ++k >= n ||
-                            (data[64 + k] & 192) != 128)) {
+                            (data[header + k] & 192) != 128)) {
             good = 0;
             break;
           }
@@ -108,15 +117,17 @@ static void imports() {
         if (!good)
           continue;
       }
-      char dest[40];
+      char dest[256];
       copy(dest, name);
       for (int q = 1; idByName(INBOX, dest) >= 0 && q < COUNT; q++) {
         dest[0] = 0;
         copy(dest, num(q));
         copy(dest + length(dest), "-");
         int j = length(dest);
-        for (int k = 0; name[k] && j < 39; k++)
+        for (int k = 0; name[k] && j < 255; k++)
           dest[j++] = name[k];
+        if (j && ((B)dest[j - 1] >= 192))
+          j--;
         dest[j] = 0;
       }
       int j = create(INBOX, dest, kind);
@@ -124,12 +135,12 @@ static void imports() {
         logline("Inbox full");
         return;
       }
-      memcpy(files[j], data + 64, n);
+      memcpy(files[j], data + header, n);
       nodes[j].size = n;
       continue;
     }
     Package *p = (Package *)data;
-    if (!verified(p, size)) {
+    if (size > 32768 || !verified(p, size)) {
       logline("Package rejected");
       continue;
     }
@@ -209,8 +220,8 @@ static int spawn(int j) {
       p->seed = rnd() + p->pid;
       memcpy(p->code, files[j], nodes[j].size);
       title[a] = ((Package *)p->code)->name;
-      win[a].x = 110 + 58 * (a - BUILTIN);
-      win[a].y = 84 + 52 * (a - BUILTIN);
+      win[a].x = midX + 110 + 58 * (a - BUILTIN);
+      win[a].y = midY + 84 + 52 * (a - BUILTIN);
       openapp(a);
       return 1;
     }
@@ -414,14 +425,14 @@ static int decimal(char *s) {
   return v;
 }
 static void shell(char *line) {
-  char input[61];
+  char input[LINE];
   copy(input, line);
   char *t = input, *cmd = word(&t), *a = word(&t), *b = word(&t);
   if (eq(cmd, "pkg")) {
     int i = installed(b);
     if (eq(a, "list") || eq(a, "search")) {
       for (int j = 0; j < COUNT; j++)
-        if (nodes[j].type == (eq(a, "list") ? APP : PKG)) {
+        if (!hidden(j) && nodes[j].type == (eq(a, "list") ? APP : PKG)) {
           int k = 0;
           while (b[k] && nodes[j].name[k] == b[k])
             k++;

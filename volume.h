@@ -1,6 +1,6 @@
-// Primary IDE master, ATA PIO 28. AFS2 writes only. AFS1 is read-only for
+// Primary IDE master, ATA PIO 28. AFS3 writes only. AFS1 is read-only for
 // migration.
-enum { BASE = 12288, SLOT = 1024, SECTORS = 131072 };
+enum { BASE = 12288, SLOT = 1024, SECTORS = 524288 };
 static int mounted, ioError, recovered, slot = -1;
 static U generation;
 typedef struct {
