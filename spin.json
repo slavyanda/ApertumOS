@@ -1,0 +1,1 @@
+{"id":"spin","name":"Busy loop","author":"SDK tests","version":"1.0","description":"Scheduler test. Stop this infinite loop with F8.","code":[["text",0,0,0,"Infinite loop. Other applications can still run."],"loop",["inc",0,0,0,1],["number",1,0],["jump",0,0,0,"loop"]]}

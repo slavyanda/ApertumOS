@@ -1,0 +1,34 @@
+from pathlib import Path
+import struct, subprocess, sys, ziglang
+from PIL import Image,ImageFont,ImageDraw
+z=str(Path(ziglang.__file__).parent/'zig.exe')
+font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15)
+with open('font.h','w') as f:
+ print('static const unsigned char glyph[320][180]={',file=f)
+ for i in range(320):
+  im=Image.new('L',(10,18))
+  ImageDraw.Draw(im).text((0,0),chr(i if i<256 else i+784),fill=255,font=font)
+  print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
+ print('};',file=f)
+def run(*a): subprocess.run([z,*a],check=True)
+run('cc','-target','x86_64-windows-gnu','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
+run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj')
+app=Path('BOOTX64.EFI').read_bytes()
+# FAT16, 2 FATs, 32 root sectors
+b=bytearray(8192*512)
+def put(o,fmt,*args): struct.pack_into('<'+fmt,b,o,*args)
+put(0,'3s8sHBHBHHBHHHII3BI11s8s',b'\xeb\x3c\x90',b'APERTUM ',512,1,1,2,512,8192,248,32,32,64,0,0,128,0,41,1234,b'APERTUM    ',b'FAT16   ')
+put(510,'H',0xaa55)
+n=(len(app)+511)//512
+assert n<8000
+for off in (512,33*512): put(off,'H'*(4+n),65528,65535,65535,65535,*range(5,4+n),65535)
+def entry(sec,i,name,c,size=0):put(sec*512+i*32,'11sB14xHI',name,32 if size else 16,c,size)
+entry(65,0,b'EFI        ',2)
+for sec in [97,98]:
+ entry(sec,0,b'.          ',sec-95)
+ entry(sec,1,b'..         ',0 if sec==97 else 2)
+entry(97,2,b'BOOT       ',3)
+entry(98,2,b'BOOTX64 EFI',4,len(app))
+b[99*512:99*512+len(app)]=app
+Path('esp.img').write_bytes(b)
+print("Installed EFI bytes",len(app))

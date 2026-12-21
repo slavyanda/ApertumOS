@@ -1,0 +1,1 @@
+{"id":"fault","name":"Fault test","author":"SDK tests","version":"1.0","description":"A divide-by-zero should only stop this program.","code":[["div",0,1,2]]}
