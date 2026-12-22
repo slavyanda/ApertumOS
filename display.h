@@ -114,6 +114,15 @@ static int displayInit(Fn *bs, void *table) {
   }
   return 0;
 }
+// Apply an explicit boot-menu mode after the user has seen the picker.
+static int displayBootMode(Fn *bs, void *table, int graphics) {
+  if (graphics && (!requestedWidth ||
+                   (W == requestedWidth && H == (requestedWidth == 1024 ? 768 : 720))))
+    return 1;
+  if (graphics)
+    bs[9](buf[0]);
+  return displayInit(bs, table);
+}
 static U nativeColor(U c) {
   return swapRGB ? ((c >> 16) | (c & 65280) | ((c & 255) << 16)) : c;
 }

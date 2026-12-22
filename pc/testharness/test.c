@@ -80,7 +80,7 @@ static void *list[3];
 static B piix[]={1,1,6,0,1,1,3,1,8,0,0,0,0,0,127,255,4,0};
 static B sata[]={1,1,6,0,2,31,3,18,10,0,0,0,0,0,0,0,127,255,4,0};
 static B *path,*store;
-static U reads,writes,flushes,lookups,ndev,dirtyread,mediachanged;
+static U reads,writes,flushes,lookups,ndev,dirtyread,mediachanged,noGop;
 static U *frame;static void *surfaces;
 static Info vids[2]={{0,1280,720,1,{0},1280},{0,1024,768,1,{0},1024}};
 static Mode mode;static GOP gop;
@@ -109,9 +109,10 @@ static L ABI protocol(void *handle,U *id,void **obj){
        if(*id==0x964e5b21){*obj=handle;return 0;}
        if(*id==0x09576e91){assert(handle==&disk);*obj=path;return 0;}
     }
-    if(handle==&gop&&*id==0x9042a9de){*obj=&gop;return 0;}
+    if(!noGop&&handle==&gop&&*id==0x9042a9de){*obj=&gop;return 0;}
     return 1;
 }
+static L ABI no_protocol(U *id,void *reg,void **obj){return 1;}
 static L ABI read_blocks(Block *b,U id,L lba,L n,B *p){
     assert(b==&disk&&id==media.id&&n==65536&&lba<524288&&!(lba%128));
     assert(!((L)p&4095));reads++;memcpy(p,store+512*lba,n);
@@ -124,7 +125,12 @@ static L ABI write_blocks(Block *b,U id,L lba,L n,B *p){
     writes++;memcpy(store+512*lba,p,n);return 0;
 }
 static L ABI flush(Block *b){assert(b==&disk);flushes++;return 0;}
-static L ABI release_pool(void *p){assert(p==list||p==&vids[0]||p==&vids[1]);return 0;}
+static L ABI release_pool(void *p){
+    if(p==surfaces){free(surfaces);surfaces=NULL;}
+    else assert(p==list||p==&vids[0]||p==&vids[1]);
+    return 0;
+}
+static L ABI no_timer(U type){assert(type==0x80000000u);return 1;}
 static L ABI query(GOP *g,U id,L *n,Info **info){assert(g==&gop&&id<2);*n=sizeof(Info);*info=&vids[id];return 0;}
 static L ABI set(GOP *g,U id){assert(g==&gop&&id<2);mode.current=id;mode.i=&vids[id];return 0;}
 static L ABI alloc(U kind,L len,void **p){
@@ -134,9 +140,10 @@ static L ABI alloc(U kind,L len,void **p){
 static L ABI getmap(L *n,B *p,L *k,L *step,U *ver){assert(*n>=40&&surfaces);*n=40;memset(p,0,40);*k=9;*step=40;*ver=1;return 0;}
 static L ABI exitboot(void *img,L k){assert(img==&sys&&k==9);longjmp(stop,BEFORE_EXIT);}
 static void start(void){
-    sys[6]=keys;sys[7]=&gop;sys[8]=con;sys[11]=rt;sys[12]=bs;
+    sys[6]=keys;sys[7]=&gop;sys[8]=con;sys[11]=rt;sys[12]=bs;keys[2]=keys;
     con[1]=out_text;con[6]=clear;keys[1]=key;rt[13]=reset;
-    bs[7]=getmap;bs[8]=alloc;bs[9]=release_pool;bs[19]=protocol;bs[29]=exitboot;bs[39]=find_handles;
+    bs[7]=getmap;bs[8]=alloc;bs[9]=release_pool;bs[10]=no_timer;
+    bs[19]=protocol;bs[29]=exitboot;bs[39]=find_handles;bs[40]=no_protocol;
     media=(Media){7,0,1,0,0,0,512,4096,524287};
     usb=(Media){3,1,1,0,0,0,512,4096,524287};
     disk=(Block){1,&media,0,read_blocks,write_blocks,flush};
@@ -145,7 +152,8 @@ static void start(void){
     mode=(Mode){2,0,&vids[0],sizeof(Info),frame,1280*720*4};
     gop=(GOP){query,set,0,&mode};
     if(surfaces)free(surfaces);surfaces=NULL;
-    reads=writes=flushes=lookups=used=dirtyread=mediachanged=0;output[0]=0;
+    reads=writes=flushes=lookups=used=dirtyread=mediachanged=noGop=0;output[0]=0;
+    memset(frame,0,1280*720*4);
 }
 static void scenario(const char *name,const B *src,size_t len,const char *seq,int result,const char *must,int expectedWrites){
     App app=pe_load(src,len);
@@ -153,7 +161,7 @@ static void scenario(const char *name,const B *src,size_t len,const char *seq,in
     int r=setjmp(stop);
     if(!r){L status=app.boot(&sys,sys);fprintf(stderr,"Unexpected return %llu\n",status);abort();}
     assert(!munmap(app.mem,app.size));
-    if(r!=result||*input || !strstr(output,must)||!strstr(output,"ApertumOS Boot Manager") || flushes!=writes || (expectedWrites>=0 && writes!=expectedWrites)){
+    if(r!=result||*input || !strstr(output,must) || flushes!=writes || (expectedWrites>=0 && writes!=expectedWrites)){
         fprintf(stderr,"FAILED %s result=%d reads=%u writes=%u msg=%s\n",name,r,reads,writes,output);exit(1);
     }
     printf("PASS %-27s R=%4u W=%2u Flush=%2u %s\n",name,reads,writes,flushes,must);
@@ -162,8 +170,10 @@ int main(int argc,char **argv){
     assert(argc==2||argc==3);size_t len;B *src=read_whole(argv[1],&len);
     store=calloc(1,DISK_SIZE);frame=calloc(1280*720,4);assert(store&&frame);
     setbuf(stdout,NULL);alarm(60);
-    start();scenario("Live menu -> ExitBoot",src,len,"1\r",BEFORE_EXIT,"Start ApertumOS",0);assert(mode.current==0);
-    start();scenario("Safe mode -> ExitBoot",src,len,"4\r",BEFORE_EXIT,"Safe graphics",0);assert(mode.current==1);
+    start();scenario("Live menu -> ExitBoot",src,len,"1\r",BEFORE_EXIT,"",0);
+    assert(mode.current==0 && frame[344*1280+260]==0x80e5ff);
+    start();scenario("Safe mode -> ExitBoot",src,len,"4\r",BEFORE_EXIT,"",0);assert(mode.current==1);
+    start();noGop=1;scenario("Setup without GOP",src,len,"I\033",WAITING,"Cancelled.",0);
     start();ndev=1;scenario("USB only",src,len,"I",WAITING,"No eligible disk",0);
     start();path=sata;scenario("AHCI/SATA",src,len,"I",WAITING,"No eligible disk",0);
     start();media.last=1048575;scenario("Wrong IDE size",src,len,"I",WAITING,"No eligible disk",0);
@@ -183,7 +193,7 @@ int main(int argc,char **argv){
     }
     const B *esp=store+2048*512;assert(!memcmp(esp+98*512+64,"BOOTX64 EFI",11));
     U installed_len=u32(esp+98*512+64+28);assert(installed_len<=4*1024*1024-99*512);
-    start();scenario("Installed EFI -> ExitBoot",esp+99*512,installed_len,"1\r",BEFORE_EXIT,"Start ApertumOS",0);
+    start();scenario("Installed EFI -> ExitBoot",esp+99*512,installed_len,"",BEFORE_EXIT,"",0);
     puts("All mock UEFI tests passed. Execution stopped before actual ExitBootServices.");
     return 0;
 }

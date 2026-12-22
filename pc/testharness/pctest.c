@@ -295,7 +295,7 @@ static L ABI pc_key(void *s,W *k){
         if(extraInput==2)return ERR(3);
         memset(k,0,12);
     }
-    if(surfaces){
+    if(cursorDisabled){
         inDesktop=1;
         if(useHid)return ERR(6);
         if(!*displaykeys||!pcKeyReady)return ERR(6);
@@ -304,7 +304,8 @@ static L ABI pc_key(void *s,W *k){
         k[0]=b=='~'?14:0;k[1]=b=='~'?0:b;return 0;
     }
     if(!*input)return ERR(6);
-    k[0]=0;k[1]=(B)*input++;return 0;
+    B b=*input++;
+    k[0]=b=='<'?4:0;k[1]=b=='<'?0:b;return 0;
 }
 static void init_pc(int preserve){
     if(!preserve){
@@ -419,7 +420,8 @@ int main(int argc,char **argv){
     setbuf(stdout,NULL);alarm(100);trace=getenv("TRACE")!=NULL;
     frame=calloc(1280*720,4);assert(frame);
     init_pc(0);
-    int q=runpc("Quit setup",src,slen,"Q","");assert(q==4);
+    int q=runpc("Picker: left and Enter",src,slen,"<\r","");assert(q==4 && !*input && !surfaces);
+    assert(frame[344*1280+1000]==0x80e5ff);grab("picker.ppm");
     init_pc(0);
     assert(runpc("Live",src,slen,"1","")==5);assert(writes==0);grab("live.ppm");
     init_pc(0);extraInput=2;

@@ -131,27 +131,4 @@ bad:
  pcClean(exe);pcClean(dat);pcClean(dir);pcClean(efi);pcClose(r);
  SAY("\r\nInstallation failed. Check APERTUM for partial files.\r\n");
 }
-static int pcMenu(void){
- for(;;){
-  SAY("\r\n  ApertumOS Horizon  0.7.8   |   PC Preview   |   UEFI x64\r\n"
-      "  --------------------------------------------------------\r\n"
-      "  1    Live desktop (RAM only)\r\n"
-      "  4    Live desktop, safe graphics (1024 x 768 preferred)\r\n"
-      "  I    Install on a dedicated FAT32 volume labelled APERTUM\r\n"
-      "  B    Start Horizon with the installed APERTUM data file\r\n"
-      "  P    Power off      Q    Exit to firmware\r\n\r\n"
-      "  Press one key: ");
-  int k=key16();SAY("\r\n");
-  if(k=='1'||k==13)return 1;
-  if(k=='4'){requestedWidth=1024;safeBoot=1;return 1;}
-  if(k=='Q'||k=='q'||!k)return 0;
-  if(k=='P'||k=='p'){resetSystem(2,0,0,0);return 0;}
-  if(k=='B'||k=='b'){
-   PcInfo v;void *h=pcFind(&v,1);
-   if(h&&pcMount(h))return 1;
-   SAY("No unique writable APERTUM volume with valid AFS3.DAT.\r\n");
-  }
-  if(k=='I'||k=='i')pcInstall();
- }
-}
 #endif

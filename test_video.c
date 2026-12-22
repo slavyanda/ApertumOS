@@ -1,6 +1,7 @@
 /* Host smoke check: cc -std=c17 test_video.c -o video-test && ./video-test */
 #include <assert.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef unsigned char B;
@@ -11,6 +12,7 @@ static int W = 1024, H = 720, displayValid;
 static int safeBoot;
 static U requestedWidth;
 static U pitch = 1024, swapRGB, *video, requestedReg, lastTrace;
+static U frame[3840 * 2160], wallpaper[3840 * 2160], *buf[] = {frame}, *wall = wallpaper;
 
 static U pciRead(U addr) { (void)addr; return ~0u; }
 static U in32(U port) { (void)port; return 0; }
@@ -23,21 +25,33 @@ static void out32(U port, U value) {
 
 #include "svga.h"
 
+static int min(int a, int b) { return a < b ? a : b; }
+static int length(const char *s) { return (int)strlen(s); }
+static void copy(char *dst, const char *src) { strcpy(dst, src); }
+static char *num(int n) { static char s[16]; snprintf(s, sizeof s, "%d", n); return s; }
+static U mix(U a, U b, int t) { return t > 0 ? b : a; }
 static void box(int x, int y, int w, int h, U color) {
   (void)color;
   assert(x >= 0 && y >= 0 && x + w <= W && y + h <= H);
+}
+static void dot(int x, int y, U color) {
+  box(x, y, 1, 1, color);
+}
+static void glass(int x, int y, int w, int h, int r, U color, int alpha) {
+  (void)r;
+  (void)alpha;
+  box(x, y, w, h, color);
 }
 static int text(int x, int y, U color, const char *label, int scale) {
   box(x, y, (int)strlen(label) * 9 * scale, 18 * scale, color);
   return x + (int)strlen(label) * 9 * scale;
 }
-#define txt(x, y, c, s) text(x, y, c, s, 1)
-static const char *num(int n) { (void)n; return "1024"; }
 static void presentDisplay(int l, int t, int r, int b) {
   box(l, t, r - l, b - t, 0);
   displayValid = 1;
 }
 
+#include "bootpicker.h"
 #include "vmbootui.h"
 
 static int chooseSafe, waits, reads, closed;
@@ -74,7 +88,7 @@ static L keyEvent(void *input, ...) {
   unsigned short *key = va_arg(args, unsigned short *);
   va_end(args);
   if (reads++ < 2)
-    key[0] = 1;
+    key[0] = 4;
   else
     key[1] = '\r';
   return 0;
@@ -95,6 +109,11 @@ int main(void) {
   waits = 0;
   vmBootMenu(table, bs);
   assert(safeBoot && requestedWidth == 1024 && !displayValid && waits == 3 && closed == 2);
+  W = 3840;
+  H = 2160;
+  waits = reads = 0;
+  vmBootMenu(table, bs);
+  assert(safeBoot && requestedWidth == 1024 && !displayValid && waits == 3 && closed == 3);
 
   svgaInit();
   assert(!svgaFifo);

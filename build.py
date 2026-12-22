@@ -1,4 +1,5 @@
 from pathlib import Path
+from hashlib import sha256
 import build_tls
 build_tls.prepare()
 import struct, subprocess, sys, ziglang
@@ -15,8 +16,10 @@ if setup:
  for i in range(0,len(raw),65536):
   block=raw[i:i+65536]
   if any(block):chunks.append(struct.pack('<I',i//512)+block)
- Path('payload.bin').write_bytes(b''.join(chunks))
- Path('payload.s').write_text('.section .rdata,"dr"\n.globl payload\npayload:\n.incbin "payload.bin"\n')
+ payload=b''.join(chunks)
+ Path('payload.bin').write_bytes(payload)
+ # Zig caches the assembly source; include the digest of the .incbin input.
+ Path('payload.s').write_text(f'# payload {sha256(payload).hexdigest()}\n.section .rdata,"dr"\n.globl payload\npayload:\n.incbin "payload.bin"\n')
 live=setup or '--live' in sys.argv
 if not setup and live: sys.argv.remove('--live')
 with open('font.h','w') as f:
@@ -30,7 +33,7 @@ with open('font.h','w') as f:
   print('};',file=f)
 def run(*a): subprocess.run([z,*a],check=True)
 if setup: run('cc','-target','x86_64-windows-gnu','-c','payload.s','-o','payload.obj')
-run('cc',*(['-DAPERTUM_SETUP','-DCHUNKS='+str(len(chunks))] if setup else []),*(['-DAPERTUM_LIVE'] if live else ['-DAPERTUM_DISK_MENU']),'-target','x86_64-windows-gnu','-Icompat','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
+run('cc',*(['-DAPERTUM_SETUP','-DCHUNKS='+str(len(chunks))] if setup else []),*(['-DAPERTUM_LIVE'] if live else []),'-target','x86_64-windows-gnu','-Icompat','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
 run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib',*(['payload.obj'] if setup else []))
 app=Path('BOOTX64.EFI').read_bytes()
 # FAT16, 2 FATs, 32 root sectors
