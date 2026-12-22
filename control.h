@@ -1,4 +1,5 @@
 enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED };
+enum { TASK_ROW = 21 };
 int dialog, selected, waiting, savedVisible;
 static void closeApp(int a) {
   if (a < 0 || a >= N)
@@ -13,6 +14,8 @@ static void closeApp(int a) {
     newGame(game.mode);
   if (a == PAINT)
     drawing = 0;
+  if (a == BROWSER)
+    browserClose();
   if (a == FILES) {
     form = 0;
     pkgView = -1;
@@ -125,7 +128,7 @@ void dialogClick() {
     int row = 0;
     for (int i = 0; i < N; i++)
       if (win[i].active) {
-        if (hit(midX + 195, midY + 244 + row * 22, 634, 22)) {
+        if (hit(midX + 195, midY + 244 + row * TASK_ROW, 634, TASK_ROW)) {
           selected = i;
           handleDialog(mx >= midX + 702 ? 83 : 28);
           return;
@@ -166,13 +169,14 @@ void drawDialog() {
     txt(midX + 610, midY + 220, muted, "Время");
     for (int i = 0; i < N; i++)
       if (win[i].active) {
-        int y = 244 + 22 * count++, seconds = uptime - started[i];
+        int y = 244 + TASK_ROW * count++, seconds = uptime - started[i];
         char stamp[] = "00:00:00";
         time2(stamp, seconds / 3600 % 100);
         time2(stamp + 3, seconds / 60 % 60);
         time2(stamp + 6, seconds % 60);
         U fg = i == selected ? ink : white;
-        card(midX + 195, midY + y, 498, 21, i == selected ? mint : light);
+        card(midX + 195, midY + y, 498, TASK_ROW - 1,
+             i == selected ? mint : light);
         txt(midX + 204, midY + y + 1, fg, title[i]);
         txt(midX + 422, midY + y + 1, fg, i < BUILTIN ? "-" : num(proc[i].pid));
         txt(midX + 494, midY + y + 1, fg,
@@ -182,7 +186,7 @@ void drawDialog() {
             : front() == i                                ? "В фокусе"
                                                           : "На экране");
         txt(midX + 610, midY + y + 1, fg, stamp);
-        card(midX + 702, midY + y, 126, 21, light);
+        card(midX + 702, midY + y, 126, TASK_ROW - 1, light);
         txt(midX + 714, midY + y + 1, white, "Завершить");
       }
     txt(midX + 195, midY + 573, muted,

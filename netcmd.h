@@ -17,19 +17,19 @@ static void netReport(void) {
   netLog("net test | get http://host/path | pkg online");
 }
 static void netStart(char *url, int kind) {
+  char *error;
   if (net.state != READY) {
-    netLog(net.local ? "Busy: net cancel" : "Waiting for network: net");
-    return;
+    error = net.local ? "Busy: net cancel" : "Waiting for network: net";
+    goto failed;
   }
-  net.kind = kind;
   net.secure = starts((B *)url, "https://");
   if (!net.secure && !starts((B *)url, "http://")) {
-    netLog("Expected http:// or https://");
-    return;
+    error = "Expected http:// or https://";
+    goto failed;
   }
   char *s = url + (net.secure ? 8 : 7);
   int i = 0, part = 0;
-  while (*s && *s != '/') {
+  while (*s && *s != '/' && *s != '?' && *s != '#') {
     char c = *s++;
     if (i >= 126 || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                       (c >= '0' && c <= '9') || c == '.' || c == '-'))
@@ -42,20 +42,25 @@ static void netStart(char *url, int kind) {
       goto invalid;
     net.host[i++] = c;
   }
-  if (!part || length(s) >= sizeof net.path)
+  if (!part)
     goto invalid;
   net.host[i] = 0;
-  copy(net.path, *s ? s : "/");
-  for (; *s; s++)
-    if (*s < 33 || *s > 126)
+  i = 0;
+  if (*s != '/')
+    net.path[i++] = '/';
+  for (; *s && *s != '#'; s++) {
+    if (*s < 33 || *s > 126 || i >= sizeof net.path - 1)
       goto invalid;
+    net.path[i++] = *s;
+  }
+  net.path[i] = 0;
   memset(&tcp, 0, sizeof tcp);
   tcp.seq = randomWord();
   net.sport = 49152 + (randomWord() & 16383);
   net.qid = randomWord() & 65535;
   if (!tcp.seq || (net.secure && !tlsStart())) {
-    netLog("No entropy or invalid RTC");
-    return;
+    error = "No entropy or invalid RTC";
+    goto failed;
   }
   net.port = net.secure ? 443 : 80;
   char *r = tcp.request;
@@ -67,11 +72,18 @@ static void netStart(char *url, int kind) {
                       "identity\r\nConnection: close\r\n\r\n");
   tcp.requestLen = length(r);
   net.deadline = runtimeClock + 3000;
+  net.kind = kind;
+  if (kind == NET_PAGE)
+    browserStatus("Loading...");
   netLog(net.host);
   route(net.dns, ARP_DNS);
   return;
 invalid:
-  netLog("Invalid host or path");
+  error = "Invalid host or path";
+failed:
+  if (kind == NET_PAGE)
+    browserStatus(error);
+  netLog(error);
 }
 static int networkCommand(char *s) {
   if (eq(s, "net"))

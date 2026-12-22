@@ -7,6 +7,7 @@ static int rtc(int);
 #define dockX midX
 #define menuY (H - 768)
 enum { LOG_ROWS = 80 };
+enum { DOCK_APP_X = 234, DOCK_APP_WIDTH = 43 };
 int min(int a, int b) { return a < b ? a : b; }
 int max(int a, int b) { return a > b ? a : b; }
 int clamp(int x, int a, int b) { return min(max(x, a), b); }
@@ -146,16 +147,17 @@ enum {
   PAINT,
   VIEW,
   GAMES,
+  BROWSER,
   BUILTIN,
   N = BUILTIN + 4
 };
 char *title[N] = {"Обзор",     "Файлы",      "Блокнот",     "Терминал",
                   "Настройки", "Секундомер", "Калькулятор", "Paint",
-                  "Галерея",   "Игры",       "A1",          "A1",
-                  "A1",        "A1"};
+                  "Галерея",   "Игры",       "Браузер",     "A1",
+                  "A1",        "A1",         "A1"};
 U accent[N] = {0x78efdc, 0xffc674, 0xaab8ff, 0x80dafb, 0xf2a4d5,
                0xbde78b, 0xffad81, 0x83ead4, 0xa9caff, 0xd1afff,
-               0x78efdc, 0xffcb98, 0xffadc8, 0xacebff};
+                0x94d8ff, 0x78efdc, 0xffcb98, 0xffadc8, 0xacebff};
 typedef struct {
   int x, y, shown, full, active, w, h, lift;
 } Window;
@@ -264,6 +266,10 @@ void icon(int a, int x, int y) {
     card(x + 6, y + 6, 22, 22, ink);
     box(x + 16, y + 10, 2, 9, white);
     box(x + 16, y + 17, 7, 2, white);
+  } else if (a == BROWSER) {
+    glass(x + 6, y + 6, 22, 22, 11, ink, 256);
+    box(x + 16, y + 8, 2, 18, white);
+    box(x + 8, y + 16, 18, 2, white);
   } else
     txt(x + 8, y + 7, ink, ">_");
 }
@@ -311,6 +317,7 @@ void logline(char *s) {
   } while (*s);
 }
 static void closeApp(int a);
+static void browserClose(void);
 #include "volume.h"
 
 #include "fs.h"
@@ -325,8 +332,12 @@ static void notify(char *);
 
 #include "control.h"
 #include "shell.h"
+#include "webtext.h"
+static void browserStatus(const char *);
+static int browserReceive(const B *, U, int);
 #include "network.h"
 #include "netcmd.h"
+#include "browser.h"
 void command() {
   if (!*line)
     return;
@@ -348,7 +359,18 @@ void command() {
     openapp(VIEW);
   else if (eq(line, "games"))
     openapp(GAMES);
-  else if (eq(line, "trash")) {
+  else if (eq(line, "browser"))
+    openapp(BROWSER);
+  else if (starts((B *)line, "browser ")) {
+    if (length(line + 8) >= sizeof browser.url)
+      logline("URL too long");
+    else {
+      copy(browser.url, line + 8);
+      browser.cursor = length(browser.url);
+      openapp(BROWSER);
+      browserGo();
+    }
+  } else if (eq(line, "trash")) {
     trashView = 1;
     selection = 0;
     form = 0;
@@ -372,6 +394,7 @@ void command() {
     logline(num(generation));
   } else if (eq(line, "help")) {
     logline("net | net test | get URL | pkg online | pkg fetch ID");
+    logline("browser [http:// or https:// URL]");
     logline("volume sync trash calc paint gallery games F7: RU/EN");
     logline("ls  cat  new  files  settings  timer  clear");
     logline("info video whoami  lock reboot shutdown gui help");
@@ -441,6 +464,7 @@ void init() {
     order[i] = i;
     win[i] = initialWindow(i);
   }
+  browserClose();
   copy(names[0], "welcome.txt");
   copy(files[0], "Apertum OS / Horizon\n\nF2  Files     F3  Editor     F4  "
                  "Terminal\nF5  Settings  F6  Stopwatch  F10 Lock\n\nF7  RU / "
@@ -746,6 +770,8 @@ void key(int k) {
       changed[file] = 1;
     edit(files[file], &pos, CAP, k, k == 28 ? '\n' : c, ru);
   }
+  if (a == BROWSER)
+    browserKey(k, c, ctrl, win[a].full ? workHeight : win[a].h);
   if (a == CALC) {
     if (k >= 71 && k <= 83)
       c = "789-456+1230."[k - 71];
@@ -891,7 +917,7 @@ void mouse(int x, int y, int buttons) {
   }
   for (int i = 0; i < N; i++)
     if ((i < BUILTIN || win[i].active) &&
-        hit(dockX + 234 + 46 * i, dockY, 46, 64)) {
+        hit(dockX + DOCK_APP_X + DOCK_APP_WIDTH * i, dockY, DOCK_APP_WIDTH, 64)) {
       menu = 0;
       desktopMode = 0;
       if (win[i].shown && front() == i)
@@ -930,7 +956,7 @@ void mouse(int x, int y, int buttons) {
         openapp(i);
         return;
       }
-    if (hit(dockX + 32, menuY + 632, 220, 36))
+    if (hit(dockX + 282, menuY + 232, 284, 34))
       modal(POWER);
     return;
   }
@@ -966,7 +992,7 @@ void mouse(int x, int y, int buttons) {
     }
     u += 28;
     v += 66;
-    if (a != NOTE && a != TERM) {
+    if (a != NOTE && a != TERM && a != BROWSER) {
       u += (w - 640) / 2;
       v += (h - 420) / 2;
     }
@@ -978,6 +1004,8 @@ void mouse(int x, int y, int buttons) {
       viewer(u, v, 1);
     if (a == GAMES)
       games(u, v, 1);
+    if (a == BROWSER)
+      browserWindow(u, v, w, h, 1);
     if (a == HOME)
       for (int i = 0; i < 3; i++)
         if (hit(u + 196 * i, v + 242, 184, 48))
@@ -1059,7 +1087,7 @@ void window(int a) {
   }
   x += 28;
   y += 66;
-  if (a != NOTE && a != TERM) {
+  if (a != NOTE && a != TERM && a != BROWSER) {
     x += (w - 640) / 2;
     y += (h - 420) / 2;
   }
@@ -1071,6 +1099,8 @@ void window(int a) {
     viewer(x, y, 0);
   if (a == GAMES)
     games(x, y, 0);
+  if (a == BROWSER)
+    browserWindow(x, y, w, h, 0);
   if (a == HOME) {
     txt(x, y, mint, "H O R I Z O N    /    0.6.0");
     text(x, y + 35, white, "Добро пожаловать", 2);
@@ -1263,13 +1293,13 @@ void draw(int h, int m, int s, int moving) {
     for (int i = 0; i < N; i++) {
       if (i >= BUILTIN && !win[i].active)
         continue;
-      int u = dockX + 237 + 46 * i;
-      if (win[i].shown || hit(u - 3, dockY, 46, 64))
-        card(u, menuY + 704, 43, 48, light);
+      int u = dockX + DOCK_APP_X + DOCK_APP_WIDTH * i;
+      if (win[i].shown || hit(u, dockY, DOCK_APP_WIDTH, 64))
+        card(u + 1, menuY + 704, DOCK_APP_WIDTH - 2, 48, light);
       icon(i, u + 5, menuY + 710 - hoverLift[i]);
       if (win[i].active)
         box(u + 11, menuY + 748, 20, 3, win[i].shown ? mint : muted);
-      if (hit(u - 3, dockY, 46, 64)) {
+      if (hit(u, dockY, DOCK_APP_WIDTH, 64)) {
         card(u - 30, menuY + 655, 120, 32, ink);
         txt(u - 19, menuY + 662, white,
             win[i].shown && front() == i ? "Свернуть"
@@ -1284,7 +1314,7 @@ void draw(int h, int m, int s, int moving) {
       txt(dockX + 282, menuY + 130, mint, "БЫСТРЫЙ ЗАПУСК");
       txt(dockX + 282, menuY + 168, white, "F12   Затем цифра 1 - 0");
       txt(dockX + 282, menuY + 204, muted, "F8    Диспетчер задач");
-      txt(dockX + 282, menuY + 232, muted, "F9    Питание");
+      button(dockX + 282, menuY + 232, 284, "Система и питание  F9", 0);
       txt(dockX + 282, menuY + 278, mint, "ПАКЕТЫ A1");
       button(dockX + 282, menuY + 310, 284, "Установить из inbox", 1);
       button(dockX + 282, menuY + 354, 284, "Мои приложения", 0);
@@ -1299,9 +1329,9 @@ void draw(int h, int m, int s, int moving) {
           card(dockX + 30, menuY + 162 + i * 46, 230, 44, light);
         icon(i, dockX + 36, menuY + 166 + i * 46);
         txt(dockX + 84, menuY + 174 + i * 46, white, title[i]);
-        txt(dockX + 223, menuY + 174 + i * 46, muted, num((i + 1) % 10));
+        if (i < BROWSER)
+          txt(dockX + 223, menuY + 174 + i * 46, muted, num((i + 1) % 10));
       }
-      button(dockX + 32, menuY + 632, 220, "Система и питание", 0);
     }
     drawShell();
     if (popup == 3)

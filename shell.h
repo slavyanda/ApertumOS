@@ -46,7 +46,8 @@ static int animate(void) {
       update = 1;
     }
     int target =
-        !still && !lock && !dialog && hit(dockX + 234 + i * 46, dockY, 46, 64)
+         !still && !lock && !dialog &&
+                 hit(dockX + DOCK_APP_X + i * DOCK_APP_WIDTH, dockY, DOCK_APP_WIDTH, 64)
             ? 6
             : 0;
     if (hoverLift[i] != target) {
