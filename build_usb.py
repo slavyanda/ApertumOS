@@ -10,14 +10,11 @@ import tarfile
 import tempfile
 
 
-PC_BRANCH = 'release/0.7.8-pc-usb'
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--font', type=Path, default=os.environ.get('FONT', 'DejaVuSansMono.ttf'),
                         help='path to DejaVuSansMono.ttf (default: FONT or the working directory)')
-    parser.add_argument('--ref', help='build a local PC USB Git ref without fetching')
+    parser.add_argument('--ref', default='HEAD', help='PC USB Git revision to build (default: HEAD)')
     parser.add_argument('--output', type=Path, help='new directory for the image and ZIP files')
     args = parser.parse_args()
 
@@ -38,9 +35,6 @@ def main():
     root = Path(__file__).resolve().parent
     git = ['git', '-C', str(root)]
     ref = args.ref
-    if ref is None:
-        ref = f'refs/remotes/origin/{PC_BRANCH}'
-        subprocess.run([*git, 'fetch', 'origin', f'refs/heads/{PC_BRANCH}:{ref}'], check=True)
     commit = subprocess.check_output(
         [*git, 'rev-parse', '--verify', '--end-of-options', f'{ref}^{{commit}}'], text=True
     ).strip()

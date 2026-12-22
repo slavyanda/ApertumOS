@@ -1,3 +1,4 @@
+#define APERTUM_VM
 #include "font.h"
 int _fltused = 0;
 typedef unsigned char B;
@@ -29,6 +30,7 @@ int memcmp(const void *p, const void *q, L n) {
       return a[i] - b[i];
   return 0;
 }
+#include "bsd_lib.h"
 void *memmove(void *p, const void *q, L n) {
   B *a = p;
   const B *b = q;
@@ -85,15 +87,31 @@ typedef void (*Reset)(U, L, L, void *);
 static Reset resetSystem;
 #include "display.h"
 #include "svga.h"
-static void bootMenu(void *table, Fn *bs);
+#ifdef APERTUM_SETUP
+#include "bootconsole.h"
+#include "setup.h"
+#include "bootui.h"
+#elif defined(APERTUM_DISK_MENU)
+static void vmBootMenu(void *table, Fn *bs);
+#endif
 L boot(void *image, void *table) {
   powerInit(table);
   resetSystem = *(Reset *)(*(B **)((B *)table + 88) + 104);
   Fn *bs = *(Fn **)((B *)table + 96);
 
+#ifdef APERTUM_SETUP
+  bootMenu(table, bs);
+#endif
   if (!displayInit(bs, table))
     return 3;
-  bootMenu(table, bs);
+#ifdef APERTUM_DISK_MENU
+  vmBootMenu(table, bs);
+  if (requestedWidth && (W != requestedWidth || H != (requestedWidth == 1024 ? 768 : 720))) {
+    bs[9](buf[0]);
+    if (!displayInit(bs, table))
+      return 3;
+  }
+#endif
   for (int k = 0; k < 4; k++) {
     L len = sizeof map, key, step;
     U ver;
@@ -120,7 +138,9 @@ void machinePower(int off) {
   asm volatile("sti");
 }
 #include "desktop.h"
-#include "bootui.h"
+#ifdef APERTUM_DISK_MENU
+#include "vmbootui.h"
+#endif
 // i8042, translated scan set 1. Polling keeps firmware IRQ vectors unused.
 static void ready() {
   for (int i = 0; i < 100000 && (in(100) & 2); i++)
@@ -174,7 +194,7 @@ static int rtc(int r) {
 }
 #include "timer.h"
 static void kernel() {
-  if (!safeGraphics)
+  if (!safeBoot)
     svgaInit();
   ps2();
   init();

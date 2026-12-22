@@ -6,7 +6,9 @@ static L surfaceBytes;
 static U preferredW, preferredH, modeCount;
 static int edidFound;
 static int displayValid;
+#ifdef APERTUM_VM
 static int svgaUpdate(int, int, int, int);
+#endif
 typedef struct {
   U size;
   B *bytes;
@@ -39,6 +41,8 @@ static int compatible(const Info *i) {
                            ((i->mask[0] == 255 && i->mask[2] == 0xff0000) ||
                             (i->mask[2] == 255 && i->mask[0] == 0xff0000)));
 }
+static U requestedWidth;
+static int safeBoot;
 static int displayInit(Fn *bs, void *table) {
   U id[] = {0x9042a9de, 0x4a3823dc, 0xde7afb96, 0x6a5180d0};
   void *handle = *(void **)((B *)table + 56);
@@ -47,6 +51,7 @@ static int displayInit(Fn *bs, void *table) {
     return 0;
   if (!g || !g->m || !g->m->i)
     return 0;
+  modeCount = edidFound = displayValid = 0;
   preferredW = g->m->i->w;
   preferredH = g->m->i->h;
   preferredDisplay(bs, handle);
@@ -64,6 +69,7 @@ static int displayInit(Fn *bs, void *table) {
     if (len >= sizeof(Info) && compatible(i)) {
       modeCount++;
       U score = i->w * i->h;
+      if (requestedWidth && i->w==requestedWidth && i->h==(requestedWidth==1024?768:720)) score+=50000000;
       if (i->w <= preferredW && i->h <= preferredH) {
         score += 10000000;
         L a = (L)i->w * preferredH, b = (L)i->h * preferredW;
@@ -112,7 +118,9 @@ static U nativeColor(U c) {
   return swapRGB ? ((c >> 16) | (c & 65280) | ((c & 255) << 16)) : c;
 }
 static void presentDisplay(int left, int top, int right, int bottom) {
+#ifdef APERTUM_VM
   int changed = 0;
+#endif
   for (int j = top; j < bottom; j++) {
     U *last = presented + j * W, *outRow = video + j * pitch, *row = buf[j];
     for (int i = left; i < right; i++) {
@@ -121,12 +129,16 @@ static void presentDisplay(int left, int top, int right, int bottom) {
         continue;
       last[i] = c;
       outRow[i] = nativeColor(c);
+#ifdef APERTUM_VM
       changed = 1;
+#endif
     }
   }
   displayValid = 1;
+#ifdef APERTUM_VM
   if (changed && !svgaUpdate(left, top, right, bottom)) {
     // Rewrite the frame once so the re-enabled device traces see every pixel.
     presentDisplay(0, 0, W, H);
   }
+#endif
 }

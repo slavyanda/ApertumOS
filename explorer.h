@@ -67,8 +67,9 @@ static void newfile() {
   char name[40] = "note-";
   int j = -1;
   for (int k = 1; k <= COUNT; k++) {
-    copy(name + 5, num(k));
-    copy(name + length(name), ".txt");
+    strlcpy(name, "note-", sizeof name);
+    strlcat(name, num(k), sizeof name);
+    strlcat(name, ".txt", sizeof name);
     if (idByName(cwd, name) < 0) {
       j = create(cwd, name, TXT);
       break;
@@ -311,7 +312,9 @@ static void explorer(int x, int y) {
   for (int i = 0; i < 8 && page * 8 + i < items; i++) {
     int row = page * 8 + i, j = focusList[row], v = y + 52 + i * 36;
     Node *t = nodes + j;
-    button(x, v, 570, clipName(t->name, 43), row == selection);
+    if(row==selection || hit(x,v,570,34)) card(x,v,570,34,row==selection?mint:light);
+    if(t->type==DIR){card(x+10,v+9,12,8,0xf2a524);card(x+10,v+12,24,15,0xffcb50);}else card(x+13,v+7,17,21,0x68aaf3);
+    txt(x+46,v+8,row==selection?ink:white,clipName(t->name,38));
     txt(x + 416, v + 8, row == selection ? ink : white,
         t->type == DIR   ? "Папка"
         : t->type == PKG ? "Пакет"
@@ -320,5 +323,23 @@ static void explorer(int x, int y) {
                          : "Текст");
     if (t->type != DIR)
       txt(x + 506, v + 8, row == selection ? ink : white, num(t->size));
+  }
+}
+
+static char *places[]={"Главная","Документы","Загрузки","Изображения","Проекты","Программы","Корзина"};
+static void placesPanel(int x,int y,int click){
+  if(!click) card(x,y,148,338,ink);
+  for(int i=0;i<7;i++){
+    int j=i==0?ROOT:i==2?INBOX:i==5?APPS:i==6?-1:idByName(ROOT,places[i]);
+    int v=y+9+45*i;
+    if(j<0 && i!=6)continue;
+    if(i>0 && i<6 && nodes[j].type!=DIR)continue;
+    if(click){
+      if(hit(x+6,v,136,34)){
+        if(i==6){if(!trashView)fileKey(0,'b');}
+        else enterDir(j);
+        return;
+      }
+    }else button(x+6,v,136,places[i],trashView?i==6:cwd==j);
   }
 }

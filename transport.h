@@ -12,9 +12,12 @@ static br_x509_minimal_context chain;
 static B tlsBuffer[BR_SSL_BUFSIZE_BIDI];
 static struct {
   U seq, ack, pending, rxlen, used, header, expected, requestLen;
-  B out[1200], rx[32768], body[WEB_LIMIT + 1];
+  B out[1200], rx[32768], body[48 * 1024 + 1];
   char request[768];
-  int requestSent, retries, chunked, closed, html;
+  int requestSent, retries, chunked, closed;
+#ifdef APERTUM_VM
+  int html;
+#endif
   L retry;
 } tcp;
 static void tcpSend(int flags, B *data, int n) {
@@ -38,8 +41,10 @@ static void netEnd(char *message) {
   if (net.state == STREAM && (REG(8) & 2))
     tcpSend(0x11, 0, 0);
   net.state = READY;
+#ifdef APERTUM_VM
   if (net.kind == NET_PAGE)
     browserStatus(message);
+#endif
   netLog(message);
 }
 static void tcpReceive(B *p, int n) {
@@ -169,6 +174,7 @@ static int starts(B *p, char *s) {
   }
   return 1;
 }
+#ifdef APERTUM_VM
 static int httpValue(B *p, char *value) {
   while (*p == ' ' || *p == '\t')
     p++;
@@ -179,6 +185,7 @@ static int httpValue(B *p, char *value) {
     p++;
   return *p == '\r' || *p == ';';
 }
+#endif
 static void httpData(B *data, U size, int final) {
   if (size > sizeof tcp.body - 1 - tcp.used) {
     netEnd("Response too large (48 KiB)");
@@ -229,6 +236,7 @@ static void httpData(B *data, U size, int final) {
         }
         if (starts(b + j, "transfer-encoding: chunked"))
           tcp.chunked = 1;
+#ifdef APERTUM_VM
         if (net.kind == NET_PAGE && starts(b + j, "content-type:")) {
           B *value = b + j + 13;
           tcp.html = httpValue(value, "text/html");
@@ -242,6 +250,7 @@ static void httpData(B *data, U size, int final) {
           netEnd("Compressed pages are unsupported");
           return;
         }
+#endif
       }
   }
   B *body = b + tcp.header;
@@ -304,10 +313,12 @@ static void httpData(B *data, U size, int final) {
   netLog(result);
   if ((net.kind && net.kind <= 2) || eq(net.host, "example.com"))
     net.online = 1;
+#ifdef APERTUM_VM
   if (net.kind == NET_PAGE) {
     netEnd(browserReceive(body, n, tcp.html) ? "Page loaded" : "No readable text");
     return;
   }
+#endif
   if (net.kind) {
     saveDownload(body, n);
     return;

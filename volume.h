@@ -52,6 +52,16 @@ static void delayATA() {
     in(0x3f6);
 }
 static int transfer(U lba, void *p, U sectors, int write) {
+#ifdef APERTUM_LIVE
+  // Only the AFS region exists. No IDE access in the Live build.
+  enum { END_RAM = BASE + 5120 + COUNT * 512 };
+  static B ram[END_RAM - BASE][512];
+  if (lba < BASE || lba >= END_RAM || !sectors || sectors > END_RAM - lba ||
+      (write && (!mounted || lba < BASE + 4096))) return 0;
+  if (write) memcpy(ram[lba - BASE], p, sectors * 512);
+  else memcpy(p, ram[lba - BASE], sectors * 512);
+  return 1;
+#else
   if (write && (!mounted || lba < BASE + 4096 || lba + sectors > SECTORS - 34))
     return 0;
   B *q = p;
@@ -94,8 +104,12 @@ static int transfer(U lba, void *p, U sectors, int write) {
     return ataReady(0);
   }
   return 1;
+#endif
 }
 static int probe() {
+#ifdef APERTUM_LIVE
+  return 1;
+#endif
   B block[512];
   out(0x3f6, 2);
   out(0x1f6, 0xa0);

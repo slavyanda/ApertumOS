@@ -8,6 +8,8 @@ typedef unsigned int U;
 typedef unsigned long long L;
 typedef L (*Fn)(void *, ...);
 static int W = 1024, H = 720, displayValid;
+static int safeBoot;
+static U requestedWidth;
 static U pitch = 1024, swapRGB, *video, requestedReg, lastTrace;
 
 static U pciRead(U addr) { (void)addr; return ~0u; }
@@ -25,16 +27,18 @@ static void box(int x, int y, int w, int h, U color) {
   (void)color;
   assert(x >= 0 && y >= 0 && x + w <= W && y + h <= H);
 }
-static void text(int x, int y, U color, const char *label, int scale) {
+static int text(int x, int y, U color, const char *label, int scale) {
   box(x, y, (int)strlen(label) * 9 * scale, 18 * scale, color);
+  return x + (int)strlen(label) * 9 * scale;
 }
 #define txt(x, y, c, s) text(x, y, c, s, 1)
+static const char *num(int n) { (void)n; return "1024"; }
 static void presentDisplay(int l, int t, int r, int b) {
   box(l, t, r - l, b - t, 0);
   displayValid = 1;
 }
 
-#include "bootui.h"
+#include "vmbootui.h"
 
 static int chooseSafe, waits, reads, closed;
 static L openTimer(void *type, ...) {
@@ -69,8 +73,8 @@ static L keyEvent(void *input, ...) {
   va_start(args, input);
   unsigned short *key = va_arg(args, unsigned short *);
   va_end(args);
-  if (reads++ == 0)
-    key[0] = 2;
+  if (reads++ < 2)
+    key[0] = 1;
   else
     key[1] = '\r';
   return 0;
@@ -85,12 +89,12 @@ int main(void) {
   BootInput input = {0, keyEvent, &reads};
   void *table[13] = {[6] = &input};
   Fn bs[15] = {[10] = openTimer, [11] = startTimer, [12] = waitEvent, [14] = closeTimer};
-  bootMenu(table, bs);
-  assert(!safeGraphics && !displayValid && waits == 3 && closed == 1);
+  vmBootMenu(table, bs);
+  assert(!safeBoot && !requestedWidth && !displayValid && waits == 3 && closed == 1);
   chooseSafe = 1;
   waits = 0;
-  bootMenu(table, bs);
-  assert(safeGraphics && !displayValid && waits == 2 && closed == 2);
+  vmBootMenu(table, bs);
+  assert(safeBoot && requestedWidth == 1024 && !displayValid && waits == 3 && closed == 2);
 
   svgaInit();
   assert(!svgaFifo);

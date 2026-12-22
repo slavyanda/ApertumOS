@@ -1,0 +1,173 @@
+static void netReport(void) {
+  netLog(phase[net.state]);
+  if (!nic) {
+    netLog("Enable Intel PRO/1000 MT Desktop");
+    return;
+  }
+  netLog(REG(8) & 2 ? "82540EM / link up" : "82540EM / cable unplugged");
+  netIP("IPv4  ", net.local);
+  netIP("Mask  ", net.mask);
+  netIP("Route ", net.router);
+  netIP("DNS   ", net.dns);
+  char row[60] = "TX ";
+  copy(row + 3, num(sent));
+  copy(row + length(row), "   RX ");
+  copy(row + length(row), num(received));
+  netLog(row);
+  netLog("net test | get http://host/path | pkg online");
+}
+static void netStart(char *url, int kind) {
+  if (net.state != READY) {
+    netLog(net.local ? "Busy: net cancel" : "Waiting for network: net");
+    return;
+  }
+  net.kind = kind;
+  net.secure = starts((B *)url, "https://");
+  if (!net.secure && !starts((B *)url, "http://")) {
+    netLog("Expected http:// or https://");
+    return;
+  }
+  char *s = url + (net.secure ? 8 : 7);
+  int i = 0, part = 0;
+  while (*s && *s != '/') {
+    char c = *s++;
+    if (i >= 126 || !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '.' || c == '-'))
+      goto invalid;
+    if (c == '.') {
+      if (!part)
+        goto invalid;
+      part = 0;
+    } else if (++part > 63)
+      goto invalid;
+    net.host[i++] = c;
+  }
+  if (!part || length(s) >= sizeof net.path)
+    goto invalid;
+  net.host[i] = 0;
+  copy(net.path, *s ? s : "/");
+  for (; *s; s++)
+    if (*s < 33 || *s > 126)
+      goto invalid;
+  memset(&tcp, 0, sizeof tcp);
+  tcp.seq = randomWord();
+  net.sport = 49152 + (randomWord() & 16383);
+  net.qid = randomWord() & 65535;
+  if (!tcp.seq || (net.secure && !tlsStart())) {
+    netLog("No entropy or invalid RTC");
+    return;
+  }
+  net.port = net.secure ? 443 : 80;
+  char *r = tcp.request;
+  copy(r, "GET ");
+  copy(r + 4, net.path);
+  copy(r + length(r), " HTTP/1.1\r\nHost: ");
+  copy(r + length(r), net.host);
+  copy(r + length(r), "\r\nUser-Agent: ApertumOS/0.7.8\r\nAccept-Encoding: "
+                      "identity\r\nConnection: close\r\n\r\n");
+  tcp.requestLen = length(r);
+  net.deadline = runtimeClock + 3000;
+  netLog(net.host);
+  route(net.dns, ARP_DNS);
+  return;
+invalid:
+  netLog("Invalid host or path");
+}
+static int networkCommand(char *s) {
+  if (eq(s, "net"))
+    netReport();
+  else if (eq(s, "net renew")) {
+    if (nic && net.state <= READY)
+      startDhcp();
+    else
+      netReport();
+  } else if (eq(s, "net cancel")) {
+    if (net.state > READY)
+      netEnd("Cancelled");
+  } else if (eq(s, "net test"))
+    netStart("http://example.com/", 0);
+  else if (starts((B *)s, "get "))
+    netStart(s + 4, 0);
+  else if (eq(s, "pkg online")) {
+    netLog("GitHub / slavyanda / ApertumOS");
+    netLog("pkg fetch counter   |   pkg fetch dice");
+    netLog("Downloads to /inbox. Installation is separate.");
+  } else if (starts((B *)s, "pkg fetch ")) {
+    for (int j = 0; j < 2; j++)
+      if (eq(s + 10, catalog[j].id)) {
+        if (net.state == READY)
+          memcpy(net.expectedHash, catalog[j].hash, 32);
+        netStart(catalog[j].url, j + 1);
+        return 1;
+      }
+    if (starts((B *)s + 10, "https://") && net.state == READY) {
+      char url[520];
+      char *arg = s + 10;
+      int i = 0;
+      while (arg[i] && arg[i] != ' ' && i < 519) {
+        url[i] = arg[i];
+        i++;
+      }
+      url[i] = 0;
+      if (arg[i] != ' ' || length(arg + i + 1) != 64) {
+        netLog("pkg fetch HTTPS_URL SHA256");
+        return 1;
+      }
+      for (int j = 0; j < 64; j++) {
+        int c = arg[i + 1 + j], v = c >= '0' && c <= '9' ? c - '0'
+                                    : (c | 32) >= 'a' && (c | 32) <= 'f'
+                                        ? (c | 32) - 'a' + 10
+                                        : -1;
+        if (v < 0) {
+          netLog("Invalid SHA-256");
+          return 1;
+        }
+        if (j & 1)
+          net.expectedHash[j / 2] |= v;
+        else
+          net.expectedHash[j / 2] = v << 4;
+      }
+      netStart(url, 3);
+    } else
+      netLog("Unknown ID or network busy: pkg online");
+  } else
+    return 0;
+  return 1;
+}
+
+static void networkPanel(int click) {
+  char *buttons[] = {"Проверить интернет", "Скачать Counter", "Скачать Dice",
+                     "Подробнее в терминале"};
+  char *commands[] = {"net test", "pkg fetch counter", "pkg fetch dice", "net"};
+  if (!click) {
+    surface(midX + 308, 51, 410, 364, ink, 1);
+    txt(midX + 332, 73, mint, "СЕТЬ    /    INTEL PRO 1000");
+    txt(midX + 332, 108, white,
+        !nic                ? "Адаптер не найден"
+        : !(REG(8) & 2)     ? "Кабель отключён"
+        : !net.local        ? "Получение адреса"
+        : net.state > READY ? "Передача данных"
+        : net.online        ? "Интернет проверен"
+                            : "Локальная сеть подключена");
+    int x = txt(midX + 332, 136, muted, "IPv4   ");
+    for (int j = 3; j >= 0; j--) {
+      x = txt(x, 136, white, num((net.local >> (8 * j)) & 255));
+      if (j)
+        x = txt(x, 136, white, ".");
+    }
+    txt(midX + 332, 167, muted, "GitHub   /   Проверка SHA-256");
+  }
+  for (int j = 0; j < 4; j++) {
+    int y = 201 + 49 * j;
+    if (!click)
+      button(midX + 332, y, 360, buttons[j], j == 0);
+    else if (hit(midX + 332, y, 360, 34)) {
+      openapp(TERM);
+      logline(commands[j]);
+      networkCommand(commands[j]);
+      return;
+    }
+  }
+  if (click && !hit(midX + 308, 51, 410, 364))
+    popup = 0;
+}
