@@ -1,0 +1,6 @@
+screen live
+[{'index': 2, 'name': 'QEMU PS/2 Mouse', 'current': False, 'absolute': False}, {'index': 3, 'name': 'QEMU HID Tablet', 'current': True, 'absolute': True}]
+PASS absolute pointer and view toggle
+PASS text preview, copy and paste
+PASS right click, drag, minimize, restore from Dock
+PASS maximize and close

@@ -1,0 +1,10 @@
+PASS tablet decoder bounds
+PASS tablet event queue, stale events, overflow and disconnect
+PASS stress: 200000 parses and 5000 dispatches
+PASS 110 checks including A1 single instance and Unix command streams
+PASS HID claim, boot requests, keyboard, modifiers, rollover, mouse, callback isolation, disconnect and rescan
+Мышь с клавиатуры / Esc для выхода
+Обычный ввод
+Мышь с клавиатуры / Esc для выхода
+Обычный ввод
+Passed printable ASCII, F1-12, modifiers, keyboard mouse, firmware pointer, no-event polls

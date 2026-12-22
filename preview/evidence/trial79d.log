@@ -1,0 +1,14 @@
+ISO 24226d80361750b73c5891e4f1c0e4b0937c6e5e8fbd283c76557fd3c8ee62b9
+mkfs.fat 4.2 (2021-01-31)
+screen boot
+screen no-volume
+screen confirm
+screen installed
+PASS installed EFI matches current build
+No errors were found on the image.
+29/8208 = 0.35% allocated, 100.00% fragmented, 100.00% compressed clusters
+Image end offset: 786432
+Cold write (3, b'horizon\n')
+PASS Finder copy written to disk
+Cold read (4, b'horizon\n')
+PASS two cold boots, AFS3 CRC, pipeline 15918448feff45f41d36b7625c302addc8d97e29f8741436388c751f06c0971c
