@@ -416,6 +416,8 @@ void command() {
     logline("local");
   else if (eq(line, "video")) {
     logline("UEFI GOP / 32 bpp");
+    logline(svgaDamage ? "Present: VMSVGA damage FIFO" : "Present: framebuffer");
+    logline(svgaFifo && !svgaCursorFailed ? "Cursor: VMSVGA overlay" : "Cursor: software");
     logline(edidFound ? "Preferred mode: EDID" : "Preferred mode: EFI");
     char mode[60];
     copy(mode, num(preferredW));
@@ -1175,19 +1177,22 @@ void window(int a) {
 // The software cursor lives only in VRAM. Both RAM surfaces stay clean.
 static void pointerFrame(void) {
   static int ox = -1, oy;
+  if (svgaPointer(mx, my, !lock, white, ink))
+    return;
   if (ox >= 0)
-    for (int y = oy; y < min(H, oy + 21); y++)
-      for (int x = ox; x < min(W, ox + 11); x++)
+    for (int y = oy; y < min(H, oy + POINTER_H); y++)
+      for (int x = ox; x < min(W, ox + POINTER_W); x++)
         video[y * pitch + x] = nativeColor(buf[y][x]);
   ox = lock ? -1 : mx;
   oy = my;
   if (lock)
     return;
-  for (int j = 0; j < 21 && my + j < H; j++)
-    for (int i = 0; i <= j * 2 / 3 && mx + i < W; i++)
-      if (j < 15 || i < 6)
-        video[(my + j) * pitch + mx + i] =
-            nativeColor(i && i < j * 2 / 3 && j < 19 ? white : ink);
+  for (int j = 0; j < POINTER_H && my + j < H; j++)
+    for (int i = 0; i < POINTER_W && mx + i < W; i++) {
+      U color = pointerPixel(i, j, white, ink);
+      if (color)
+        video[(my + j) * pitch + mx + i] = nativeColor(color & 0xffffff);
+    }
 }
 static void copyPixels(U *dst, U *src, L count) {
   asm volatile("rep movsl" : "+D"(dst), "+S"(src), "+c"(count)::"memory");

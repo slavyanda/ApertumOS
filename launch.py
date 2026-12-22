@@ -64,8 +64,9 @@ def launch(vm=VM,configure_only=False):
     if state!='poweroff':
         raise RuntimeError('Нельзя изменить ресурсы ВМ в состоянии '+state)
     w,h,cpu,ram,vram=profile(*host())
+    graphics='vmsvga' if cfg.get('graphicscontroller')=='vmsvga' else 'vboxsvga'
     vbox('modifyvm',vm,'--cpus',cpu,'--memory',ram,'--vram',vram,
-         '--graphicscontroller','vboxsvga','--firmware','efi64')
+         '--graphicscontroller',graphics,'--firmware','efi64')
     vbox('setextradata',vm,'VBoxInternal2/EfiGraphicsResolution',f'{w}x{h}')
     status=f'{w}x{h}, {cpu} vCPU, {ram} MiB RAM, {vram} MiB VRAM'
     if not configure_only:

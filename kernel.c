@@ -67,11 +67,25 @@ static inline B in(U port) {
   asm volatile("inb %w1,%0" : "=a"(v) : "Nd"(port));
   return v;
 }
+static inline void out32(U port, U value) {
+  asm volatile("outl %0,%w1" ::"a"(value), "Nd"(port) : "memory");
+}
+static inline U in32(U port) {
+  U value;
+  asm volatile("inl %w1,%0" : "=a"(value) : "Nd"(port) : "memory");
+  return value;
+}
+static inline U pciRead(U addr) {
+  out32(0xcf8, addr);
+  return in32(0xcfc);
+}
 
 typedef void (*Reset)(U, L, L, void *);
 #include "acpi.h"
 static Reset resetSystem;
 #include "display.h"
+#include "svga.h"
+static void bootMenu(void *table, Fn *bs);
 L boot(void *image, void *table) {
   powerInit(table);
   resetSystem = *(Reset *)(*(B **)((B *)table + 88) + 104);
@@ -79,6 +93,7 @@ L boot(void *image, void *table) {
 
   if (!displayInit(bs, table))
     return 3;
+  bootMenu(table, bs);
   for (int k = 0; k < 4; k++) {
     L len = sizeof map, key, step;
     U ver;
@@ -105,6 +120,7 @@ void machinePower(int off) {
   asm volatile("sti");
 }
 #include "desktop.h"
+#include "bootui.h"
 // i8042, translated scan set 1. Polling keeps firmware IRQ vectors unused.
 static void ready() {
   for (int i = 0; i < 100000 && (in(100) & 2); i++)
@@ -158,6 +174,8 @@ static int rtc(int r) {
 }
 #include "timer.h"
 static void kernel() {
+  if (!safeGraphics)
+    svgaInit();
   ps2();
   init();
   timer_init();
@@ -209,10 +227,11 @@ static void kernel() {
     if (moved && !held && !lock)
       dirty |= hoverChanged(ox, oy) ||
                (front() == PAINT && hit(canvasX, canvasY, CW, CH));
-    if (dirty || animated || last != sec ||
+    if (!displayValid || dirty || animated || last != sec ||
         (repaint && runtimeClock - frame >= 2)) {
       frame = runtimeClock;
-      int moving = moved && !commit && !animated && !repaint && last == sec;
+      int moving = displayValid && moved && !commit && !animated && !repaint &&
+                   last == sec;
       last = sec;
       if (commit)
         syncVolume();

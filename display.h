@@ -5,6 +5,8 @@ static U *buf[MAX_HEIGHT], *wall, *presented, *underWindow;
 static L surfaceBytes;
 static U preferredW, preferredH, modeCount;
 static int edidFound;
+static int displayValid;
+static int svgaUpdate(int, int, int, int);
 typedef struct {
   U size;
   B *bytes;
@@ -110,16 +112,21 @@ static U nativeColor(U c) {
   return swapRGB ? ((c >> 16) | (c & 65280) | ((c & 255) << 16)) : c;
 }
 static void presentDisplay(int left, int top, int right, int bottom) {
-  static int valid;
+  int changed = 0;
   for (int j = top; j < bottom; j++) {
     U *last = presented + j * W, *outRow = video + j * pitch, *row = buf[j];
     for (int i = left; i < right; i++) {
       U c = row[i];
-      if (valid && last[i] == c)
+      if (displayValid && last[i] == c)
         continue;
       last[i] = c;
       outRow[i] = nativeColor(c);
+      changed = 1;
     }
   }
-  valid = 1;
+  displayValid = 1;
+  if (changed && !svgaUpdate(left, top, right, bottom)) {
+    // Rewrite the frame once so the re-enabled device traces see every pixel.
+    presentDisplay(0, 0, W, H);
+  }
 }

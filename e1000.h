@@ -1,10 +1,4 @@
 // 82540EM, legacy descriptors, identity-mapped DMA and polling.
-static inline U pciRead(U addr) {
-  U v;
-  asm volatile("outl %0,%%dx" ::"a"(addr), "d"(0xcf8));
-  asm volatile("inl %%dx,%0" : "=a"(v) : "d"(0xcfc));
-  return v;
-}
 typedef struct {
   L address;
   unsigned short length, check;

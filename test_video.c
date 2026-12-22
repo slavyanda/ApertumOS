@@ -1,0 +1,116 @@
+/* Host smoke check: cc -std=c17 test_video.c -o video-test && ./video-test */
+#include <assert.h>
+#include <stdarg.h>
+#include <string.h>
+
+typedef unsigned char B;
+typedef unsigned int U;
+typedef unsigned long long L;
+typedef L (*Fn)(void *, ...);
+static int W = 1024, H = 720, displayValid;
+static U pitch = 1024, swapRGB, *video, requestedReg, lastTrace;
+
+static U pciRead(U addr) { (void)addr; return ~0u; }
+static U in32(U port) { (void)port; return 0; }
+static void out32(U port, U value) {
+  if (port == 0x1000)
+    requestedReg = value;
+  else if (requestedReg == 45)
+    lastTrace = value;
+}
+
+#include "svga.h"
+
+static void box(int x, int y, int w, int h, U color) {
+  (void)color;
+  assert(x >= 0 && y >= 0 && x + w <= W && y + h <= H);
+}
+static void text(int x, int y, U color, const char *label, int scale) {
+  box(x, y, (int)strlen(label) * 9 * scale, 18 * scale, color);
+}
+#define txt(x, y, c, s) text(x, y, c, s, 1)
+static void presentDisplay(int l, int t, int r, int b) {
+  box(l, t, r - l, b - t, 0);
+  displayValid = 1;
+}
+
+#include "bootui.h"
+
+static int chooseSafe, waits, reads, closed;
+static L openTimer(void *type, ...) {
+  assert(type == (void *)0x80000000u);
+  va_list args;
+  va_start(args, type);
+  assert(va_arg(args, L) == 0);
+  assert(!va_arg(args, void *));
+  assert(!va_arg(args, void *));
+  *va_arg(args, void **) = &closed;
+  va_end(args);
+  return 0;
+}
+static L startTimer(void *timer, ...) {
+  assert(timer == &closed);
+  return 0;
+}
+static L waitEvent(void *count, ...) {
+  va_list args;
+  va_start(args, count);
+  void **events = va_arg(args, void **);
+  L *index = va_arg(args, L *);
+  va_end(args);
+  assert(events[0] == &reads);
+  assert(count == (void *)(L)(chooseSafe && waits ? 1 : 2));
+  assert(waits++ < 3);
+  *index = chooseSafe ? 0 : 1;
+  return 0;
+}
+static L keyEvent(void *input, ...) {
+  va_list args;
+  va_start(args, input);
+  unsigned short *key = va_arg(args, unsigned short *);
+  va_end(args);
+  if (reads++ == 0)
+    key[0] = 2;
+  else
+    key[1] = '\r';
+  return 0;
+}
+static L closeTimer(void *timer, ...) {
+  assert(timer == &closed);
+  closed++;
+  return 0;
+}
+
+int main(void) {
+  BootInput input = {0, keyEvent, &reads};
+  void *table[13] = {[6] = &input};
+  Fn bs[15] = {[10] = openTimer, [11] = startTimer, [12] = waitEvent, [14] = closeTimer};
+  bootMenu(table, bs);
+  assert(!safeGraphics && !displayValid && waits == 3 && closed == 1);
+  chooseSafe = 1;
+  waits = 0;
+  bootMenu(table, bs);
+  assert(safeGraphics && !displayValid && waits == 2 && closed == 2);
+
+  svgaInit();
+  assert(!svgaFifo);
+  U ring[512] = {0};
+  svgaFifo = ring;
+  svgaPort = 0x1000;
+  svgaFirst = 64;
+  svgaLast = sizeof ring;
+  ring[FIFO_NEXT] = ring[FIFO_STOP] = svgaLast - 8;
+  svgaDamage = 1;
+  assert(svgaUpdate(7, 9, 20, 33));
+  assert(ring[510] == SVGA_UPDATE && ring[511] == 7);
+  assert(ring[16] == 9 && ring[17] == 13 && ring[18] == 24);
+  assert(ring[FIFO_NEXT] == svgaFirst + 12);
+  assert(svgaPointer(22, 33, 1, 0xffffff, 0x102030));
+  assert(ring[19] == SVGA_DEFINE_ALPHA && ring[25] == 0xff102030);
+  assert(ring[FIFO_CURSOR_ON] && ring[FIFO_CURSOR_X] == 22 && ring[FIFO_CURSOR_Y] == 33);
+  assert(svgaPointer(22, 33, 0, 0xffffff, 0x102030) && !ring[FIFO_CURSOR_ON]);
+  ring[FIFO_STOP] = ring[FIFO_NEXT] + 4; // Only the required gap remains.
+  displayValid = 1;
+  assert(!svgaUpdate(0, 0, 20, 20));
+  assert(!svgaDamage && !displayValid && lastTrace == 1);
+}
