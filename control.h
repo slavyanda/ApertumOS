@@ -11,7 +11,7 @@ static void closeApp(int a) {
   if (a == CALC)
     calcInput('c');
   if (a == GAMES)
-    newGame(game.mode);
+    gamesReset();
   if (a == PAINT)
     drawing = 0;
   if (a == BROWSER)

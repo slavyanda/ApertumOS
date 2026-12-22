@@ -16,7 +16,7 @@ static void colors(void) {
   light = p[5];
 }
 // Subpixel coverage at rounded corners, solid spans through the middle.
-static void glass(int x, int y, int w, int h, int r, U color, int alpha) {
+void glass(int x, int y, int w, int h, int r, U color, int alpha) {
   r = min(r, min(w, h) / 2);
   for (int j = max(0, -y); j < min(h, H - y); j++) {
     int dy = max(0, r * 2 - 1 - 2 * min(j, h - 1 - j));
@@ -36,7 +36,7 @@ static void glass(int x, int y, int w, int h, int r, U color, int alpha) {
     }
   }
 }
-static void card(int x, int y, int w, int h, U c) {
+void card(int x, int y, int w, int h, U c) {
   glass(x, y, w, h, 9, c, 256);
 }
 static void surface(int x, int y, int w, int h, U c, int active) {

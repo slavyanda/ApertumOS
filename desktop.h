@@ -219,7 +219,7 @@ int hit(int x, int y, int w, int h) {
     regions[regionCount++] = (Region){x, y, w, h};
   return mx >= x && mx < x + w && my >= y && my < y + h;
 }
-void button(int x, int y, int w, char *s, int sel) {
+void button(int x, int y, int w, const char *s, int sel) {
   card(x, y, w, 34,
        sel                ? mint
        : hit(x, y, w, 34) ? mix(light, mint, 48)
@@ -476,7 +476,7 @@ void init() {
                  "EN in editor\nF11 Maximize  Esc Minimize   Tab "
                  "Switch\n\nFiles and settings are saved to disk.");
   calcInput('c');
-  newGame(0);
+  gamesReset();
   loadVolume();
   if (!mounted) {
     file = 0;
@@ -804,17 +804,8 @@ void key(int k) {
     if (c == 'd')
       panX += 32;
   }
-  if (a == GAMES) {
-    int n = game.mode ? 5 : 4;
-    if (c == 'r')
-      newGame(game.mode);
-    if (c == '1' || c == '2')
-      newGame(c - '1');
-    int move = k == 75 ? -1 : k == 77 ? 1 : k == 72 ? -n : k == 80 ? n : 0;
-    game.focus = clamp(game.focus + move, 0, n * n - 1);
-    if (k == 28 || c == ' ')
-      play(game.focus);
-  }
+  if (a == GAMES)
+    gamesKey(k, c);
   if (a == TIMER && c == ' ')
     running ^= 1;
   if (a == FILES)
