@@ -1,0 +1,325 @@
+{
+  "cancel": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933512404064480,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933512404064480,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "case": "cancel",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "escape": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933520610929000,
+        "size": 137438953472
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933520610929000,
+        "size": 137438953472
+      }
+    ],
+    "case": "escape",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "first": {
+    "after": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933466867998686,
+        "sha256": "d6b9a7bd98c338525287b58811b199d8856bc24c85297860b90bfb7eaa433296",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933466867998686,
+        "sha256": "d6b9a7bd98c338525287b58811b199d8856bc24c85297860b90bfb7eaa433296",
+        "size": 268435456
+      }
+    ],
+    "case": "first",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "hidden-last": {
+    "after": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933480697272501,
+        "sha256": "411c19b6f20eb62c27775774bed2fd92e13ce7f3bec2eaf38525f921dfd4af85",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933480697272501,
+        "sha256": "411c19b6f20eb62c27775774bed2fd92e13ce7f3bec2eaf38525f921dfd4af85",
+        "size": 268435456
+      }
+    ],
+    "case": "hidden-last",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [
+      0
+    ],
+    "unchanged": true
+  },
+  "hidden-second": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933507797703728,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      },
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933507797727493,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933507797703728,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      },
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933507797727493,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "case": "hidden-second",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [
+      1
+    ],
+    "unchanged": true
+  },
+  "large": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933493612809369,
+        "size": 138512695296
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933493612809369,
+        "size": 138512695296
+      }
+    ],
+    "case": "large",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "last": {
+    "after": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933474990929487,
+        "sha256": "411c19b6f20eb62c27775774bed2fd92e13ce7f3bec2eaf38525f921dfd4af85",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933474990929487,
+        "sha256": "411c19b6f20eb62c27775774bed2fd92e13ce7f3bec2eaf38525f921dfd4af85",
+        "size": 268435456
+      }
+    ],
+    "case": "last",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "middle": {
+    "after": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933470936356982,
+        "sha256": "a000ac85e774dd68da91bde3b0edd2e33264b3f4e8b325a7ad636fbefc3d6a08",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 8,
+        "mtime_ns": 1797933470936356982,
+        "sha256": "a000ac85e774dd68da91bde3b0edd2e33264b3f4e8b325a7ad636fbefc3d6a08",
+        "size": 268435456
+      }
+    ],
+    "case": "middle",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "port": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933486327724552,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933486327724552,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "case": "port",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "readonly": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933496852812115,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933496852812115,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "case": "readonly",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "readonly-blk": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933500167980512,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933500167980512,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "case": "readonly-blk",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "small": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933489935257279,
+        "sha256": "254bcc3fc4f27172636df4bf32de9f107f620d559b20d760197e452b97453917",
+        "size": 134217728
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933489935257279,
+        "sha256": "254bcc3fc4f27172636df4bf32de9f107f620d559b20d760197e452b97453917",
+        "size": 134217728
+      }
+    ],
+    "case": "small",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  },
+  "two": {
+    "after": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933503826111729,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      },
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933503826132520,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "before": [
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933503826111729,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      },
+      {
+        "blocks": 0,
+        "mtime_ns": 1797933503826132520,
+        "sha256": "a6d72ac7690f53be6ae46ba88506bd97302a093f7108472bd9efc3cefda06484",
+        "size": 268435456
+      }
+    ],
+    "case": "two",
+    "iso_sha256": "e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0",
+    "ok": true,
+    "omitted_from_boot_order": [],
+    "unchanged": true
+  }
+}

@@ -1,0 +1,5 @@
+PASS BSD compatibility functions
+PASS 132 checks: Unix commands, AFS3 sync/reload, overflow, error paths
+PASS stress: 200000 parses and 5000 dispatches
+PASS 133 checks: Unix commands, AFS3 sync/reload, overflow, error paths
+PASS ASan/UBSan, 200000 parser cases including 5000 dispatches

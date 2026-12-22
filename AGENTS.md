@@ -1,13 +1,12 @@
-# ApertumOS
+# ApertumOS Unix
 
-## Build and smoke tests
+## Build and test
 
-- Run the build from the repo root on Windows x64 with Python 3.12: `python -m pip install ziglang==0.15.2 Pillow==13.0.0`, then `python build.py "C:\path\to\DejaVuSansMono.ttf"`. Omit the argument if Pillow can find `DejaVuSansMono.ttf`. Both build scripts look for `zig.exe` inside the Python package; a `zig` on `PATH` is not used.
-- `build.py` generates `font.h`, `BOOTX64.EFI`, and `esp.img`; the first build downloads and verifies BearSSL 0.6 into `.tls/`. Run `python disk.py` afterward only if you need a blank `Horizon.raw`. The VirtualBox installer reads `esp.img` and builds its own disk.
-- For an SDK-only check on any host, run `python sdk.py counter.json` (use `python3` if needed). The assembler needs only the standard library and writes `<package-id>.ospkg` in the working directory. With unchanged sample sources, compare Counter and Dice byte-for-byte against `dist/`. `python sdk.py spin.json fault.json` builds the guest scheduler and fault-handling smoke cases; see `SDK.md`.
-- There is no automated guest test suite. For runtime checks use an x86-64 VirtualBox guest with EFI, Secure Boot disabled, PS/2 input, and the disk on IDE PIIX4 primary master (no ISO). For network checks use NAT with Intel PRO/1000 MT Desktop (82540EM); HTTPS also needs RDRAND and the guest RTC set to Moscow time (UTC+3).
-- The VM scripts use the Windows `VBoxManage.exe` path in `install.py`. With the VM fully powered off, run `python install.py install VM_UUID counter.ospkg dice.ospkg` on a fresh EFI VM with no disk or IDE controller, or `python install.py update VM_UUID` for an existing managed disk. Update and import require a `Horizon-*.vdi` beside the VM config.
-- `python install.py import VM_UUID file` stages a single batch without rebuilding. Boot the guest between imports so it consumes each batch. Use `python export.py VM_UUID backup.zip` with the VM off and a new ZIP path to check persisted data.
+- Work from the repository root. The tested host is Linux x86-64 with Python 3.12, the dependencies pinned in requirements.txt, DejaVu Sans Mono and xorriso. Follow README.md and INSTALL.md.
+- Run `python3 build.py --setup` in a clean build directory. The build uses the verified source archive under .tls/ and regenerates the font and A1 samples. Put local test media outside dist/. The build overwrites reference.raw, disk-esp.img and the ISO in the working directory.
+- Run `sh qa_host.sh`, `python3 run_live.py --smoke` and the relevant scenarios in TESTS.md. The QEMU tests need OVMF, Pillow and Tesseract. Use temporary disk files. Preserve the logs and screenshots of the published release under evidence/.
+- For an SDK-only check run `python3 sdk.py counter.json dice.json spin.json fault.json`. Compare Counter and Dice byte for byte against dist/. The spin and fault samples exercise the scheduler and fault handling.
+- The previous VirtualBox utilities use Windows paths and a managed VDI on IDE. The SATA setup and QCOW2 tests use QEMU and OVMF. Do not use the VDI tools on SATA images.
 
 ## Code boundaries
 

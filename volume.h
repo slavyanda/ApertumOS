@@ -1,6 +1,8 @@
-// Primary IDE master, ATA PIO 28. AFS3 writes only. AFS1 is read-only for
-// migration.
-enum { BASE = 12288, SLOT = 1024, SECTORS = 524288 };
+// Only the boot disk is eligible. AFS3 writes stay inside its data partition.
+#ifndef APERTUM_LIVE
+#include "ahci.h"
+#endif
+enum { BASE = 12288, SLOT = 1024, SECTORS = AOS_BLOCKS };
 static int mounted, ioError, recovered, slot = -1;
 static U generation;
 typedef struct {
@@ -16,16 +18,6 @@ typedef struct {
 _Static_assert(sizeof(Record) == 512, "record");
 _Static_assert(sizeof(State) < (SLOT - 1) * 512, "slot bounds");
 static State saved, staging;
-static U checksum(const void *data, U n) {
-  const B *p = data;
-  U c = ~0u;
-  while (n--) {
-    c ^= *p++;
-    for (int i = 0; i < 8; i++)
-      c = (c >> 1) ^ (0xedb88320u & -(c & 1));
-  }
-  return ~c;
-}
 static int same(const void *a, const void *b, U n) {
   const B *x = a, *y = b;
   while (n--)
@@ -52,8 +44,20 @@ static void delayATA() {
     in(0x3f6);
 }
 static int transfer(U lba, void *p, U sectors, int write) {
-  if (write && (!mounted || lba < BASE + 4096 || lba + sectors > SECTORS - 34))
-    return 0;
+#ifdef APERTUM_LIVE
+  // Only the AFS region exists. No IDE access in the Live build.
+  enum { END_RAM = BASE + 5120 + COUNT * 512 };
+  static B ram[END_RAM - BASE][512];
+  if (lba < BASE || lba >= END_RAM || !sectors || sectors > END_RAM - lba ||
+      (write && (!mounted || lba < BASE + 4096))) return 0;
+  if (write) memcpy(ram[lba - BASE], p, sectors * 512);
+  else memcpy(p, ram[lba - BASE], sectors * 512);
+  return 1;
+#else
+  if (!sectors || lba>=SECTORS || sectors>SECTORS-lba ||
+      (write && (!mounted || lba<BASE+4096 || lba+sectors>SECTORS-34)))return 0;
+  if(bootTransport==DISK_SATA)return sataIO(lba,p,sectors,write);
+  if(bootTransport!=DISK_IDE)return 0;
   B *q = p;
   while (sectors) {
     int n = min(128, sectors);
@@ -94,8 +98,44 @@ static int transfer(U lba, void *p, U sectors, int write) {
     return ataReady(0);
   }
   return 1;
+#endif
 }
+#ifndef APERTUM_LIVE
+static int checkGpt(B *header,U total,int backup){
+  U crc=dword(header+16),here=backup?total-1:1,there=backup?1:total-1;
+  memset(header+16,0,4);
+  return same(header,"EFI PART",8) && dword(header+8)==65536 && dword(header+12)==92 &&
+      checksum(header,92)==crc && qword(header+24)==here && qword(header+32)==there &&
+      qword(header+40)==34 && qword(header+48)==total-34 &&
+      qword(header+72)==(backup?total-33:2) && dword(header+80)==128 && dword(header+84)==128;
+}
+static int checkLayout(U total){
+  static B a[512],b[512],parts[16384],mirror[16384];
+  static const B dataKind[]={0xdb,0x21,0xa8,0x55,0x6b,0x00,0x16,0x4e,
+                             0xa4,0xcc,0x14,0x09,0x43,0xe4,0x12,0x34};
+  static const B espKind[]={0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,
+                            0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b};
+  if(!transfer(0,a,1,0)||a[510]!=85||a[511]!=170||a[450]!=238||
+     dword(a+454)!=1||dword(a+458)!=total-1 ||
+     !transfer(1,a,1,0)||!checkGpt(a,total,0)||!transfer(2,parts,32,0)||
+     checksum(parts,16384)!=dword(a+88))return 0;
+  if(bootTransport==DISK_SATA){
+    if(!sataIO(total-1,b,1,0)||!sataIO(total-33,mirror,32,0))return 0;
+  }else if(!transfer(total-1,b,1,0)||!transfer(total-33,mirror,32,0))return 0;
+  if(!checkGpt(b,total,1)||!same(a+56,b+56,16)||dword(a+88)!=dword(b+88)||
+     !same(parts,mirror,16384)||!same(parts,espKind,16)||qword(parts+32)!=2048||
+     qword(parts+40)!=10239||!same(parts+128,dataKind,16)||
+     qword(parts+160)!=BASE||qword(parts+168)!=SECTORS-34)return 0;
+  for(U i=256;i<16384;i++)if(parts[i])return 0;
+  return transfer(BASE,a,1,0)&&same(a,"APERTUM-VOLUME43",16);
+}
+#endif
 static int probe() {
+#ifdef APERTUM_LIVE
+  return 1;
+#else
+  if(bootTransport==DISK_SATA)return sataProbe() && checkLayout(sataBlocks);
+  if(bootTransport!=DISK_IDE)return 0;
   B block[512];
   out(0x3f6, 2);
   out(0x1f6, 0xa0);
@@ -112,13 +152,8 @@ static int probe() {
   L n = 256;
   asm volatile("cld; rep insw" : "+D"(q), "+c"(n) : "d"(0x1f0) : "memory");
   delayATA();
-  static const B kind[] = {0xdb, 0x21, 0xa8, 0x55, 0x6b, 0x00, 0x16, 0x4e,
-                           0xa4, 0xcc, 0x14, 0x09, 0x43, 0xe4, 0x12, 0x34};
-  return dword(block + 120) == SECTORS && transfer(1, block, 1, 0) &&
-         same(block, "EFI PART", 8) && transfer(2, block, 1, 0) &&
-         same(block + 128, kind, 16) && qword(block + 160) == BASE &&
-         qword(block + 168) == SECTORS - 34 && transfer(BASE, block, 1, 0) &&
-         same(block, "APERTUM-VOLUME43", 16);
+  return dword(block+120)==SECTORS && checkLayout(SECTORS);
+#endif
 }
 static U blocks(U count) {
   return (__builtin_offsetof(State, files) + count * 4096 + 511) / 512;

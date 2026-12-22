@@ -159,14 +159,16 @@ static void saveArt(void) {
     artStatus = "Диск недоступен";
     return;
   }
+  int dest=resolve("/home/guest/Pictures");
+  if(!directory(dest))dest=guestHome();
   for (int j = 1; j <= COUNT; j++) {
     copy(artName, "Paint-");
     copy(artName + 6, num(j));
     copy(artName + length(artName), ".bmp");
-    if (idByName(ROOT, artName) < 0)
+    if (idByName(dest, artName) < 0)
       break;
   }
-  int i = create(ROOT, artName, BIN);
+  int i = create(dest, artName, BIN);
   if (i < 0) {
     artStatus = "Нет места";
     return;
@@ -195,7 +197,7 @@ static void saveArt(void) {
   dirtyArt = 0;
   artStatus = artName;
   selectPicture(i);
-  notify("Рисунок сохранён в /");
+  notify("Рисунок сохранён");
 }
 static void paint(int x, int y, int click) {
   char *tools[] = {"Кисть",   "Ластик", "Линия",  "Рамка",

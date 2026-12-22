@@ -1,0 +1,15 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+screen boot
+screen confirm
+screen verified
+PASS disk matches entire 256 MiB build image
+screen disk-boot
+AFS3 /home/guest/proof gen 2 CRC OK
+screen cold-boot
+AFS3 /home/guest/checked gen 3 CRC OK
+AFS3 /home/guest/kernel gen 4 CRC OK
+PASS cold boot without ISO and AFS3 round trip
+PASS guest copied /proc/version and AFS3 omitted /proc and /dev
+screen reinstall
+screen refused
+PASS non-blank disk refused and SHA256 unchanged

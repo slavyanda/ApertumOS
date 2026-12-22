@@ -1,0 +1,7 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+screen boot
+Desktop (1024, 768)
+PASS A1 counter advancing
+PASS STOP freezes counter
+PASS CONT resumes counter
+PASS guest power off

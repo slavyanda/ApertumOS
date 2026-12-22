@@ -1,0 +1,1 @@
+PASS {'safe_mode': False, 'pointers': [{'index': 2, 'name': 'QEMU PS/2 Mouse', 'current': False, 'absolute': False}, {'index': 3, 'name': 'QEMU HID Tablet', 'current': True, 'absolute': True}], 'menu': 'open/close', 'drag': 'ok', 'sha256': 'e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0', 'port': '1'}

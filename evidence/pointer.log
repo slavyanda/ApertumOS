@@ -1,0 +1,9 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+screen boot
+Desktop (1280, 720)
+PASS fast-double
+PASS fast-return
+PASS normal-one-to-one
+PASS top-left-clipping
+PASS bottom-right-clipping
+PASS power off

@@ -12,9 +12,9 @@ static br_x509_minimal_context chain;
 static B tlsBuffer[BR_SSL_BUFSIZE_BIDI];
 static struct {
   U seq, ack, pending, rxlen, used, header, expected, requestLen;
-  B out[1200], rx[32768], body[WEB_LIMIT + 1];
+  B out[1200], rx[32768], body[49153];
   char request[768];
-  int requestSent, retries, chunked, closed, html;
+  int requestSent, retries, chunked, closed;
   L retry;
 } tcp;
 static void tcpSend(int flags, B *data, int n) {
@@ -35,11 +35,9 @@ static void tcpSend(int flags, B *data, int n) {
   transmit(34 + h + n);
 }
 static void netEnd(char *message) {
-  if (net.state == STREAM && (REG(8) & 2))
+  if (net.state == STREAM)
     tcpSend(0x11, 0, 0);
   net.state = READY;
-  if (net.kind == NET_PAGE)
-    browserStatus(message);
   netLog(message);
 }
 static void tcpReceive(B *p, int n) {
@@ -169,16 +167,6 @@ static int starts(B *p, char *s) {
   }
   return 1;
 }
-static int httpValue(B *p, char *value) {
-  while (*p == ' ' || *p == '\t')
-    p++;
-  if (!starts(p, value))
-    return 0;
-  p += length(value);
-  while (*p == ' ' || *p == '\t')
-    p++;
-  return *p == '\r' || *p == ';';
-}
 static void httpData(B *data, U size, int final) {
   if (size > sizeof tcp.body - 1 - tcp.used) {
     netEnd("Response too large (48 KiB)");
@@ -229,19 +217,6 @@ static void httpData(B *data, U size, int final) {
         }
         if (starts(b + j, "transfer-encoding: chunked"))
           tcp.chunked = 1;
-        if (net.kind == NET_PAGE && starts(b + j, "content-type:")) {
-          B *value = b + j + 13;
-          tcp.html = httpValue(value, "text/html");
-          if (!tcp.html && !httpValue(value, "text/plain")) {
-            netEnd("Only HTML and plain text are supported");
-            return;
-          }
-        }
-        if (net.kind == NET_PAGE && starts(b + j, "content-encoding:") &&
-            !httpValue(b + j + 17, "identity")) {
-          netEnd("Compressed pages are unsupported");
-          return;
-        }
       }
   }
   B *body = b + tcp.header;
@@ -304,10 +279,6 @@ static void httpData(B *data, U size, int final) {
   netLog(result);
   if ((net.kind && net.kind <= 2) || eq(net.host, "example.com"))
     net.online = 1;
-  if (net.kind == NET_PAGE) {
-    netEnd(browserReceive(body, n, tcp.html) ? "Page loaded" : "No readable text");
-    return;
-  }
   if (net.kind) {
     saveDownload(body, n);
     return;

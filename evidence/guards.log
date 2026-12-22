@@ -1,0 +1,29 @@
+PASS host policy: ReadOnly, exact capacity boundaries, block size, partition, alignment and port (synthetic UEFI, no QEMU)
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+screen boot
+PASS first: SHA-256 and metadata unchanged
+screen boot
+PASS middle: SHA-256 and metadata unchanged
+screen boot
+PASS last: SHA-256 and metadata unchanged
+screen boot
+PASS hidden-last: SHA-256 and metadata unchanged
+screen boot
+PASS port: SHA-256 and metadata unchanged
+screen boot
+PASS small: SHA-256 and metadata unchanged
+screen boot
+PASS large: sparse size, blocks and mtime unchanged
+screen boot
+PASS readonly: SHA-256 and metadata unchanged
+screen boot
+PASS readonly-blk: SHA-256 and metadata unchanged
+screen boot
+PASS two: SHA-256 and metadata unchanged
+screen boot
+PASS hidden-second: SHA-256 and metadata unchanged
+screen boot
+PASS cancel: SHA-256 and metadata unchanged
+screen boot
+screen scan
+PASS escape: sparse size, blocks and mtime unchanged

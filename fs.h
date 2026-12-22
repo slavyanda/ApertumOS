@@ -28,7 +28,9 @@ static Index fs, lastFs, testFs;
 #define nodes fs.node
 static int trashView;
 static int cwd = ROOT, selection, focusList[COUNT], items;
-static B changed[COUNT];
+static B changed[COUNT],virtualNode[COUNT];
+static int unixReadOnly(int i){return i>=0 && i<COUNT && virtualNode[i];}
+static void unixRefreshVirtual(void);
 // Recycled roots keep their parent. Their descendants stay linked and hidden.
 static int under(int i, int root) {
   while (i != ROOT) {
@@ -72,7 +74,7 @@ static int legal(char *s) {
   return 1;
 }
 static int create(int dir, char *name, int type) {
-  if (!legal(name) || idByName(dir, name) >= 0)
+  if (dir<0 || dir>ROOT || (dir!=ROOT && nodes[dir].type!=DIR) || unixReadOnly(dir) || !legal(name) || idByName(dir, name) >= 0)
     return -1;
   for (int i = 1; i < INBOX; i++)
     if (!nodes[i].type) {
@@ -101,7 +103,7 @@ static void listDir() {
 }
 static int recycle(int i) {
   if (i <= 0 || i >= INBOX || !nodes[i].type || nodes[i].type == APP ||
-      hidden(i) || under(cwd, i))
+      unixReadOnly(i) || hidden(i) || under(cwd, i))
     return 0;
   if (under(file, i)) {
     file = 0;
@@ -204,7 +206,8 @@ static int syncVolume() {
   fs.still = still;
   fs.speed = speed;
   fs.ru = ru;
-  fs.current = file;
+  fs.current = unixReadOnly(file)?0:file;
+  fs.pad[0]=autoTheme;
   int dirty = 0;
   for (int i = 0; i < COUNT; i++)
     if (changed[i] && nodes[i].type && nodes[i].type != DIR) {
@@ -220,22 +223,27 @@ static int syncVolume() {
       }
       dirty = 1;
     }
-  if (!dirty && same(&fs, &lastFs, sizeof fs)) {
+  // Only persistent inodes enter the mirrored AFS3 indices.
+  memcpy(&testFs,&fs,sizeof fs);
+  for(int i=0;i<COUNT;i++)if(virtualNode[i])testFs.node[i]=(Node){0};
+  if (!dirty && same(&testFs, &lastFs, sizeof fs)) {
     ioError = 0;
     return 1;
   }
   fs.magic = 0x33534641;
   fs.gen = generation + 1;
-  fs.crc = indexCrc(&fs);
+  testFs.magic=fs.magic;
+  testFs.gen=fs.gen;
+  fs.crc = testFs.crc = indexCrc(&testFs);
   int next = slot == 0 ? 1 : 0;
-  if (!transfer(META + 512 * next + 1, fs.node, 420, 1) ||
-      !transfer(META + 512 * next, &fs, 1, 1)) {
+  if (!transfer(META + 512 * next + 1, testFs.node, 420, 1) ||
+      !transfer(META + 512 * next, &testFs, 1, 1)) {
     ioError = 1;
     return 0;
   }
   generation = fs.gen;
   slot = next;
-  memcpy(&lastFs, &fs, sizeof fs);
+  memcpy(&lastFs, &testFs, sizeof fs);
   memset(changed, 0, COUNT);
   ioError = 0;
   return 1;
@@ -260,6 +268,7 @@ static void loadVolume() {
     recovered = a < 0 || b < 0;
     generation = fs.gen;
     theme = fs.theme;
+    autoTheme=fs.pad[0]&1;
     palette = fs.palette % 3;
     background = fs.background % 3;
     solid = fs.solid & 1;
@@ -326,6 +335,7 @@ static void enterDir(int d) {
   listDir();
 }
 static void openText(int i) {
+  if(unixReadOnly(i))unixRefreshVirtual();
   file = i;
   pos = length(files[i]);
   openapp(NOTE);

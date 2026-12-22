@@ -159,7 +159,7 @@ static void calculator(int x, int y, int click) {
       txt(txt(x + 16, y + 8, muted, left) + 10, y + 8, mint, op);
     }
     if (calc.error)
-      txt(x + 15, y + 40, 0xffac99,
+      txt(x + 15, y + 40, palette?0xffac99:0xb22445,
           calc.error == 1 ? "Деление на ноль" : "Число слишком велико");
     else
       text(x + 350 - length(out) * 18, y + 31, white, out, 2);

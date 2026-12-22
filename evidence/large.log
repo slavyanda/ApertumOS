@@ -1,0 +1,48 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+SATA0 131072 MiB, 8 vCPU 16448 MiB
+PCI 8086:2922 AHCI, media ['sataqa', 'ide2-cd0']
+screen boot
+Scan 0s, cumulative SATA0 reads 144.0 MiB, disk 131072 MiB
+Scan 32s, cumulative SATA0 reads 9596.0 MiB, disk 131072 MiB
+Scan 62s, cumulative SATA0 reads 17724.0 MiB, disk 131072 MiB
+Scan 93s, cumulative SATA0 reads 25264.0 MiB, disk 131072 MiB
+Scan 125s, cumulative SATA0 reads 32944.0 MiB, disk 131072 MiB
+Scan 155s, cumulative SATA0 reads 40192.0 MiB, disk 131072 MiB
+Scan 187s, cumulative SATA0 reads 48612.0 MiB, disk 131072 MiB
+Scan 219s, cumulative SATA0 reads 56360.0 MiB, disk 131072 MiB
+Scan 251s, cumulative SATA0 reads 65928.0 MiB, disk 131072 MiB
+Scan 283s, cumulative SATA0 reads 76216.0 MiB, disk 131072 MiB
+Scan 314s, cumulative SATA0 reads 87016.0 MiB, disk 131072 MiB
+Scan 346s, cumulative SATA0 reads 96772.0 MiB, disk 131072 MiB
+Scan 378s, cumulative SATA0 reads 106424.0 MiB, disk 131072 MiB
+Scan 410s, cumulative SATA0 reads 116828.0 MiB, disk 131072 MiB
+Scan 442s, cumulative SATA0 reads 127560.0 MiB, disk 131072 MiB
+PASS confirmation after 454.1s, SATA0 read 137438965760 B, no writes
+screen verified
+PASS protective MBR, both GPT CRCs and arrays, partition bounds, AFS marker, exact ESP d1688324b8cc59ea0cb7695a312b204bcdee819b061b2d042bab9b93883cdcbf
+PASS new sparse copy, before first boot: ../sata/clean128.raw
+PCI 8086:2922 AHCI, media ['sataqa']
+screen disk-boot
+screen disk-mouse
+PASS PS/2 pointer, click, terminal input
+AFS3 /home/guest/proof gen 2 CRC OK
+PCI 8086:2922 AHCI, media ['sataqa']
+screen cold-boot
+AFS3 /home/guest/checked gen 3 CRC OK
+PASS protective MBR, both GPT CRCs and arrays, partition bounds, AFS marker, exact ESP d1688324b8cc59ea0cb7695a312b204bcdee819b061b2d042bab9b93883cdcbf
+RAW  268435456 sectors of 512 bytes, 267911168 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   AFS volume marker
+OK   AFS3 slot 0: generation 3, index CRC32 and 8 file CRCs
+OK   AFS3 slot 1: generation 2, index CRC32 and 7 file CRCs
+PASS ApertumOS RAW checks
+PASS two disk-only boots and persisted AFS3 file across cold boot
+PCI 8086:2922 AHCI, media ['sataqa', 'ide2-cd0']
+screen reinstall
+screen refused
+qemu-system-x86_64: terminating on signal 15 from pid 48 (python3)
+PASS nonblank reinstall refused, zero SATA0 writes, sparse content unchanged

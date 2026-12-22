@@ -1,0 +1,71 @@
+Installed EFI bytes 1217024
+Installed EFI bytes 2726400
+xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.
+
+Drive current: -outdev 'stdio:ApertumOS-0.7.0.3-prev-Setup-x86_64.iso'
+Media current: stdio file, overwriteable
+Media status : is blank
+Media summary: 0 sessions, 0 data blocks, 0 data, 13.9g free
+Added to ISO image: directory '/'='/tmp/tmpwcjbnlet'
+xorriso : UPDATE :       8 files added in 1 seconds
+xorriso : UPDATE :       8 files added in 1 seconds
+ISO image produced: 3586 sectors
+Written to medium : 3586 sectors at LBA 0
+Writing to 'stdio:ApertumOS-0.7.0.3-prev-Setup-x86_64.iso' completed successfully.
+
+RAW  524288 sectors of 512 bytes, 0 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   ESP 4194304-byte comparison
+OK   AFS volume marker
+OK   AFS3 slot 0: unused (zero index)
+OK   AFS3 slot 1: unused (zero index)
+NOTE No committed AFS3 index yet. Disk layout only.
+PASS ApertumOS RAW checks
+ISO SHA256 4ba9f3147caeb8bb415e990b897a3903d4fd60642b36ace8e660918888840e00
+screen boot
+Desktop (1280, 720)
+screen terminal
+PASS Live boot, terminal, power off
+PASS BSD compatibility functions
+PASS 132 checks: Unix commands, AFS3 sync/reload, overflow, error paths
+PASS stress: 200000 parses and 5000 dispatches
+PASS 133 checks: Unix commands, AFS3 sync/reload, overflow, error paths
+PASS ASan/UBSan, 200000 parser cases including 5000 dispatches
+ISO SHA256 4ba9f3147caeb8bb415e990b897a3903d4fd60642b36ace8e660918888840e00
+SATA0 256 MiB, 2 vCPU 2048 MiB
+PCI 8086:2922 AHCI, media ['sataqa', 'ide2-cd0']
+screen boot
+Scan 0s, cumulative SATA0 reads 120.0 MiB, disk 256 MiB
+PASS confirmation after 1.1s, SATA0 read 268447744 B, no writes
+screen verified
+PASS protective MBR, both GPT CRCs and arrays, partition bounds, AFS marker, exact ESP b8eecb523e8330a9b59e27afda2ad5d9e59e467132eed15f18a444cbc97154eb
+PASS entire 256 MiB RAW matches reference.raw
+PCI 8086:2922 AHCI, media ['sataqa']
+screen disk-boot
+screen disk-mouse
+PASS PS/2 pointer, click, terminal input
+AFS3 /home/guest/proof gen 2 CRC OK
+PCI 8086:2922 AHCI, media ['sataqa']
+screen cold-boot
+AFS3 /home/guest/checked gen 3 CRC OK
+PASS protective MBR, both GPT CRCs and arrays, partition bounds, AFS marker, exact ESP b8eecb523e8330a9b59e27afda2ad5d9e59e467132eed15f18a444cbc97154eb
+RAW  524288 sectors of 512 bytes, 0 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   AFS volume marker
+OK   AFS3 slot 0: generation 3, index CRC32 and 8 file CRCs
+OK   AFS3 slot 1: generation 2, index CRC32 and 7 file CRCs
+PASS ApertumOS RAW checks
+PASS two disk-only boots and persisted AFS3 file across cold boot
+PCI 8086:2922 AHCI, media ['sataqa', 'ide2-cd0']
+screen reinstall
+screen refused
+qemu-system-x86_64: terminating on signal 15 from pid 113 (python3)
+PASS nonblank reinstall refused, zero SATA0 writes, sparse content unchanged

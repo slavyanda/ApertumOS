@@ -12,7 +12,7 @@ _Static_assert(sizeof(Package) == 256 && sizeof(Ins) == 8, "ABI");
 typedef struct {
   U pid, pc, reg[16], ram[16384], key, priority, seed, steps;
   L wake;
-  int halted;
+  int halted, stopped;
   B code[32768];
   char output[6][55];
   U bar[6];
@@ -162,6 +162,18 @@ static void imports() {
   syncVolume();
   listDir();
 }
+#include "bundled.h"
+static void seedPackage(char *name,B *data,U size) {
+  if(!verified((Package *)data,size) || idByName(INBOX,name)>=0)return;
+  int i=create(INBOX,name,PKG);
+  if(i>=0){memcpy(files[i],data,size);nodes[i].size=size;}
+}
+static void seedPackages(void) {
+  if(!mounted || fs.pad[2] || nodes[INBOX].type!=DIR)return;
+  seedPackage("counter.ospkg",example_counter,sizeof example_counter);
+  seedPackage("dice.ospkg",example_dice,sizeof example_dice);
+  fs.pad[2]=1;
+}
 static int installed(char *id) { return idByName(APPS, id); }
 static int installPkg(int j) {
   if (!okPkg(j) || nodes[j].type != PKG || !syncVolume())
@@ -245,7 +257,7 @@ static int schedule() {
   int dirty = 0;
   for (int a = BUILTIN; a < N; a++) {
     Process *p = proc + a;
-    if (!win[a].active || p->halted || p->wake > runtimeClock)
+    if (!win[a].active || p->halted || p->stopped || p->wake > runtimeClock)
       continue;
     Package *pkg = (Package *)p->code;
     for (U budget = p->priority * 256; budget; budget--) {
@@ -372,7 +384,8 @@ static void processWindow(int a, int x, int y) {
     } else
       txt(x, v, white, p->output[j]);
   }
-  if (p->halted)
+  if(p->stopped) txt(x,y+311,mint,"Пауза   kill -CONT PID");
+  else if (p->halted)
     txt(x, y + 311, 0xff9980, "Ошибка программы. Процесс остановлен.");
   else {
     char buf[16];
@@ -406,7 +419,7 @@ static void ps() {
       Process *p = proc + a;
       char row[61];
       copy(row, num(p->pid));
-      copy(row + length(row), p->halted                ? " FAULT "
+      copy(row + length(row), p->halted ? " FAULT " : p->stopped ? " STOP "
                               : p->wake > runtimeClock ? " SLEEP "
                                                        : " READY ");
       copy(row + length(row), title[a]);
@@ -479,10 +492,22 @@ static void shell(char *line) {
     return;
   }
   if (eq(cmd, "kill") || eq(cmd, "nice")) {
+    int signal=eq(cmd,"kill"), stop=eq(a,"-STOP"), resume=eq(a,"-CONT");
+    if (signal && (stop || resume || eq(a,"-TERM") || eq(a,"-KILL"))) {
+      a=b;
+    } else if(signal && *b) {
+      logline("usage: kill [-STOP|-CONT|-TERM|-KILL] PID");return;
+    }
+    if(!signal && (decimal(b)<1 || decimal(b)>4)){
+      logline("usage: nice PID 1..4");return;
+    }
+    if(*t){logline("Unexpected argument");return;}
     for (int j = BUILTIN; j < N; j++)
       if (win[j].active && proc[j].pid == decimal(a)) {
-        if (eq(cmd, "kill"))
-          closeApp(j);
+        if(signal && (stop || resume)){
+          if(proc[j].halted){logline("Faulted process");return;}
+          proc[j].stopped=stop;
+        }else if (signal) closeApp(j);
         else
           proc[j].priority = clamp(decimal(b), 1, 4);
         logline("OK");

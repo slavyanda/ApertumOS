@@ -1,0 +1,39 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+screen boot
+Desktop (1280, 720)
+PASS home folder and first row selected
+PASS pointer hotspot and tracking
+PASS wheel down
+PASS wheel up
+PASS right-click properties
+PASS title drag and release
+PASS resize by 60x55
+PASS maximize
+PASS restore
+PASS minimize
+PASS dock restore
+PASS window close
+PASS reopen at default size
+PASS Documents from sidebar
+PASS open terminal from Files
+PASS one click in inactive window returns home
+PASS file from terminal visible in Documents
+PASS open text in editor
+screen edited
+PASS insertion at pointer position, editor to shell
+PASS terminal scrollback
+screen editing
+PASS keyboard editing and command execution
+PASS workspace 2
+PASS workspace 1 restored
+PASS launcher search goes to mouse settings
+PASS settings page 1
+PASS settings page 2
+PASS settings page 3
+PASS settings page 4
+PASS power dialog, cancel
+PASS session repeat
+PASS session locked
+PASS session wrong
+PASS session unlocked
+PASS guest power off

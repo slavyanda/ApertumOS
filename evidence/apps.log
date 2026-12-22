@@ -1,0 +1,23 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+screen boot
+Desktop (1280, 720)
+PASS Live 1280x720
+PASS calculator updates after mouse input
+PASS mouse 6*7 equals 42 typed via keyboard
+PASS division by zero displays an error
+PASS next digit recovers from calculator error
+PASS Paint opens an empty white canvas
+PASS mouse drag makes a continuous 346-pixel blue line
+PASS undo restores exact canvas
+PASS Z restores stroke
+PASS red palette and frame tool draw all corners
+PASS Gallery reopens the saved AFS3 BMP with all 115072 pixels intact
+PASS wheel zooms in
+PASS wheel returns to 1x
+PASS Gallery sends image back to Paint
+PASS stopwatch advances
+PASS pause keeps elapsed seconds
+PASS reset returns to zero
+PASS pairs game reveals a card
+PASS Lights toggles the chosen square and its four neighbours
+qemu-system-x86_64: terminating on signal 15 from pid 530 (python3)

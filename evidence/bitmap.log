@@ -1,0 +1,39 @@
+RAW SHA256 a89fb542911307d3eb9e71aff7d3f9c7275637daaafb691e514c056f135a95fd
+screen boot
+Desktop (1280, 720)
+PASS DISPI readback 1280x720 32 bpp, stride 1280, 16 MiB VRAM
+PASS Paint opens an empty white canvas
+PASS mouse drag makes a continuous 346-pixel blue line
+PASS undo restores exact canvas
+PASS Z restores stroke
+PASS red palette and frame tool draw all corners
+PASS Gallery reopens the saved AFS3 BMP with all 115072 pixels intact
+PASS wheel zooms in
+PASS wheel returns to 1x
+PASS Gallery sends image back to Paint
+PASS power off
+RAW  524288 sectors of 512 bytes, 0 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   AFS volume marker
+OK   AFS3 slot 0: generation 1, index CRC32 and 6 file CRCs
+OK   AFS3 slot 1: generation 2, index CRC32 and 7 file CRCs
+PASS ApertumOS RAW checks
+screen boot
+Desktop (1024, 768)
+PASS DISPI readback 1024x768 32 bpp, stride 1024, 16 MiB VRAM
+PASS SATA0 cold boot 1280x720 to 1024x768: all 115072 BMP pixels match
+PASS power off
+RAW  524288 sectors of 512 bytes, 0 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   AFS volume marker
+OK   AFS3 slot 0: generation 1, index CRC32 and 6 file CRCs
+OK   AFS3 slot 1: generation 2, index CRC32 and 7 file CRCs
+PASS ApertumOS RAW checks

@@ -1,0 +1,30 @@
+RAW SHA256 a89fb542911307d3eb9e71aff7d3f9c7275637daaafb691e514c056f135a95fd
+screen boot
+Desktop (1024, 768)
+AFS3 /home/guest/proof gen 2 CRC OK
+AFS3 /home/guest/proof gen 3 CRC OK
+PASS power off
+PASS adjacent AFS3 generations
+PASS two different generations on disk
+PASS external reader rejects broken latest CRC
+screen boot
+Desktop (1024, 768)
+AFS3 /home/guest/recovered gen 3 CRC OK
+PASS power off
+RAW  524288 sectors of 512 bytes, 0 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   AFS volume marker
+OK   AFS3 slot 0: generation 3, index CRC32 and 8 file CRCs
+OK   AFS3 slot 1: generation 2, index CRC32 and 7 file CRCs
+PASS ApertumOS RAW checks
+PASS fallback file kept after next sync
+screen boot
+Desktop (1024, 768)
+screen no-volume
+PASS sync failure stops power-off
+PASS test monitor exit
+PASS missing marker refuses disk writes on power-off attempt

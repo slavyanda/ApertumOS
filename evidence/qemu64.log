@@ -1,0 +1,33 @@
+q35, CPU qemu64, 2048 MiB, SATA0, 2 vCPU
+QCOW2 SHA256 ba0a816764d4ff4409808748f4b2d7d89570bb18d4037bd2c44d279279cac063
+PASS independent QCOW2
+PASS supported capacity
+No errors were found on the image.
+23/2097152 = 0.00% allocated, 100.00% fragmented, 100.00% compressed clusters
+Image end offset: 720896
+screen boot
+Desktop (1280, 720)
+screen ahci
+screen video
+PASS clean shutdown
+screen boot
+Desktop (1600, 900)
+PASS video preference on QCOW2
+screen persistent
+PASS clean shutdown
+No errors were found on the image.
+39/2097152 = 0.00% allocated, 69.23% fragmented, 58.97% compressed clusters
+Image end offset: 1769472
+RAW  268435456 sectors of 512 bytes, 267911168 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   AFS volume marker
+OK   AFS3 slot 0: generation 3, index CRC32 and 7 file CRCs
+OK   AFS3 slot 1: generation 4, index CRC32 and 8 file CRCs
+PASS ApertumOS RAW checks
+PASS storage CRC and bytes
+PASS checked CRC and bytes
+PASS distribution image unchanged

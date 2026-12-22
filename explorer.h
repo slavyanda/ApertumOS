@@ -3,6 +3,9 @@ static char typed[256];
 static int nameRu, namePos;
 static void prompt(int action) {
   notice = "";
+  if(!trashView && (unixReadOnly(cwd)||(action!=1 && items && unixReadOnly(focusList[selection])))){
+    notice="Только чтение";return;
+  }
   if (trashView ? action != 4 : (cwd == APPS || (action == 1 && cwd == INBOX)))
     return;
   if (action != 1 && !items)
@@ -62,13 +65,14 @@ static void formKey(int k, char c) {
   listDir();
 }
 static void newfile() {
-  if (trashView || cwd == APPS || cwd == INBOX)
-    enterDir(ROOT);
+  if (trashView || cwd == APPS || cwd == INBOX || unixReadOnly(cwd))
+    enterDir(guestHome());
   char name[40] = "note-";
   int j = -1;
   for (int k = 1; k <= COUNT; k++) {
-    copy(name + 5, num(k));
-    copy(name + length(name), ".txt");
+    strlcpy(name, "note-", sizeof name);
+    strlcat(name, num(k), sizeof name);
+    strlcat(name, ".txt", sizeof name);
     if (idByName(cwd, name) < 0) {
       j = create(cwd, name, TXT);
       break;
@@ -193,6 +197,7 @@ static void fileClick(int x, int y) {
       packageAction(83);
     return;
   }
+  if(!trashView && hit(x+256,y,96,34)){openapp(TERM);return;}
   if (hit(x + 256, y, 96, 34))
     fileKey(0, 'b');
   else if (trashView && hit(x + 74, y, 174, 34)) {
@@ -212,7 +217,7 @@ static void fileClick(int x, int y) {
     fileKey(81, 0);
   else
     for (int i = 0; i < 8 && page * 8 + i < items; i++)
-      if (hit(x, y + 52 + i * 36, 570, 34)) {
+      if (hit(x, y + 48 + i * 35, 570, 33)) {
         selection = page * 8 + i;
         if (!trashView)
           activateEntry();
@@ -296,29 +301,64 @@ static void explorer(int x, int y) {
     txt(x, y + 302, mint, notice);
     return;
   }
-  button(x, y, 66, "..", 0);
+  button(x, y, 66, "Вверх", 0);
   button(x + 74, y, 84, trashView ? "Вернуть" : "+ Файл", 1);
   button(x + 160, y, 88, trashView ? "Удалить" : "+ Папка", 0);
-  button(x + 256, y, 96, trashView ? "Назад" : "Корзина", trashView);
-  txt(x + 362, y + 8, mint,
-      trashView     ? num(items)
-      : cwd == ROOT ? "/"
-                    : clipName(nodes[cwd].name, 6));
+  button(x + 256, y, 96, trashView ? "Назад" : "Терминал", trashView);
+  txt(x+363,y+8,muted,num(page+1));
+  txt(x+381,y+8,muted,"/");
+  txt(x+393,y+8,muted,num(max(1,(items+7)/8)));
   button(x + 420, y, 70, "<", 0);
   button(x + 500, y, 70, ">", 0);
   if (!items)
     txt(x, y + 80, muted, trashView ? "Корзина пуста" : "Папка пуста");
   for (int i = 0; i < 8 && page * 8 + i < items; i++) {
-    int row = page * 8 + i, j = focusList[row], v = y + 52 + i * 36;
+    int row = page * 8 + i, j = focusList[row], v = y + 48 + i * 35;
     Node *t = nodes + j;
-    button(x, v, 570, clipName(t->name, 43), row == selection);
-    txt(x + 416, v + 8, row == selection ? ink : white,
+    if(row==selection || hit(x,v,570,33)) card(x,v,570,33,row==selection?mix(panel,mint,42):light);
+    if(row==selection)glass(x+1,v+6,3,21,1,mint,256);
+    if(t->type==DIR){
+      glass(x+11,v+7,11,8,2,0xe8931a,256);glass(x+11,v+10,23,15,3,0xf6a42d,256);
+      glass(x+11,v+13,23,13,3,0xffcb56,256);
+    }else{
+      glass(x+14,v+5,17,22,3,0x488eed,256);
+      for(int l=0;l<3;l++)box(x+17,v+11+4*l,11-l*2,1,0xffffff);
+    }
+    txt(x+46,v+8,white,clipName(t->name,38));
+    txt(x + 416, v + 8, muted,
         t->type == DIR   ? "Папка"
         : t->type == PKG ? "Пакет"
         : t->type == BIN ? "Байты"
         : t->type == APP ? "A1"
                          : "Текст");
     if (t->type != DIR)
-      txt(x + 506, v + 8, row == selection ? ink : white, num(t->size));
+      txt(x + 506, v + 8, muted, num(t->size));
+  }
+}
+
+// The sidebar uses the same directories that the terminal resolves.
+static void placesPanel(int x,int y,int click){
+  char *labels[]={"Домашняя","Документы","Изображения","Проекты","Загрузки","Программы","Система /","Корзина"};
+  int h=guestHome();
+  int dirs[]={h,idByName(h,"Documents"),idByName(h,"Pictures"),idByName(h,"Projects"),INBOX,APPS,ROOT,-1};
+  if(!click) card(x,y,148,328,ink);
+  for(int i=0;i<8;i++){
+    int j=dirs[i],v=y+6+39*i+(i>=6?7:0);
+    int active=trashView?i==7:cwd==j;
+    int exists=i==7||directory(j);
+    if(click){
+      if(hit(x+5,v,138,34)){
+        notice="";
+        if(i==7){if(!trashView)fileKey(0,'b');}
+        else if(exists)enterDir(j);
+        else notice="Папка переименована или удалена";
+        return;
+      }
+    }else{
+      if(i==6)box(x+14,v-6,120,1,light);
+      if(active||hit(x+5,v,138,34))card(x+5,v,138,34,active?mix(ink,mint,38):light);
+      if(active)glass(x+6,v+7,3,20,1,mint,256);
+      txt(x+18,v+8,active?mint:exists?white:muted,labels[i]);
+    }
   }
 }

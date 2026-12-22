@@ -1,0 +1,48 @@
+RAW  268435456 sectors of 512 bytes, 267911168 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   ESP 4194304-byte comparison
+OK   AFS volume marker
+OK   AFS3 slot 0: unused (zero index)
+OK   AFS3 slot 1: unused (zero index)
+NOTE No committed AFS3 index yet. Disk layout only.
+PASS ApertumOS RAW checks
+image: ../release/ApertumOS-0.7.0.3-prev-SATA0-128GiB.qcow2
+file format: qcow2
+virtual size: 128 GiB (137438953472 bytes)
+disk size: 640 KiB
+cluster_size: 65536
+Format specific information:
+    compat: 1.1
+    compression type: zlib
+    lazy refcounts: false
+    refcount bits: 16
+    corrupt: false
+    extended l2: false
+Child node '/file':
+    filename: ../release/ApertumOS-0.7.0.3-prev-SATA0-128GiB.qcow2
+    protocol type: file
+    file length: 704 KiB (720896 bytes)
+    disk size: 640 KiB
+No errors were found on the image.
+23/2097152 = 0.00% allocated, 100.00% fragmented, 100.00% compressed clusters
+Image end offset: 720896
+Images are identical.
+ba0a816764d4ff4409808748f4b2d7d89570bb18d4037bd2c44d279279cac063  ../release/ApertumOS-0.7.0.3-prev-SATA0-128GiB.qcow2
+Comparing installation (q35 / 8 vCPU / 16448 MiB) with QCOW2 (q35 / 2 vCPU / 2048 MiB), both before first start
+Images are identical.
+RAW  268435456 sectors of 512 bytes, 267911168 extra unallocated sectors
+OK   protective MBR
+OK   primary GPT + entries
+OK   backup GPT + entries
+OK   matching GPT copies
+OK   FAT16 + EFI/BOOT/BOOTX64.EFI (MZ, PE32+)
+OK   ESP 4194304-byte comparison
+OK   AFS volume marker
+OK   AFS3 slot 0: unused (zero index)
+OK   AFS3 slot 1: unused (zero index)
+NOTE No committed AFS3 index yet. Disk layout only.
+PASS ApertumOS RAW checks

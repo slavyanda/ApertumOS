@@ -1,0 +1,8 @@
+*.sh text eol=lf
+*.iso binary
+*.img binary
+*.qcow2 binary
+*.zip binary
+*.ospkg binary
+*.png binary
+*.tar.gz binary

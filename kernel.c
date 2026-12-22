@@ -29,6 +29,7 @@ int memcmp(const void *p, const void *q, L n) {
       return a[i] - b[i];
   return 0;
 }
+#include "bsd_lib.h"
 void *memmove(void *p, const void *q, L n) {
   B *a = p;
   const B *b = q;
@@ -71,14 +72,49 @@ static inline B in(U port) {
 typedef void (*Reset)(U, L, L, void *);
 #include "acpi.h"
 static Reset resetSystem;
+static inline U pciRead(U addr) {
+  U v;
+  asm volatile("outl %0,%%dx" ::"a"(addr), "d"(0xcf8));
+  asm volatile("inl %%dx,%0" : "=a"(v) : "d"(0xcfc));
+  return v;
+}
+static U checksum(const void *data, U n) {
+  const B *p = data;
+  U c = ~0u;
+  while (n--) {
+    c ^= *p++;
+    for (int i = 0; i < 8; i++)
+      c = (c >> 1) ^ (0xedb88320u & -(c & 1));
+  }
+  return ~c;
+}
+#include "storage.h"
 #include "display.h"
+#if defined(APERTUM_SETUP) || defined(APERTUM_DISK_MENU)
+#include "bootconsole.h"
+#endif
+#ifdef APERTUM_SETUP
+#include "setup.h"
+#endif
+#if defined(APERTUM_SETUP) || defined(APERTUM_DISK_MENU)
+#include "bootui.h"
+#endif
+static void tabletProbe(Fn *);
+static U tabBase;
 L boot(void *image, void *table) {
   powerInit(table);
   resetSystem = *(Reset *)(*(B **)((B *)table + 88) + 104);
   Fn *bs = *(Fn **)((B *)table + 96);
 
+#if defined(APERTUM_SETUP) || defined(APERTUM_DISK_MENU)
+  bootMenu(table,bs);
+#ifdef APERTUM_DISK_MENU
+  identifyBootDisk(bs,image);
+#endif
+#endif
   if (!displayInit(bs, table))
     return 3;
+  tabletProbe(bs);
   for (int k = 0; k < 4; k++) {
     L len = sizeof map, key, step;
     U ver;
@@ -104,67 +140,25 @@ void machinePower(int off) {
     out(100, 254);
   asm volatile("sti");
 }
+#include "ps2.h"
 #include "desktop.h"
-// i8042, translated scan set 1. Polling keeps firmware IRQ vectors unused.
-static void ready() {
-  for (int i = 0; i < 100000 && (in(100) & 2); i++)
-    ;
-}
-static void ctl(B c) {
-  ready();
-  out(100, c);
-}
-static void send(B c) {
-  ready();
-  out(96, c);
-}
-static int readps() {
-  for (int i = 0; i < 100000; i++)
-    if (in(100) & 1)
-      return in(96);
-  return -1;
-}
-static void ps2() {
-  ctl(0xad);
-  ctl(0xa7);
-  for (int i = 0; i < 128 && (in(100) & 1); i++)
-    in(96);
-  ctl(0x20);
-  int cfg = readps();
-  ctl(0x60);
-  send((cfg & 12) | 64);
-  ctl(0xae);
-  ctl(0xa8);
-  send(244);
-  readps();
-  ctl(212);
-  send(246);
-  readps();
-  ctl(212);
-  send(243);
-  if (readps() == 250) {
-    ctl(212);
-    send(200);
-    readps();
-  }
-  ctl(212);
-  send(244);
-  readps();
-}
 static int rtc(int r) {
   out(112, r);
   int a = in(113);
   return (a >> 4) * 10 + (a & 15);
 }
 #include "timer.h"
+#include "tablet.h"
 static void kernel() {
+  videoTakeover();
   ps2();
   init();
   timer_init();
+  tabletInit();
   if (ethernetInit())
     startDhcp();
   int idx = 0, last = -1, dirty = 1;
-  B p[3];
+  B p[4];
   for (;;) {
     int ox = mx, oy = my, commit = 0;
     for (int n = 0; n < 128; n++) {
@@ -172,16 +166,20 @@ static void kernel() {
       if (!(s & 1))
         break;
       B a = in(96);
+      if (s & 0xc0) {idx=0; continue;}
       if (s & 32) {
         if (!idx && !(a & 8))
           continue;
         p[idx++] = a;
-        if (idx == 3) {
+        if (idx == mouseBytes) {
           idx = 0;
           int buttons = p[0] & 3;
           commit |= buttons != held;
-          mouse(p[1] - ((p[0] & 16) ? 256 : 0), ((p[0] & 32) ? 256 : 0) - p[2],
-                buttons);
+          int x=(p[0]&64)?0:p[1]-((p[0]&16)?256:0);
+          int y=(p[0]&128)?0:((p[0]&32)?256:0)-p[2];
+          mouse(x,y,buttons);
+          int wheel=mouseBytes==4 ? ((int)(p[3]&15)^8)-8 : 0;
+          if(wheel){ mouseWheel(wheel); dirty=1; }
           dirty |= buttons || commit;
         }
       } else {
@@ -190,6 +188,7 @@ static void kernel() {
         dirty = 1;
       }
     }
+    tabletPoll(&dirty,&commit);
     static L prior, frame;
     static int repaint;
     if (prior != ticks || ticks < 4) {

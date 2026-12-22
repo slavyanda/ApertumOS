@@ -26,7 +26,6 @@ static U pseudo(U a, U b, U proto, U len) {
   return (a >> 16) + (a & 65535) + (b >> 16) + (b & 65535) + proto + len;
 }
 enum { OFFLINE, DISCOVER, REQUEST, READY, ARP_DNS, DNS, ARP_TCP, SYN, STREAM };
-enum { NET_PAGE = 4 }; // 0 is terminal GET, 1–3 are package downloads.
 static struct {
   int state, tries, changed, kind, secure, online;
   B expectedHash[32];
@@ -130,7 +129,7 @@ static void dhcpSend(void) {
 }
 static void startDhcp(void) {
   net.online = 0;
-  net.local = 0;
+  net.local = net.mask = net.router = net.dns = net.server = net.offer = 0;
   net.state = DISCOVER;
   net.xid = randomWord();
   if (!net.xid)
@@ -179,7 +178,8 @@ static void dhcpReply(B *p, int n) {
     net.tries = 0;
     net.due = 0;
   } else if (type == 5 && net.state == REQUEST && server == net.server &&
-             be32(p + 16) == net.offer && mask && router && dns) {
+             be32(p + 16) == net.offer && mask) {
+    // A LAN-only lease can validly omit DHCP router and DNS options.
     net.local = net.offer;
     net.mask = mask;
     net.router = router;
@@ -187,7 +187,7 @@ static void dhcpReply(B *p, int n) {
     net.state = READY;
     net.renew = runtimeClock + (L)lease * 50;
     net.changed = 1;
-    notify("Сеть подключена");
+    notify(router && dns ? "Сеть подключена" : "Локальная сеть подключена");
   }
 }
 static void arp(U op, B *target, U addr) {
@@ -205,7 +205,12 @@ static void arp(U op, B *target, U addr) {
   wr32(p + 24, addr);
   transmit(60);
 }
+static void netEnd(char *message);
 static void route(U ip, int state) {
+  if (!net.router && ((ip ^ net.local) & net.mask)) {
+    netEnd("No default route");
+    return;
+  }
   net.hop = ((ip ^ net.local) & net.mask) ? net.router : ip;
   net.state = state;
   net.tries = 0;
@@ -244,7 +249,6 @@ static int skipName(B *p, int n, int i) {
   }
   return -1;
 }
-static void netEnd(char *message);
 static void dnsReply(B *p, int n) {
   if (n < 12 || be16(p) != net.qid || !(p[2] & 128) || be16(p + 4) != 1)
     return;
@@ -312,13 +316,9 @@ static int netPoll(void) {
   if (!nic)
     return 0;
   if (!(REG(8) & 2)) {
-    if (net.state > READY)
-      netEnd("Network link lost");
     if (net.local)
       startDhcp();
-    int redraw = net.changed;
-    net.changed = 0;
-    return redraw;
+    return 0;
   }
   pollEthernet();
   if (net.state == READY && runtimeClock >= net.renew)

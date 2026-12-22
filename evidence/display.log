@@ -1,0 +1,48 @@
+ISO SHA256 e2454069303a9dcfddbae5def4296fe04704ea19008ad1c0decfb5b8395521b0
+RAW SHA256 a89fb542911307d3eb9e71aff7d3f9c7275637daaafb691e514c056f135a95fd
+screen boot
+Desktop (1280, 720)
+PASS DISPI readback 1280x720 32 bpp, stride 1280, 16 MiB VRAM
+PASS settings 1280 720
+PASS mode4 1600 900
+PASS DISPI readback 1600x900 32 bpp, stride 1600, 16 MiB VRAM
+PASS mode1 1024 768
+PASS DISPI readback 1024x768 32 bpp, stride 1024, 16 MiB VRAM
+PASS mode3 1280 800
+PASS DISPI readback 1280x800 32 bpp, stride 1280, 16 MiB VRAM
+PASS mode2 1280 720
+PASS DISPI readback 1280x720 32 bpp, stride 1280, 16 MiB VRAM
+PASS mode5 1920 1080
+PASS DISPI readback 1920x1080 32 bpp, stride 1920, 16 MiB VRAM
+PASS pointer hotspot after mode changes
+screen native
+screen refused
+PASS DISPI readback 1920x1080 32 bpp, stride 1920, 16 MiB VRAM
+PASS terminal-change 1600 900
+PASS DISPI readback 1600x900 32 bpp, stride 1600, 16 MiB VRAM
+AFS3 /home/guest/monitor gen 8 CRC OK
+PASS power off
+screen boot
+Desktop (1600, 900)
+PASS persistent-mode 1600 900
+PASS DISPI readback 1600x900 32 bpp, stride 1600, 16 MiB VRAM
+AFS3 /home/guest/checked gen 9 CRC OK
+PASS power off
+screen boot
+Desktop (1024, 768)
+PASS safe 1024 768
+screen fallback
+screen refused
+PASS unchanged 1024 768
+PASS power off
+screen boot
+Desktop (1280, 720)
+PASS DISPI readback 1280x720 32 bpp, stride 1280, 4 MiB VRAM
+screen low-vram
+PASS DISPI readback 1280x720 32 bpp, stride 1280, 4 MiB VRAM
+PASS power off
+screen boot
+Desktop (1280, 800)
+screen fallback
+PASS power off
+PASS native, persisted mode, Safe, 4 MiB limit, alternative GOP

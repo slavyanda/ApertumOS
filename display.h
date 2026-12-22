@@ -2,7 +2,23 @@
 enum { MAX_WIDTH = 3840, MAX_HEIGHT = 2160 };
 static int W, H;
 static U *buf[MAX_HEIGHT], *wall, *presented, *underWindow;
-static L surfaceBytes;
+static L surfaceBytes, surfaceCapacity;
+static U *surfacePool;
+static int presentValid;
+
+// Keep four non-overlapping surfaces alive across display changes. One
+// contiguous UEFI LoaderData allocation is made before ExitBootServices.
+static void displayLayout(int w, int h) {
+  W = w;
+  H = h;
+  surfaceBytes = (L)w * h * sizeof(U);
+  for (int y = 0; y < h; y++) buf[y] = surfacePool + y*w;
+  L capacity = surfaceCapacity / sizeof(U);
+  wall = surfacePool + capacity;
+  presented = wall + capacity;
+  underWindow = presented + capacity;
+  presentValid = 0;
+}
 static U preferredW, preferredH, modeCount;
 static int edidFound;
 typedef struct {
@@ -37,6 +53,8 @@ static int compatible(const Info *i) {
                            ((i->mask[0] == 255 && i->mask[2] == 0xff0000) ||
                             (i->mask[2] == 255 && i->mask[0] == 0xff0000)));
 }
+static U requestedWidth;
+static int safeBoot;
 static int displayInit(Fn *bs, void *table) {
   U id[] = {0x9042a9de, 0x4a3823dc, 0xde7afb96, 0x6a5180d0};
   void *handle = *(void **)((B *)table + 56);
@@ -62,6 +80,7 @@ static int displayInit(Fn *bs, void *table) {
     if (len >= sizeof(Info) && compatible(i)) {
       modeCount++;
       U score = i->w * i->h;
+      if (requestedWidth && i->w==requestedWidth && i->h==(requestedWidth==1024?768:720)) score+=50000000;
       if (i->w <= preferredW && i->h <= preferredH) {
         score += 10000000;
         L a = (L)i->w * preferredH, b = (L)i->h * preferredW;
@@ -88,20 +107,26 @@ static int displayInit(Fn *bs, void *table) {
     Info *i = g->m->i;
     if (!compatible(i) || !g->m->fb || g->m->bytes < (L)i->pitch * i->h * 4)
       continue;
-    surfaceBytes = (L)i->w * i->h * 4;
-    U *base = 0;
-    if (((L (*)(U, L, void **))bs[8])(2, surfaceBytes * 4, (void **)&base))
-      continue;
-    W = i->w;
-    H = i->h;
+    L need = (L)i->w * i->h * sizeof(U);
+    L reserve[] = {1920 * 1080 * sizeof(U), 1600 * 900 * sizeof(U),
+                   1280 * 800 * sizeof(U), need};
+    // Preserve the best GOP resolution on small VMs. Smaller pools simply
+    // remove unavailable runtime modes instead of forcing a lower boot mode.
+    for (U j = safeBoot ? 3 : 0; j < 4; j++) {
+      L size = reserve[j];
+      if (size < need) continue;
+      U *base = 0;
+      if (!((L (*)(U, L, void **))bs[8])(2, size*4, (void **)&base) && base) {
+        surfacePool = base;
+        surfaceCapacity = size;
+        break;
+      }
+    }
+    if (!surfacePool) continue;
     pitch = i->pitch;
     video = g->m->fb;
     swapRGB = i->format == 0 || (i->format == 2 && i->mask[0] == 255);
-    for (int y = 0; y < H; y++)
-      buf[y] = base + y * W;
-    wall = base + W * H;
-    presented = wall + W * H;
-    underWindow = presented + W * H;
+    displayLayout(i->w, i->h);
     return 1;
   }
   return 0;
@@ -110,16 +135,28 @@ static U nativeColor(U c) {
   return swapRGB ? ((c >> 16) | (c & 65280) | ((c & 255) << 16)) : c;
 }
 static void presentDisplay(int left, int top, int right, int bottom) {
-  static int valid;
+  if (!presentValid) {
+    left = top = 0;
+    right = W;
+    bottom = H;
+  }
+  if (left < 0) left = 0;
+  if (top < 0) top = 0;
+  if (right > W) right = W;
+  if (bottom > H) bottom = H;
+  if (left >= right || top >= bottom) return;
   for (int j = top; j < bottom; j++) {
-    U *last = presented + j * W, *outRow = video + j * pitch, *row = buf[j];
+    U *last = presented + j * W, *row = buf[j];
+    volatile U *outRow = video + (L)j * pitch;
     for (int i = left; i < right; i++) {
       U c = row[i];
-      if (valid && last[i] == c)
+      if (presentValid && last[i] == c)
         continue;
       last[i] = c;
       outRow[i] = nativeColor(c);
     }
   }
-  valid = 1;
+  presentValid = 1;
 }
+
+#include "stdvga.h"
