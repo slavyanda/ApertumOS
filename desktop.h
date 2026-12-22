@@ -328,7 +328,7 @@ static int showImage(int);
 static void notify(char *);
 #include "explorer.h"
 #include "pictures.h"
-#include "utilities.h"
+#include "apps.h"
 
 #include "control.h"
 #include "shell.h"

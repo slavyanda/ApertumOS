@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), no_std)]
 
+mod calculator;
 mod games;
 #[cfg(not(test))]
 mod ui;

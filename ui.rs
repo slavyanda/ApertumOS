@@ -20,6 +20,8 @@ unsafe extern "win64" {
     fn c_button(x: i32, y: i32, w: i32, label: *const c_char, selected: i32);
     #[link_name = "text"]
     fn c_text(x: i32, y: i32, color: u32, label: *const c_char, scale: i32) -> i32;
+    #[link_name = "mix"]
+    fn c_mix(a: u32, b: u32, amount: i32) -> u32;
     fn num(value: i32) -> *const c_char;
     fn rnd() -> u32;
 }
@@ -55,4 +57,8 @@ pub fn number(x: i32, y: i32, color: u32, value: i32, scale: i32) {
 
 pub fn random() -> u32 {
     unsafe { rnd() }
+}
+
+pub fn mix(a: u32, b: u32, amount: i32) -> u32 {
+    unsafe { c_mix(a, b, amount) }
 }

@@ -141,9 +141,17 @@ mod guest {
             ui::button(x + 348, y, 105, c"Пары", !game.lights);
             ui::button(x + 461, y, 112, c"Огни", game.lights);
             let (goal, line1, line2) = if game.lights {
-                (c"Погасите все огни", c"Клик меняет клетку", c"и четырёх соседей.")
+                (
+                    c"Погасите все огни",
+                    c"Клик меняет клетку",
+                    c"и четырёх соседей.",
+                )
             } else {
-                (c"Найдите все пары", c"Открывайте карточки", c"по две за ход.")
+                (
+                    c"Найдите все пары",
+                    c"Открывайте карточки",
+                    c"по две за ход.",
+                )
             };
             ui::txt(x + 348, y + 63, colors.mint, goal);
             ui::txt(x + 348, y + 95, colors.white, line1);
@@ -179,7 +187,8 @@ mod guest {
             let show = game.bits & (1 << i) != 0;
             if game.lights {
                 ui::card(u, v, w, w, if show { 0xffcd72 } else { colors.light });
-                ui::glass(u + 21, v + 21, 16, 8, if show { 0xfff5cc } else { colors.ink });
+                let center = if show { 0xfff5cc } else { colors.ink };
+                ui::glass(u + 21, v + 21, 16, 8, center);
             } else if show || game.first == Some(i) || game.second == Some(i) {
                 let pair = game.deck[i];
                 ui::card(u, v, w, w, PAIRS[pair as usize]);
@@ -205,7 +214,10 @@ mod tests {
         let matching = (1..16).find(|&i| game.deck[i] == first).unwrap();
         game.key(28, 0, || 0);
         game.play(other);
-        assert_eq!((game.first, game.second, game.turns), (Some(0), Some(other), 1));
+        assert_eq!(
+            (game.first, game.second, game.turns),
+            (Some(0), Some(other), 1)
+        );
         game.play(matching);
         game.play(0);
         assert_eq!(game.bits, (1 << matching) | 1);
