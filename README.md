@@ -132,10 +132,13 @@ run counter
 
 ~~~powershell
 python -m pip install ziglang==0.15.2 Pillow==13.0.0
+rustup target add x86_64-unknown-uefi
 python build.py
 python sdk.py counter.json dice.json
 python disk.py
 ~~~
+
+Для сборки текстового движка браузера нужен стабильный Rust 1.85+ (`rustc` в `PATH`). Это библиотека `no_std`, которая статически связывается с ядром.
 
 build.py создаёт BOOTX64.EFI и esp.img. disk.py создаёт чистый Horizon.raw без демопакетов. Для установки в новую выключенную EFI-ВМ без жёстких дисков и IDE-контроллера используйте первую команду ниже. Остальные команды выполняются по отдельности. Замените VM_UUID на UUID машины. Все операции требуют полного выключения ВМ.
 

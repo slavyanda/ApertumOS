@@ -332,7 +332,12 @@ static void notify(char *);
 
 #include "control.h"
 #include "shell.h"
-#include "webtext.h"
+enum {
+  WEB_LIMIT = 48 * 1024,
+  WEB_COLUMNS = 62,
+  WEB_TEXT_CAP = WEB_LIMIT + WEB_LIMIT / WEB_COLUMNS + 1
+};
+U webText(char *out, U capacity, const B *input, U size, U columns, int html);
 static void browserStatus(const char *);
 static int browserReceive(const B *, U, int);
 #include "network.h"

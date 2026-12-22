@@ -14,8 +14,11 @@ with open('font.h','w') as f:
    print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
   print('};',file=f)
 def run(*a): subprocess.run([z,*a],check=True)
+subprocess.run(['rustc','--edition=2024','--target','x86_64-unknown-uefi',
+                '--crate-type','staticlib','-C','panic=abort','-C','opt-level=2',
+                '-C','no-redzone=yes','webtext.rs','-o','apertum_rust.lib'],check=True)
 run('cc','-target','x86_64-windows-gnu','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
-run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib')
+run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','apertum_rust.lib','.tls/bearssl.lib')
 app=Path('BOOTX64.EFI').read_bytes()
 # FAT16, 2 FATs, 32 root sectors
 b=bytearray(8192*512)

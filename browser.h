@@ -12,8 +12,7 @@ static void browserStatus(const char *message) {
 }
 
 static int browserReceive(const B *page, U size, int html) {
-  webText(browser.page, page, size, html);
-  return browser.page[0] != 0;
+  return webText(browser.page, sizeof browser.page, page, size, WEB_COLUMNS, html) != 0;
 }
 
 static int browserLoading(void) {
