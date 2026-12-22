@@ -1,6 +1,5 @@
 """Build a new GPT disk or stage an upgrade on a copy. No host device access."""
 from pathlib import Path
-from typing import NamedTuple
 from uuid import UUID,uuid4
 import zlib,struct,sys
 SECTORS=524288
@@ -8,28 +7,6 @@ ESP=2048
 DATA=12288
 MARK=b'APERTUM-VOLUME43'
 kind=UUID('55a821db-006b-4e16-a4cc-140943e41234').bytes_le
-
-
-class AfsLayout(NamedTuple):
-    magic: int
-    count: int
-    node: struct.Struct
-    index_stride: int  # sectors between index copies
-    index_size: int    # bytes covered by the index CRC
-    store: int         # sectors from DATA
-    bank_sectors: int
-
-    def index_offset(self, slot):
-        return (DATA + 4096 + self.index_stride * slot) * 512
-
-    def data_offset(self, i, bank):
-        return (DATA + self.store + (2 * i + bank) * self.bank_sectors) * 512
-
-
-AFS2 = AfsLayout(0x32534641, 256, struct.Struct('<40s6I'), 64, 33 * 512, 4352, 128)
-AFS3 = AfsLayout(0x33534641, 768, struct.Struct('<256s6I'), 512, 421 * 512, 5120, 256)
-
-
 def format_disk():
     raw=bytearray(SECTORS*512)
     struct.pack_into('<B3sB3sII',raw,446,0,b'\0\x02\0',238,b'\xff'*3,1,SECTORS-1)
@@ -57,39 +34,33 @@ def expand(raw):
     new=format_disk()
     new[DATA*512:(DATA+4096)*512]=raw[DATA*512:(DATA+4096)*512]
     def remap(i):
-        # Move the reserved inbox, apps, and root IDs to the end of AFS3.
-        if AFS2.count - 2 <= i <= AFS2.count:
-            return i + AFS3.count - AFS2.count
-        return i
+        return {254:766,255:767,256:768}.get(i,i)
     valid=used=0
     for slot in range(2):
-        start = AFS2.index_offset(slot)
-        old = raw[start:start + AFS2.index_size]
+        start=(DATA+4096+64*slot)*512
+        old=raw[start:start+33*512]
         if not any(old):continue
         used+=1
-        magic,gen,current,_,_,_,_,crc=struct.unpack_from('<8I',old)
+        magic,gen,current,theme,speed,ru,batch,crc=struct.unpack_from('<8I',old)
         struct.pack_into('<I',old,28,0)
-        if magic != AFS2.magic or zlib.crc32(old) != crc:
-            continue
-        idx = bytearray(AFS3.index_size)
+        if magic!=0x32534641 or zlib.crc32(old)!=crc:continue
+        idx=bytearray(421*512)
         idx[:512]=old[:512]
-        struct.pack_into('<III',idx,0,AFS3.magic,gen,remap(current))
-        for i in range(AFS2.count):
-            name,parent,typ,n,bank,check,_ = AFS2.node.unpack_from(old, 512 + i * AFS2.node.size)
+        struct.pack_into('<III',idx,0,0x33534641,gen,remap(current))
+        for i in range(256):
+            name,parent,typ,n,bank,check,_=struct.unpack_from('<40s6I',old,512+i*64)
             if not typ:continue
-            if bank > 1 or n >= AFS2.bank_sectors * 512 or parent > AFS2.count or typ > 5 or name[-1]:
-                break
+            if bank>1 or n>=65536 or parent>256 or typ>5 or name[-1]:break
             j=remap(i)
-            off = AFS2.data_offset(i, bank)
+            off=(DATA+4352+(2*i+bank)*128)*512
             data=raw[off:off+n]
             if zlib.crc32(data)!=check:break
-            dst = AFS3.data_offset(j, bank)
+            dst=(DATA+5120+(2*j+bank)*256)*512
             new[dst:dst+n]=data
-            AFS3.node.pack_into(idx, 512 + j * AFS3.node.size,
-                                name.split(b'\0')[0], remap(parent), typ, n, bank, check, 0)
+            struct.pack_into('<256s6I',idx,512+280*j,name.split(b'\0')[0],remap(parent),typ,n,bank,check,0)
         else:
             struct.pack_into('<I',idx,28,zlib.crc32(idx))
-            dst = AFS3.index_offset(slot)
+            dst=(DATA+4096+512*slot)*512
             new[dst:dst+len(idx)]=idx
             valid+=1
     if used and not valid:raise ValueError('No valid AFS2 generation')

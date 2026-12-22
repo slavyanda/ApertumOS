@@ -4,7 +4,7 @@ static int palette, solid, still, background, popup, px, py, sizing = -1;
 static U white, muted, mint, ink, panel, light;
 static void colors(void) {
   static const U tones[][6] = {
-      {0xf6faff, 0xb6c6df, 0x78efdc, 0x0b1326, 0x17243b, 0x2b405b},
+      {0x142844, 0x455b73, 0x1265c5, 0xf4f8fc, 0xffffff, 0xe4edf7},
       {0xfff8ff, 0xd3c2e8, 0xe5b2ff, 0x1d152c, 0x302440, 0x49385f},
       {0xf6ffff, 0xb5d6d1, 0xffd18a, 0x091f25, 0x133439, 0x265054}};
   const U *p = tones[palette];
@@ -60,7 +60,7 @@ static void surface(int x, int y, int w, int h, U c, int active) {
     }
   }
   glass(x, y, w, h, 18, active ? mint : muted, solid ? 256 : 65);
-  glass(x + 1, y + 1, w - 2, h - 2, 17, c, solid ? 256 : 232);
+  glass(x + 1, y + 1, w - 2, h - 2, 17, c, solid || !palette ? 256 : 232);
 }
 // Quadratic arcs, with a separate gradient on each ridge.
 U rnd(void);

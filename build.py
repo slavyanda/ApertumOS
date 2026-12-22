@@ -3,10 +3,25 @@ import build_tls
 build_tls.prepare()
 import struct, subprocess, sys, ziglang
 from PIL import Image,ImageFont,ImageDraw
-z=str(Path(ziglang.__file__).parent/'zig.exe')
+z=str(build_tls.zig)
+setup='--setup' in sys.argv
+if setup:
+ sys.argv.remove('--setup')
+ subprocess.run([sys.executable,'build.py',*sys.argv[1:]],check=True)
+ import disk
+ raw=disk.upgrade(disk.format_disk(),Path('esp.img').read_bytes())
+ Path('reference.raw').write_bytes(raw)
+ chunks=[]
+ for i in range(0,len(raw),65536):
+  block=raw[i:i+65536]
+  if any(block):chunks.append(struct.pack('<I',i//512)+block)
+ Path('payload.bin').write_bytes(b''.join(chunks))
+ Path('payload.s').write_text('.section .rdata,"dr"\n.globl payload\npayload:\n.incbin "payload.bin"\n')
+live=setup or '--live' in sys.argv
+if not setup and live: sys.argv.remove('--live')
 with open('font.h','w') as f:
  for scale in (1,2,3):
-  font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15*scale)
+  font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15*scale,layout_engine=ImageFont.Layout.BASIC)
   print(f'static const unsigned char glyph{scale}[322][{180*scale*scale}]={{',file=f)
   for i in range(322):
    im=Image.new('L',(10*scale,18*scale))
@@ -14,8 +29,9 @@ with open('font.h','w') as f:
    print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
   print('};',file=f)
 def run(*a): subprocess.run([z,*a],check=True)
-run('cc','-target','x86_64-windows-gnu','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
-run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib')
+if setup: run('cc','-target','x86_64-windows-gnu','-c','payload.s','-o','payload.obj')
+run('cc',*(['-DAPERTUM_SETUP','-DCHUNKS='+str(len(chunks))] if setup else []),*(['-DAPERTUM_LIVE'] if live else ['-DAPERTUM_DISK_MENU']),'-target','x86_64-windows-gnu','-Icompat','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
+run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib',*(['payload.obj'] if setup else []))
 app=Path('BOOTX64.EFI').read_bytes()
 # FAT16, 2 FATs, 32 root sectors
 b=bytearray(8192*512)
@@ -35,3 +51,16 @@ entry(98,2,b'BOOTX64 EFI',4,len(app))
 b[99*512:99*512+len(app)]=app
 Path('esp.img').write_bytes(b)
 print("Installed EFI bytes",len(app))
+
+if live:
+ import pycdlib
+ iso=pycdlib.PyCdlib()
+ iso.new(vol_ident='APERTUM_LIVE',interchange_level=3,rock_ridge='1.09')
+ iso.add_file('esp.img',iso_path='/EFI.IMG;1',rr_name='efi.img')
+ iso.add_file('THIRD-PARTY-NOTICES.txt',iso_path='/NOTICES.TXT;1',rr_name='THIRD-PARTY-NOTICES.txt')
+ iso.add_eltorito('/EFI.IMG;1', platform_id=0xef, efi=True, boot_load_size=8192)
+ iso.write('ApertumOS-0.7.7.1-'+('Setup' if setup else 'Live')+'-x86_64.iso')
+ iso.close()
+ if setup:
+  # Offline updates need the installed loader, not the installer.
+  Path('esp.img').write_bytes(raw[2048*512:10240*512])

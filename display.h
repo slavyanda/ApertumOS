@@ -37,6 +37,8 @@ static int compatible(const Info *i) {
                            ((i->mask[0] == 255 && i->mask[2] == 0xff0000) ||
                             (i->mask[2] == 255 && i->mask[0] == 0xff0000)));
 }
+static U requestedWidth;
+static int safeBoot;
 static int displayInit(Fn *bs, void *table) {
   U id[] = {0x9042a9de, 0x4a3823dc, 0xde7afb96, 0x6a5180d0};
   void *handle = *(void **)((B *)table + 56);
@@ -62,6 +64,7 @@ static int displayInit(Fn *bs, void *table) {
     if (len >= sizeof(Info) && compatible(i)) {
       modeCount++;
       U score = i->w * i->h;
+      if (requestedWidth && i->w==requestedWidth && i->h==(requestedWidth==1024?768:720)) score+=50000000;
       if (i->w <= preferredW && i->h <= preferredH) {
         score += 10000000;
         L a = (L)i->w * preferredH, b = (L)i->h * preferredW;

@@ -14,6 +14,7 @@ static void notify(char *message) {
 static void toggleMenu(void) {
   popup = 0;
   menu ^= 1;
+  resetSearch();
 }
 static void context(void) {
   menu = 0;
@@ -27,7 +28,7 @@ static void setWall(int n) {
   if (!background)
     theme = n;
   landscape();
-  char *messages[] = {"Обои / Закат", "Обои / Лагуна", "Обои / Янтарь",
+  char *messages[] = {"Обои / Озеро", "Обои / Лагуна", "Обои / Янтарь",
                       "Обои / Сияние", "Обои / Дюны"};
   notify(messages[n]);
 }
@@ -35,7 +36,7 @@ static void setPalette(int n) {
   palette = n;
   colors();
   accent[0] = mint;
-  char *messages[] = {"Тема / Полночь", "Тема / Сирень", "Тема / Хвоя"};
+  char *messages[] = {"Тема / Светлая", "Тема / Тёмная", "Тема / Хвоя"};
   notify(messages[n]);
 }
 static int animate(void) {
@@ -46,8 +47,7 @@ static int animate(void) {
       update = 1;
     }
     int target =
-         !still && !lock && !dialog &&
-                 hit(dockX + DOCK_APP_X + i * DOCK_APP_WIDTH, dockY, DOCK_APP_WIDTH, 64)
+        !still && !lock && !dialog && hit(226 + i * 42, dockY, 46, 64)
             ? 6
             : 0;
     if (hoverLift[i] != target) {
@@ -57,65 +57,80 @@ static int animate(void) {
   }
   return update;
 }
-static void settings(int x, int y) {
-  char *pal[] = {"Полночь", "Сирень", "Хвоя"};
-  char *walls[] = {"Закат", "Лагуна", "Янтарь", "Сияние", "Дюны"};
-  U samples[] = {0x78efdc, 0xe5b2ff, 0xffd18a};
-  txt(x, y, mint, "Цвет окон    T");
-  for (int i = 0; i < 3; i++) {
-    int u = x + 196 * i;
-    button(u, y + 28, 184, pal[i], palette == i);
-    glass(u + 153, y + 37, 16, 16, 8, palette == i ? ink : samples[i], 256);
+static int settingsPage;
+static char *categories[] = {"Система", "Персонализация", "Звук", "Мышь"};
+static void settingRow(int x,int y,char *label,char *detail,int on) {
+  card(x,y,414,58,light);
+  txt(x+12,y+7,white,label);
+  txt(x+12,y+30,muted,detail);
+  if(on<0)return;
+  glass(x+356,y+16,46,26,13,on?mint:muted,256);
+  glass(x+(on?380:359),y+19,20,20,10,panel,256);
+}
+static void settings(int x,int y) {
+  txt(x,y+5,white,"Параметры");
+  txt(x,y+36,muted,"Apertum OS");
+  for(int i=0;i<4;i++)button(x,y+72+44*i,150,categories[i],settingsPage==i);
+  int u=x+164,v=y+4;
+  text(u,v,white,categories[settingsPage],2);
+  if(settingsPage==0){
+    settingRow(u,v+48,"Об устройстве","Apertum OS  /  x86-64",-1);
+    settingRow(u,v+114,"Экран","Разрешение при запуске UEFI",-1);
+    txt(txt(u+12,v+146,white,num(W)),v+146,white," x ");
+    txt(u+60,v+146,white,num(H));
+    settingRow(u,v+180,"Память при запуске","Доступная память UEFI",-1);
+    txt(u+12,v+212,white,num(ram/256));
   }
-  txt(x, y + 82, mint, "Обои рабочего стола    W");
-  for (int i = 0; i < 5; i++)
-    button(x + 117 * i, y + 110, 108, walls[i], wallNumber() == i);
-  txt(x, y + 164, mint, "Эффекты");
-  button(x, y + 192, 282,
-         solid ? "G   Прозрачность   выкл" : "G   Прозрачность   вкл", !solid);
-  button(x + 294, y + 192, 282,
-         still ? "A   Анимация   выкл" : "A   Анимация   вкл", !still);
-  txt(x, y + 246, mint, "Управление");
-  button(x, y + 274, 282,
-         speed == 1 ? "Мышь   /   обычная" : "Мышь   /   быстрая", 0);
-  button(x + 294, y + 274, 282, passlen ? "Заблокировать" : "Задать пароль", 0);
-  txt(x, y + 326, muted, "F11   Размер окна     ПКМ   Меню рабочего стола");
+  if(settingsPage==1){
+    txt(u,v+40,muted,"Цвет окон");
+    char *pal[]={"Светлая","Тёмная","Хвоя"};
+    for(int i=0;i<3;i++)button(u+138*i,v+64,132,pal[i],palette==i&&!autoTheme);
+    settingRow(u,v+108,"Тема по времени","Авто  07:00 - 19:00",autoTheme);
+    txt(u,v+178,muted,"Фон рабочего стола");
+    char *walls[]={"Озеро","Лагуна","Янтарь","Сияние","Дюны"};
+    for(int i=0;i<5;i++)button(u+(i%3)*138,v+202+(i/3)*40,132,walls[i],wallNumber()==i);
+    button(u,v+292,200,still?"Анимация  выкл":"Анимация  вкл",!still);
+    button(u+208,v+292,204,solid?"Прозрачность  выкл":"Прозрачность  вкл",!solid);
+  }
+  if(settingsPage==2){
+    if(busMaster){
+      settingRow(u,v+48,"Громкость","Нажмите на шкалу для изменения",-1);
+      card(u,v+124,320,10,light);
+      box(u,v+124,volumePct*320/100,10,mint);
+      txt(u+330,v+119,white,num(volumePct));
+      button(u,v+154,200,"Проверить звук",0);
+    }else settingRow(u,v+48,"Аудиоустройство","AC97 не обнаружено",-1);
+  }
+  if(settingsPage==3){
+    settingRow(u,v+48,"Скорость указателя","Выберите скорость",-1);
+    button(u,v+120,200,"Обычная",speed==1);
+    button(u+208,v+120,200,"Быстрая",speed!=1);
+    button(u,v+182,300,passlen?"Заблокировать":"Задать пароль",0);
+  }
+  txt(x,y+272,muted,"1-4  Раздел");
 }
-static void settingsClick(int x, int y) {
-  for (int i = 0; i < 3; i++)
-    if (hit(x + 196 * i, y + 28, 184, 34))
-      setPalette(i);
-  for (int i = 0; i < 5; i++)
-    if (hit(x + 117 * i, y + 110, 108, 34))
-      setWall(i);
-  if (hit(x, y + 192, 282, 34))
-    solid ^= 1;
-  if (hit(x + 294, y + 192, 282, 34))
-    still ^= 1;
-  if (hit(x, y + 274, 282, 34))
-    speed = 3 - speed;
-  if (hit(x + 294, y + 274, 282, 34))
-    lock = passlen ? 3 : 1;
-}
-static const int shortcuts[] = {FILES, NOTE, TERM, SET};
-static void desktopIcons(void) {
-  for (int i = 0; i < 4; i++) {
-    int a = shortcuts[i], y = 72 + i * 100;
-    int over = hit(18, y - 6, 116, 88);
-    glass(18, y - 6, 116, 88, 16, ink, solid ? 256 : over ? 180 : 72);
-    icon(a, 59, y + 5);
-    int x = 76 - length(title[a]) * 9 / 4;
-    txt(x + 1, y + 51, 0x101229, title[a]);
-    txt(x, y + 50, white, title[a]);
+static void settingsClick(int x,int y) {
+  for(int i=0;i<4;i++)if(hit(x,y+72+44*i,150,34)){settingsPage=i;return;}
+  int u=x+164,v=y+4;
+  if(settingsPage==1){
+    for(int i=0;i<3;i++)if(hit(u+138*i,v+64,132,34)){autoTheme=0;setPalette(i);}
+    if(hit(u,v+108,414,58))autoTheme^=1;
+    for(int i=0;i<5;i++)if(hit(u+(i%3)*138,v+202+(i/3)*40,132,34))setWall(i);
+    if(hit(u,v+292,200,34))still^=1;
+    if(hit(u+208,v+292,204,34))solid^=1;
+  }
+  if(settingsPage==2&&busMaster){
+    if(hit(u,v+116,320,28))playTone(clamp((mx-u)*100/320,0,100)-volumePct);
+    if(hit(u,v+154,200,34))playTone(0);
+  }
+  if(settingsPage==3){
+    if(hit(u,v+120,200,34))speed=1;
+    if(hit(u+208,v+120,200,34))speed=2;
+    if(hit(u,v+182,300,34))lock=passlen?3:1;
   }
 }
 static void drawShell(void) {
-  glass(midX + 530, 5, 163, 30, 15, light,
-        solid                         ? 256
-        : hit(midX + 530, 5, 163, 30) ? 245
-                                      : 164);
-  glass(midX + 543, 16, 8, 8, 4, unread ? mint : muted, 256);
-  txt(midX + 563, 11, white, "Уведомления");
+  glass(W-115,H-39,14,14,7,unread?mint:muted,256);
   if (popup == 1) {
     char *items[] = {"Новая заметка", "Новая папка",    "Терминал",
                      "Сменить обои",  "Персонализация", "Корзина"};
@@ -136,7 +151,7 @@ static void drawShell(void) {
   }
 }
 static int shellClick(void) {
-  if (hit(midX + 530, 5, 163, 30)) {
+  if (hit(W-122,H-56,120,48)) {
     popup = popup == 2 ? 0 : 2;
     menu = unread = 0;
     return 1;

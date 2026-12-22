@@ -1,6 +1,5 @@
-enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED };
-enum { TASK_ROW = 21 };
-int dialog, selected, waiting, savedVisible;
+enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED, END_TASK };
+int dialog, selected, waiting;
 static void closeApp(int a) {
   if (a < 0 || a >= N)
     return;
@@ -14,8 +13,6 @@ static void closeApp(int a) {
     newGame(game.mode);
   if (a == PAINT)
     drawing = 0;
-  if (a == BROWSER)
-    browserClose();
   if (a == FILES) {
     form = 0;
     pkgView = -1;
@@ -30,9 +27,10 @@ static void closeApp(int a) {
     memset(line, 0, sizeof line);
     memset(history, 0, sizeof history);
     memset(logbuf, 0, sizeof logbuf);
-    cursor = hist = waiting = 0;
+    memset(draft,0,sizeof draft);
+    scrollRows = draftPos = cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell 0.6.0   |   help");
+    logline("Apertum shell 0.7.7.1   |   help");
   }
 }
 void modal(int mode) {
@@ -55,6 +53,7 @@ void endSession() {
   undoReady = dirtyArt = 0;
   artStatus = "Новый рисунок";
   selectPicture(-1);
+  memset(salt,0,sizeof salt);desk=0;recent[0]=recent[1]=-1;
   memset(pass, 0, sizeof pass);
   memset(first, 0, sizeof first);
   memset(input, 0, sizeof input);
@@ -78,6 +77,12 @@ void powerChoice(int i) {
     modal(TASKS);
 }
 void handleDialog(int k) {
+  if (dialog == END_TASK) {
+    if (k == 28 && win[selected].active) closeApp(selected);
+    if (k == 28) modal(TASKS);
+    if (k == 1) dialog = TASKS;
+    return;
+  }
   if (k == 1) {
     modal(NONE);
     return;
@@ -95,11 +100,16 @@ void handleDialog(int k) {
           break;
       }
     if (win[selected].active) {
+      if (k == 50) {
+        if (owner[selected]==desk) win[selected].shown=0;
+        visible[selected]=0;
+        savedVisible &= ~(1<<selected);
+      }
       if (k == 83) {
-        closeApp(selected);
-        modal(TASKS);
+        dialog = END_TASK;
       }
       if (k == 28) {
+        changeDesk(owner[selected]);
         openapp(selected);
         modal(NONE);
       }
@@ -128,7 +138,7 @@ void dialogClick() {
     int row = 0;
     for (int i = 0; i < N; i++)
       if (win[i].active) {
-        if (hit(midX + 195, midY + 244 + row * TASK_ROW, 634, TASK_ROW)) {
+        if (hit(midX + 195, midY + 244 + row * 22, 634, 22)) {
           selected = i;
           handleDialog(mx >= midX + 702 ? 83 : 28);
           return;
@@ -141,7 +151,7 @@ void dialogClick() {
   }
   if (dialog == TASKS ? hit(midX + 689, midY + 565, 139, 34)
                       : hit(midX + 524, midY + 536, 202, 34))
-    modal(NONE);
+    handleDialog(1);
 }
 void drawDialog() {
   int left = dialog == TASKS ? 163 : 263, width = 1024 - 2 * left;
@@ -153,7 +163,7 @@ void drawDialog() {
                     "Выключить?",
                     "Перезагрузить?",
                     "Завершить сеанс?",
-                    "Ошибка питания"};
+                    "Ошибка питания", "Закрыть окно?"};
   text(midX + left + 32, midY + 172, white, labels[dialog], 2);
   if (dialog == POWER) {
     char *items[] = {"1   Блокировка", "2   Выход из сеанса",
@@ -169,35 +179,38 @@ void drawDialog() {
     txt(midX + 610, midY + 220, muted, "Время");
     for (int i = 0; i < N; i++)
       if (win[i].active) {
-        int y = 244 + TASK_ROW * count++, seconds = uptime - started[i];
+        int y = 244 + 22 * count++, seconds = uptime - started[i];
         char stamp[] = "00:00:00";
         time2(stamp, seconds / 3600 % 100);
         time2(stamp + 3, seconds / 60 % 60);
         time2(stamp + 6, seconds % 60);
         U fg = i == selected ? ink : white;
-        card(midX + 195, midY + y, 498, TASK_ROW - 1,
-             i == selected ? mint : light);
+        card(midX + 195, midY + y, 498, 21, i == selected ? mint : light);
         txt(midX + 204, midY + y + 1, fg, title[i]);
         txt(midX + 422, midY + y + 1, fg, i < BUILTIN ? "-" : num(proc[i].pid));
         txt(midX + 494, midY + y + 1, fg,
             i >= BUILTIN && proc[i].halted                ? "Ошибка"
+            : owner[i]!=desk ? (owner[i]==0?"Стол 1":owner[i]==1?"Стол 2":"Стол 3")
             : !win[i].shown                               ? "Свёрнуто"
             : i >= BUILTIN && proc[i].wake > runtimeClock ? "Ожидание"
             : front() == i                                ? "В фокусе"
                                                           : "На экране");
         txt(midX + 610, midY + y + 1, fg, stamp);
-        card(midX + 702, midY + y, 126, TASK_ROW - 1, light);
+        card(midX + 702, midY + y, 126, 21, light);
         txt(midX + 714, midY + y + 1, white, "Завершить");
       }
-    txt(midX + 195, midY + 573, muted,
-        selected >= BUILTIN
-            ? "A1   64 KiB данных    Del   Завершить"
-            : "Встроено в ядро     Enter   Открыть     Del   Закрыть");
+    if (!count) txt(midX + 195, midY + 295, white, "Нет открытых окон");
+    if (count) txt(midX+195,midY+573,muted,"Enter  Открыть    M  Свернуть    Del  Закрыть");
     button(midX + 689, midY + 565, 139, "Esc   Назад", 0);
     return;
   } else {
-    txt(midX + 298, midY + 281, 0xffcb98,
-        dialog == LOGOUT   ? "Общие файлы сохранятся на диске."
+    if (dialog == END_TASK) {
+      txt(midX + 298, midY + 260, mint, title[selected]);
+      txt(midX + 298, midY + 303, white, "Несохранённые данные могут пропасть.");
+    } else if (liveMode && (dialog == RESTART || dialog == OFF)) {
+      txt(midX + 298, midY + 281, 0xffcb98, "Файлы Live будут удалены из памяти.");
+    } else txt(midX + 298, midY + 281, 0xffcb98,
+        dialog == LOGOUT   ? (liveMode ? "Файлы остаются в RAM до перезапуска." : "Общие файлы сохранятся на диске.")
         : dialog == FAILED ? "Ошибка записи или управления питанием."
                            : "Файлы сохранятся. Блокировка сбросится.");
     if (dialog == LOGOUT)

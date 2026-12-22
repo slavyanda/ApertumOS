@@ -26,7 +26,6 @@ static U pseudo(U a, U b, U proto, U len) {
   return (a >> 16) + (a & 65535) + (b >> 16) + (b & 65535) + proto + len;
 }
 enum { OFFLINE, DISCOVER, REQUEST, READY, ARP_DNS, DNS, ARP_TCP, SYN, STREAM };
-enum { NET_PAGE = 4 }; // 0 is terminal GET, 1–3 are package downloads.
 static struct {
   int state, tries, changed, kind, secure, online;
   B expectedHash[32];
@@ -312,13 +311,9 @@ static int netPoll(void) {
   if (!nic)
     return 0;
   if (!(REG(8) & 2)) {
-    if (net.state > READY)
-      netEnd("Network link lost");
     if (net.local)
       startDhcp();
-    int redraw = net.changed;
-    net.changed = 0;
-    return redraw;
+    return 0;
   }
   pollEthernet();
   if (net.state == READY && runtimeClock >= net.renew)

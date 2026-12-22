@@ -1,6 +1,6 @@
 from pathlib import Path
 import zlib,struct,secrets,re
-from disk import AFS3, DATA, SECTORS
+from disk import DATA
 def image_copy(path):
     # Conversion takes place on the host. Never modify the source.
     from io import BytesIO
@@ -55,8 +55,8 @@ def stage(raw,paths):
         # Small payloads keep the compact layout. Large payloads use the
         # reserved tail after the last AFS3 data bank.
         if len(data)>32768:
-            if len(raw) != SECTORS * 512:raise ValueError("Requires AFS3")
-            offset = AFS3.data_offset(AFS3.count, 0) + i * 257 * 512
+            if len(raw)!=256*1024**2:raise ValueError("Requires AFS3")
+            offset=(DATA+5120+768*512+i*257)*512
             large=True
         else:
             offset=base+512+i*32768

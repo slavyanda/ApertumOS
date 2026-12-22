@@ -29,6 +29,7 @@ int memcmp(const void *p, const void *q, L n) {
       return a[i] - b[i];
   return 0;
 }
+#include "bsd_lib.h"
 void *memmove(void *p, const void *q, L n) {
   B *a = p;
   const B *b = q;
@@ -72,11 +73,23 @@ typedef void (*Reset)(U, L, L, void *);
 #include "acpi.h"
 static Reset resetSystem;
 #include "display.h"
+#if defined(APERTUM_SETUP) || defined(APERTUM_DISK_MENU)
+#include "bootconsole.h"
+#endif
+#ifdef APERTUM_SETUP
+#include "setup.h"
+#endif
+#if defined(APERTUM_SETUP) || defined(APERTUM_DISK_MENU)
+#include "bootui.h"
+#endif
 L boot(void *image, void *table) {
   powerInit(table);
   resetSystem = *(Reset *)(*(B **)((B *)table + 88) + 104);
   Fn *bs = *(Fn **)((B *)table + 96);
 
+#if defined(APERTUM_SETUP) || defined(APERTUM_DISK_MENU)
+  bootMenu(table,bs);
+#endif
   if (!displayInit(bs, table))
     return 3;
   for (int k = 0; k < 4; k++) {
