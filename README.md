@@ -158,6 +158,26 @@ python export.py VM_UUID backup.zip
 
 Импорт не требует пересборки. За один запуск можно передать до 16 файлов. Загрузите ВМ после каждого импорта, чтобы ядро приняло партию. Обычные файлы ограничены 131 071 байтом, пакеты — 32 768. Текст .txt должен быть в UTF-8 с поддерживаемыми символами. Другие файлы хранятся как двоичные. Экспорт создаёт новый ZIP из последнего целого поколения AFS3 или AFS2. Объекты корзины в ZIP не входят.
 
+## Загрузочная флешка для ПК
+
+`build_usb.py` собирает актуальные исходники ветки [`release/0.7.8-pc-usb`](https://github.com/slavyanda/ApertumOS/tree/release/0.7.8-pc-usb) с поддержкой USB в UEFI, не переключая рабочую ветку. Нужны Git, Python 3.12+, Clang, `lld-link` и [DejaVu Sans Mono](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37). В Windows добавьте LLVM в `PATH`; на macOS подойдут Clang из Xcode Command Line Tools и компоновщик из `brew install lld`. Если компоновщик вне `PATH`, задайте полный путь в `LLD_LINK`.
+
+~~~powershell
+# Windows
+py -3.12 -m pip install Pillow==13.0.0
+py -3.12 build_usb.py --font "C:\path\to\DejaVuSansMono.ttf"
+~~~
+
+~~~sh
+# macOS
+python3 -m venv "$HOME/.venvs/apertum-usb"
+"$HOME/.venvs/apertum-usb/bin/python" -m pip install Pillow==13.0.0
+LLD_LINK="$(brew --prefix lld)/bin/lld-link" \
+  "$HOME/.venvs/apertum-usb/bin/python" build_usb.py --font "/path/to/DejaVuSansMono.ttf"
+~~~
+
+Файлы появятся в `usb-build/<commit>/`. `--ref` собирает уже имеющуюся локальную ревизию PC USB без загрузки из сети; `--output` задаёт новый каталог. Запишите `*-USB-x64.img` на флешку через Etcher, который сотрёт её содержимое, или распакуйте `*-FAT32.zip` в корень пустого раздела FAT32. Скрипт сам на устройства не пишет. Образ предназначен для **x86-64 UEFI** с отключённым Secure Boot; Mac с Apple Silicon может собрать образ, но не может загрузиться с него напрямую.
+
 ## Проверка выпуска
 
 В VirtualBox проверены загрузка чистого VDI, установка через графический интерфейс и терминал, сохранение после перезапуска, копирование и переименование файлов, импорт и побайтный экспорт. В отдельной ВМ одновременно запущены Counter, Dice, бесконечный цикл и программа с делением на ноль. Ошибка остановила только соответствующую программу. Цикл удалось завершить по PID.
