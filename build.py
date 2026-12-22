@@ -3,10 +3,12 @@ import build_tls
 build_tls.prepare()
 import struct, subprocess, sys, ziglang
 from PIL import Image,ImageFont,ImageDraw
-z=str(Path(ziglang.__file__).parent/'zig.exe')
+z=str(build_tls.zig)
+live='--live' in sys.argv
+if live: sys.argv.remove('--live')
 with open('font.h','w') as f:
  for scale in (1,2,3):
-  font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15*scale)
+  font=ImageFont.truetype(sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf',15*scale,layout_engine=ImageFont.Layout.BASIC)
   print(f'static const unsigned char glyph{scale}[322][{180*scale*scale}]={{',file=f)
   for i in range(322):
    im=Image.new('L',(10*scale,18*scale))
@@ -14,7 +16,7 @@ with open('font.h','w') as f:
    print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
   print('};',file=f)
 def run(*a): subprocess.run([z,*a],check=True)
-run('cc','-target','x86_64-windows-gnu','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
+run('cc',*(['-DAPERTUM_LIVE'] if live else []),'-target','x86_64-windows-gnu','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
 run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib')
 app=Path('BOOTX64.EFI').read_bytes()
 # FAT16, 2 FATs, 32 root sectors
@@ -35,3 +37,9 @@ entry(98,2,b'BOOTX64 EFI',4,len(app))
 b[99*512:99*512+len(app)]=app
 Path('esp.img').write_bytes(b)
 print("Installed EFI bytes",len(app))
+
+if live:
+ import tempfile,shutil
+ with tempfile.TemporaryDirectory() as root:
+  shutil.copyfile('esp.img',Path(root)/'efi.img')
+  subprocess.run(['xorriso','-as','mkisofs','-V','APERTUM_LIVE','-e','efi.img','-no-emul-boot','-o','ApertumOS-0.7.1-Live-x86_64.iso',root],check=True)

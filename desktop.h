@@ -4,7 +4,7 @@ static int rtc(int);
 #define midY ((H - 768) / 2)
 #define dockY (H - 72)
 #define workHeight (dockY - 40)
-#define dockX midX
+#define dockX 0
 #define menuY (H - 768)
 enum { LOG_ROWS = 80 };
 int min(int a, int b) { return a < b ? a : b; }
@@ -32,9 +32,9 @@ U rnd() {
   return seed >> 16;
 }
 void landscape() {
-  U sky[] = {0x182350, 0x092e47, 0x271842},
-    haze[] = {0xaf77ab, 0x439594, 0xb05d89},
-    sun[] = {0xffbb91, 0xacebc9, 0xff945d};
+  U sky[] = {0x397aa9, 0x092e47, 0x271842},
+    haze[] = {0xb6d5e0, 0x439594, 0xb05d89},
+    sun[] = {0xffdebc, 0xacebc9, 0xff945d};
   seed = 139;
   if (background) {
     if (background == 1)
@@ -70,7 +70,7 @@ void landscape() {
       int *p = peaks[k] + sx / 114;
       noise = clamp(noise + (int)(rnd() % 5) - 2, -8, 8);
       int top = (p[0] + (p[1] - p[0]) * (sx % 114) / 114) * H / 768 + noise;
-      U col = mix(0x101631, haze[theme], 174 - k * 40);
+      U col = mix(0x062b43, haze[theme], 174 - k * 40);
       for (int y = top; y < H; y++)
         buf[y][x] = mix(col, sky[theme], (y - top) / 2);
       if (k >= 3 && rnd() % 6 == 0) {
@@ -79,6 +79,16 @@ void landscape() {
           int r = j / 6 * (4 + j % 5) / 8;
           box(x - r, top - h + j, 2 * r + 1, 1, col);
         }
+      }
+    }
+  }
+  if(!theme) {
+    int lake=H*64/100;
+    for(int y=lake;y<H;y++){
+      int depth=(y-lake)*255/(H-lake), ripple=rnd()%9;
+      for(int x=0;x<W;x++){
+        int source=clamp(2*lake-y-1+(int)(rnd()%4)+ripple,0,lake-1);
+        buf[y][x]=mix(buf[source][x],0x064563,68+depth/2+ripple*3);
       }
     }
   }
@@ -161,12 +171,12 @@ typedef struct {
 } Window;
 Window win[N];
 static Window initialWindow(int i) {
-  return (Window){midX + 192 + (i % 5) * 32,
+  return (Window){i==FILES ? W-828 : midX + 192 + (i % 5) * 32,
                   midY + 132 + (i % 5) * 28,
                   0,
                   0,
                   0,
-                  640,
+                  i==FILES?800:640,
                   420,
                   0};
 }
@@ -178,7 +188,9 @@ int front() {
   return -1;
 }
 int desktopMode, uptime, started[N];
+static int recent[2]={-1,-1};
 void openapp(int a) {
+  if(a<BUILTIN && a!=recent[0]) {recent[1]=recent[0];recent[0]=a;}
   desktopMode = 0;
   if (!win[a].active)
     started[a] = uptime;
@@ -267,6 +279,11 @@ void icon(int a, int x, int y) {
   } else
     txt(x + 8, y + 7, ink, ">_");
 }
+#ifdef APERTUM_LIVE
+enum { liveMode = 1 };
+#else
+enum { liveMode = 0 };
+#endif
 #define COUNT 768
 #define LINE 768
 #define CAP 131072
@@ -324,8 +341,12 @@ static void notify(char *);
 #include "utilities.h"
 
 #include "control.h"
-#include "shell.h"
+void edit(char *, int *, int, int, char, int);
+static const int quick[]={FILES,NOTE,SET,CALC,PAINT,VIEW};
+#include "launcher.h"
 #include "network.h"
+#include "ac97.h"
+#include "shell.h"
 #include "netcmd.h"
 void command() {
   if (!*line)
@@ -356,9 +377,9 @@ void command() {
     listDir();
     openapp(FILES);
   } else if (eq(line, "sync"))
-    logline(syncVolume() ? "Saved to IDE" : "Disk error");
+    logline(syncVolume() ? (liveMode ? "Saved to RAM" : "Saved to IDE") : "Disk error");
   else if (eq(line, "volume")) {
-    logline(ioError ? "IDE ERROR" : "Apertum Data / AFS3 / 256 MiB");
+    logline(ioError ? "IDE ERROR" : (liveMode ? "Live / AFS3 / RAM only" : "Apertum Data / AFS3 / 256 MiB"));
     int used = 0, deleted = 0;
     for (int i = 0; i < COUNT; i++) {
       used += !!nodes[i].type;
@@ -435,6 +456,7 @@ void command() {
   line[0] = 0;
 }
 void init() {
+  audioInit();
   mx = W * 5 / 6;
   my = H * 2 / 3;
   for (int i = 0; i < N; i++) {
@@ -448,7 +470,11 @@ void init() {
                  "Switch\n\nFiles and settings are saved to disk.");
   calcInput('c');
   newGame(0);
+#ifdef APERTUM_LIVE
+  copy(files[0], "Live session. Files are in RAM only. Reboot clears all changes.");
+#endif
   loadVolume();
+  if(liveMode && mounted){create(ROOT,"Документы",DIR);create(ROOT,"Изображения",DIR);create(ROOT,"Проекты",DIR);}
   if (!mounted) {
     file = 0;
     files[0][0] = 0;
@@ -462,12 +488,12 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell 0.6.0   |   help");
+  logline("Apertum shell 0.7.1   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
          : recovered ? "Восстановлен индекс AFS2"
-                     : "Horizon 0.6.0 готова к работе");
-  openapp(HOME);
+                     : liveMode ? "Live   Файлы временные" : "Horizon 0.7.1 готова к работе");
+  openapp(FILES);
 }
 int step(char *s, int i) { return i + 1 + ((B)s[i] >= 192); }
 int back(char *s, int i) { return i - 1 - ((B)s[i - 1] >= 128); }
@@ -624,12 +650,9 @@ void key(int k) {
     handleDialog(k);
     return;
   }
-  if (!lock && menu && k != 1 && k != 68 && k != 88) {
-    menu = 0;
-    if (k >= 2 && k <= 11) {
-      openapp(k - 2);
-      return;
-    }
+  if (!lock && menu && !alt && !ctrl && !super && (k<59 || k==65 || k>=69)) {
+    launcherKey(k,c);
+    return;
   }
   if (lock) {
     password(k, c);
@@ -690,7 +713,7 @@ void key(int k) {
     return;
   }
   if (k == 15) {
-    desktopIcons();
+    /* clean desktop */
     for (int i = 0; i < N; i++)
       if (win[order[i]].shown) {
         openapp(order[i]);
@@ -791,6 +814,7 @@ void key(int k) {
   if (a >= BUILTIN)
     proc[a].key = c ? (B)c : 256 + k;
   if (a == SET) {
+    if(c==45)playTone(-10); if(c==61)playTone(10); if(c==115)playTone(0);
     if (c == 't')
       setPalette((palette + 1) % 3);
     if (c == 'w')
@@ -832,7 +856,7 @@ void mouse(int x, int y, int buttons) {
     context();
     return;
   }
-  if (!dialog && click && hit(midX + 350, 5, 158, 30)) {
+  if (!dialog && click && hit(W-193,H-58,68,42)) {
     menu = 0;
     popup = popup == 3 ? 0 : 3;
     return;
@@ -854,8 +878,8 @@ void mouse(int x, int y, int buttons) {
                            dialog == TASKS ? 698 : 498, 475))) {
     int previousDialog = dialog;
     modal(NONE);
-    if ((previousDialog == TASKS && hit(dockX + 148, menuY + 710, 82, 34)) ||
-        (previousDialog == POWER && hit(dockX + 887, menuY + 710, 112, 40)))
+    if ((previousDialog == TASKS && (W>=1140 && hit(W-290,H-49,86,34))) ||
+        (previousDialog == POWER && hit(W-86,H-56,86,46)))
       return;
     if (my < dockY && my >= 40) {
       int a = front();
@@ -877,21 +901,21 @@ void mouse(int x, int y, int buttons) {
   }
   if (!click)
     return;
-  if (hit(dockX + 148, menuY + 710, 82, 34)) {
+  if ((W>=1140 && hit(W-290,H-49,86,34))) {
     modal(TASKS);
     return;
   }
-  if (hit(dockX + 887, menuY + 710, 112, 40)) {
-    modal(POWER);
+  if (hit(W-86,H-56,86,46)) {
+    popup=2;menu=0;unread=0;
     return;
   }
-  if (hit(dockX + 23, menuY + 713, 118, 36)) {
+  if (hit(8,H-60,212,56)) {
     toggleMenu();
     return;
   }
   for (int i = 0; i < N; i++)
     if ((i < BUILTIN || win[i].active) &&
-        hit(dockX + 234 + 46 * i, dockY, 46, 64)) {
+        hit(226 + 42 * i, dockY, 42, 64)) {
       menu = 0;
       desktopMode = 0;
       if (win[i].shown && front() == i)
@@ -900,40 +924,7 @@ void mouse(int x, int y, int buttons) {
         openapp(i);
       return;
     }
-  if (menu) {
-    menu = 0;
-    if (hit(dockX + 282, menuY + 310, 284, 34)) {
-      form = 0;
-      pkgView = -1;
-      enterDir(INBOX);
-      openapp(FILES);
-      return;
-    }
-    if (hit(dockX + 282, menuY + 354, 284, 34)) {
-      form = 0;
-      pkgView = -1;
-      enterDir(APPS);
-      openapp(FILES);
-      return;
-    }
-    for (int q = 0; q < 6; q++)
-      if (hit(dockX + 282, menuY + 402 + q * 44, 284, 34)) {
-        int j = pkgAt(APPS, q);
-        if (j >= 0 && !spawn(j)) {
-          enterDir(APPS);
-          openapp(FILES);
-        }
-        return;
-      }
-    for (int i = 0; i < BUILTIN; i++)
-      if (hit(dockX + 30, menuY + 162 + 46 * i, 230, 44)) {
-        openapp(i);
-        return;
-      }
-    if (hit(dockX + 32, menuY + 632, 220, 36))
-      modal(POWER);
-    return;
-  }
+  if (menu) {launcherClick(); return;}
   for (int j = N - 1; j >= 0; j--) {
     int a = order[j];
     Window *t = win + a;
@@ -943,7 +934,9 @@ void mouse(int x, int y, int buttons) {
         h = t->full ? workHeight : t->h;
     if (!hit(u, v, w, h))
       continue;
+    int focused=front()==a;
     openapp(a);
+    if(!focused) return;
     if (!t->full && hit(u + w - 22, v + h - 22, 22, 22)) {
       sizing = a;
       dx = u + w - mx;
@@ -978,12 +971,17 @@ void mouse(int x, int y, int buttons) {
       viewer(u, v, 1);
     if (a == GAMES)
       games(u, v, 1);
-    if (a == HOME)
-      for (int i = 0; i < 3; i++)
-        if (hit(u + 196 * i, v + 242, 184, 48))
-          openapp(i + 1);
-    if (a == FILES)
-      fileClick(u, v);
+    if (a == HOME) {
+      if (hit(u,v+282,175,34)) details^=1;
+      if (!details) {
+        for(int i=0;i<6;i++) if(hit(u+196*(i%3),v+102+79*(i/3),184,66)) openapp(quick[i]);
+        if(hit(u+390,v+282,186,34)) toggleMenu();
+      }
+    }
+    if (a == FILES) {
+      if(w>=800 && !form && pkgView<0){if(mx<u+80){placesPanel(u-80,v,1);return;} u+=80;}
+      fileClick(u,v);
+    }
     if (a == SET)
       settingsClick(u, v);
     if (a == TIMER) {
@@ -994,9 +992,6 @@ void mouse(int x, int y, int buttons) {
     }
     return;
   }
-  for (int i = 0; i < 4; i++)
-    if (hit(18, 66 + 100 * i, 116, 88))
-      openapp(shortcuts[i]);
 }
 void editor(int x, int y, int cols, int rows) {
   char *s = files[file];
@@ -1021,147 +1016,7 @@ void editor(int x, int y, int cols, int rows) {
   }
   box(x + cc * 9, y + (cr - start) * 21, 2, 18, mint);
 }
-void window(int a) {
-  Window t = win[a];
-  int x = t.full ? 0 : t.x, y = t.full ? 40 : t.y, w = t.full ? W : t.w,
-      h = t.full ? workHeight : t.h;
-  if (!still && !t.full && drag != a && sizing != a)
-    y += t.lift * t.lift / 10;
-  surface(x, y, w, h, panel, a == front());
-  glass(x + 2, y + 2, w - 4, 44, 16, a == front() ? light : ink,
-        solid ? 256 : 198);
-  if (!t.full)
-    for (int j = 0; j < 3; j++)
-      for (int i = 0; i <= j; i++)
-        box(x + w - 10 - 4 * i, y + h - 10 - 4 * (j - i), 2, 2,
-            hit(x + w - 22, y + h - 22, 22, 22) ? mint : muted);
-  icon(a, x + 8, y + 6);
-  txt(x + 56, y + 14, white, title[a]);
-  for (int j = 0; j < 3; j++) {
-    int u = x + w - 126 + 42 * j;
-    int hover = hit(u, y, 42, 46);
-    card(u + 2, y + 5, 37, 36, hover ? (j == 2 ? 0xc44050 : 0x487095) : panel);
-    if (j == 0)
-      box(u + 13, y + 25, 15, 2, white);
-    if (j == 1) {
-      if (t.full) {
-        box(u + 16, y + 13, 13, 12, white);
-        box(u + 17, y + 14, 11, 10, panel);
-      }
-      box(u + 12, y + 16, 14, 12, white);
-      box(u + 13, y + 18, 12, 9, panel);
-    }
-    if (j == 2)
-      for (int z = 0; z < 12; z++) {
-        box(u + 14 + z, y + 16 + z, 2, 2, white);
-        box(u + 25 - z, y + 16 + z, 2, 2, white);
-      }
-  }
-  x += 28;
-  y += 66;
-  if (a != NOTE && a != TERM) {
-    x += (w - 640) / 2;
-    y += (h - 420) / 2;
-  }
-  if (a == CALC)
-    calculator(x, y, 0);
-  if (a == PAINT)
-    paint(x, y, 0);
-  if (a == VIEW)
-    viewer(x, y, 0);
-  if (a == GAMES)
-    games(x, y, 0);
-  if (a == HOME) {
-    txt(x, y, mint, "H O R I Z O N    /    0.6.0");
-    text(x, y + 35, white, "Добро пожаловать", 2);
-    txt(x, y + 88, muted, "F4   Терминал     net test     pkg online");
-    card(x, y + 129, 576, 86, ink);
-    txt(x + 18, y + 147, muted, "Ядро");
-    txt(x + 18, y + 174, white, "x86_64");
-    txt(x + 166, y + 147, muted, "Свободно при старте");
-    txt(txt(x + 166, y + 174, white, num(ram / 256)), y + 174, white, " МиБ");
-    txt(x + 401, y + 147, muted, "Видеорежим");
-    int pw = txt(x + 401, y + 174, white, num(W));
-    pw = txt(pw, y + 174, white, " x ");
-    txt(pw, y + 174, white, num(H));
-    for (int i = 0; i < 3; i++) {
-      int u = x + 196 * i;
-      card(u, y + 242, 184, 48, hit(u, y + 242, 184, 48) ? light : ink);
-      icon(i + 1, u + 7, y + 249);
-      txt(u + 52, y + 257, white, title[i + 1]);
-    }
-    txt(x, y + 312, ioError ? 0xff9880 : mint,
-        ioError     ? "Ошибка диска. Данные не сохранены."
-        : recovered ? "Данные восстановлены из резервной копии."
-                    : "Файлы и настройки сохраняются на диск.");
-  }
-  if (a == FILES) {
-    explorer(x, y);
-    if (pkgView < 0 && !form)
-      txt(x, y + 336, muted,
-          *notice ? notice
-          : trashView
-              ? "Enter Вернуть   Del Навсегда   I Свойства   B Назад"
-              : "M Папка   R Имя   Del В корзину   I Свойства   B Корзина");
-  }
-  if (a >= BUILTIN)
-    processWindow(a, x, y);
-  if (a == NOTE) {
-    txt(x, y, mint, clipName(nodes[file].name, 30));
-    txt(x + 284, y, muted, "F7   RU / EN");
-    txt(x + 510, y, white, ru ? "RU" : "EN");
-    editor(x, y + 36, (w - 80) / 9, 13 + (h - 420) / 21);
-    txt(txt(x, y + h - 102, muted, num(length(files[file]))), y + h - 102,
-        muted,
-        ioError ? " / 131071 байт    Ошибка записи"
-                : " / 131071 байт    Сохранено на диск");
-  }
-  if (a == TERM) {
-    card(x - 10, y - 6, w - 36, h - 74, ink);
-    int rows = min(LOG_ROWS, 10 + (h - 420) / 26);
-    for (int i = 0; i < rows; i++)
-      txt(x, y + i * 26, white, logbuf[LOG_ROWS - rows + i]);
-    y += (rows - 10) * 26;
-    txt(x, y + 274, mint, "$");
-    int start = tailStart(line, cursor, 55), column = 0;
-    for (int i = start; i < cursor; i = step(line, i))
-      column++;
-    txt(x + 20, y + 274, white, clipName(line + start, 60));
-    box(x + 20 + 9 * column, y + 274, 2, 18, mint);
-    txt(x, y + 314, muted,
-        termRu ? "RU   F7 / EN    Вверх / вниз - история"
-               : "EN   F7 / RU    Вверх / вниз - история");
-  }
-  if (a == SET)
-    settings(x, y);
-  if (a == TIMER) {
-    text(x, y + 42, mint, num(elapsed), 3);
-    txt(x, y + 99, white, "Секунд");
-    button(x, y + 130, 145, running ? "Пауза" : "Старт", 1);
-    button(x + 160, y + 130, 145, "Сброс", 0);
-    txt(x, y + 204, muted, "Секундомер работает и в свёрнутом окне.");
-  }
-}
-// The software cursor lives only in VRAM. Both RAM surfaces stay clean.
-static void pointerFrame(void) {
-  static int ox = -1, oy;
-  if (ox >= 0)
-    for (int y = oy; y < min(H, oy + 21); y++)
-      for (int x = ox; x < min(W, ox + 11); x++)
-        video[y * pitch + x] = nativeColor(buf[y][x]);
-  ox = lock ? -1 : mx;
-  oy = my;
-  if (lock)
-    return;
-  for (int j = 0; j < 21 && my + j < H; j++)
-    for (int i = 0; i <= j * 2 / 3 && mx + i < W; i++)
-      if (j < 15 || i < 6)
-        video[(my + j) * pitch + mx + i] =
-            nativeColor(i && i < j * 2 / 3 && j < 19 ? white : ink);
-}
-static void copyPixels(U *dst, U *src, L count) {
-  asm volatile("rep movsl" : "+D"(dst), "+S"(src), "+c"(count)::"memory");
-}
+#include "windows.h"
 void draw(int h, int m, int s, int moving) {
   static int cached = -1, lowerCount;
   static Window old;
@@ -1196,7 +1051,7 @@ void draw(int h, int m, int s, int moving) {
   if (previous >= 0)
     uptime += (s + 60 - previous) % 60;
   previous = s;
-  char time[] = "00:00:00";
+  static char time[] = "00:00:00";
   time2(time, h);
   time2(time + 3, m);
   time2(time + 6, s);
@@ -1212,20 +1067,6 @@ void draw(int h, int m, int s, int moving) {
       notify(notice);
   }
   copyPixels(buf[0], wall, surfaceBytes / 4);
-  glass(0, 0, W, 40, 0, ink, solid ? 256 : 210);
-  txt(24, 11, mint, "A P E R T U M");
-  txt(178, 11, white, "Horizon  0.6.0");
-  if (!lock) {
-    glass(midX + 350, 5, 158, 30, 15, light, solid ? 256 : 180);
-    txt(midX + 367, 11, net.local ? mint : muted,
-        net.state == READY  ? (net.online ? "Сеть   /  WEB" : "Сеть   /   IP")
-        : net.state > READY ? "Сеть   /   ..."
-        : nic               ? "Сеть   / DHCP"
-                            : "Сеть   / выкл");
-  }
-  txt(W - 309, 11, ioError ? 0xff9080 : mint,
-      ioError ? "ОШИБКА ДИСКА" : "IDE   /   СОХРАНЕНО");
-  txt(W - 94, 11, white, time);
   if (lock) {
     card(midX + 202, midY + 204, 620, 340, ink);
     text(midX + 232, midY + 238, white,
@@ -1245,7 +1086,7 @@ void draw(int h, int m, int s, int moving) {
     if (lock != 3)
       txt(midX + 232, midY + 492, mint, "Esc   Отмена");
   } else {
-    desktopIcons();
+    /* clean desktop */
     for (int i = 0; i < N; i++)
       if (win[order[i]].shown) {
         if (order[i] == topWindow) {
@@ -1258,18 +1099,21 @@ void draw(int h, int m, int s, int moving) {
   panels:
     if (topWindow >= 0)
       old = win[topWindow];
-    surface(dockX + 12, dockY, 1000, 64, ink, 0);
-    button(dockX + 23, menuY + 713, 118, "Меню  F12", menu);
+    glass(0,H-64,W,64,0,ink,solid?256:241);
+    glass(16,H-50,36,36,18,mint,256);
+    text(24,H-49,ink,"A",2);
+    card(66,H-50,153,36,light);
+    txt(83,H-41,muted,"Поиск    F12");
     for (int i = 0; i < N; i++) {
       if (i >= BUILTIN && !win[i].active)
         continue;
-      int u = dockX + 237 + 46 * i;
-      if (win[i].shown || hit(u - 3, dockY, 46, 64))
-        card(u, menuY + 704, 43, 48, light);
+      int u = 229 + 42 * i;
+      if (win[i].shown || hit(u - 3, dockY, 42, 64))
+        card(u, menuY + 704, 40, 48, light);
       icon(i, u + 5, menuY + 710 - hoverLift[i]);
       if (win[i].active)
         box(u + 11, menuY + 748, 20, 3, win[i].shown ? mint : muted);
-      if (hit(u - 3, dockY, 46, 64)) {
+      if (hit(u - 3, dockY, 42, 64)) {
         card(u - 30, menuY + 655, 120, 32, ink);
         txt(u - 19, menuY + 662, white,
             win[i].shown && front() == i ? "Свернуть"
@@ -1277,32 +1121,11 @@ void draw(int h, int m, int s, int moving) {
                                          : title[i]);
       }
     }
-    button(dockX + 148, menuY + 710, 82, "Задачи", 0);
-    button(dockX + 887, menuY + 710, 112, "Питание", 0);
-    if (menu) {
-      surface(dockX + 14, menuY + 105, 568, 581, ink, 1);
-      txt(dockX + 282, menuY + 130, mint, "БЫСТРЫЙ ЗАПУСК");
-      txt(dockX + 282, menuY + 168, white, "F12   Затем цифра 1 - 0");
-      txt(dockX + 282, menuY + 204, muted, "F8    Диспетчер задач");
-      txt(dockX + 282, menuY + 232, muted, "F9    Питание");
-      txt(dockX + 282, menuY + 278, mint, "ПАКЕТЫ A1");
-      button(dockX + 282, menuY + 310, 284, "Установить из inbox", 1);
-      button(dockX + 282, menuY + 354, 284, "Мои приложения", 0);
-      for (int q = 0; q < 6; q++) {
-        int j = pkgAt(APPS, q);
-        if (j >= 0)
-          button(dockX + 282, menuY + 402 + 44 * q, 284, nodes[j].name, 0);
-      }
-      txt(dockX + 37, menuY + 127, mint, "ПРИЛОЖЕНИЯ");
-      for (int i = 0; i < BUILTIN; i++) {
-        if (hit(dockX + 30, menuY + 162 + i * 46, 230, 44))
-          card(dockX + 30, menuY + 162 + i * 46, 230, 44, light);
-        icon(i, dockX + 36, menuY + 166 + i * 46);
-        txt(dockX + 84, menuY + 174 + i * 46, white, title[i]);
-        txt(dockX + 223, menuY + 174 + i * 46, muted, num((i + 1) % 10));
-      }
-      button(dockX + 32, menuY + 632, 220, "Система и питание", 0);
-    }
+    if(W>=1140) button(W-290,H-49,86,"Задачи",0);
+    button(W-193,H-49,68,nic?"Сеть":"Офл.",0);
+    txt(W-86,H-41,white,time);
+    if(W>=1240) txt(W-361,H-41,ioError?0xc22c38:mint,ioError?"Сбой":liveMode?"Live":"IDE");
+    if(menu) drawLauncher();
     drawShell();
     if (popup == 3)
       networkPanel(0);

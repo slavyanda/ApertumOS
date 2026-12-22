@@ -2,7 +2,7 @@
 import hashlib, subprocess, tarfile, urllib.request
 from pathlib import Path
 import ziglang
-zig = Path(ziglang.__file__).parent / "zig.exe"
+zig = Path(ziglang.__file__).parent / ("zig.exe" if __import__("os").name=="nt" else "zig")
 cache = Path(".tls")
 src = cache / "bearssl-0.6"
 lib = cache / "bearssl.lib"

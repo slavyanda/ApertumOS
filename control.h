@@ -1,4 +1,4 @@
-enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED };
+enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED, END_TASK };
 int dialog, selected, waiting, savedVisible;
 static void closeApp(int a) {
   if (a < 0 || a >= N)
@@ -29,7 +29,7 @@ static void closeApp(int a) {
     memset(logbuf, 0, sizeof logbuf);
     cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell 0.6.0   |   help");
+    logline("Apertum shell 0.7.1   |   help");
   }
 }
 void modal(int mode) {
@@ -75,6 +75,12 @@ void powerChoice(int i) {
     modal(TASKS);
 }
 void handleDialog(int k) {
+  if (dialog == END_TASK) {
+    if (k == 28 && win[selected].active) closeApp(selected);
+    if (k == 28) modal(TASKS);
+    if (k == 1) dialog = TASKS;
+    return;
+  }
   if (k == 1) {
     modal(NONE);
     return;
@@ -93,8 +99,7 @@ void handleDialog(int k) {
       }
     if (win[selected].active) {
       if (k == 83) {
-        closeApp(selected);
-        modal(TASKS);
+        dialog = END_TASK;
       }
       if (k == 28) {
         openapp(selected);
@@ -138,7 +143,7 @@ void dialogClick() {
   }
   if (dialog == TASKS ? hit(midX + 689, midY + 565, 139, 34)
                       : hit(midX + 524, midY + 536, 202, 34))
-    modal(NONE);
+    handleDialog(1);
 }
 void drawDialog() {
   int left = dialog == TASKS ? 163 : 263, width = 1024 - 2 * left;
@@ -150,7 +155,7 @@ void drawDialog() {
                     "Выключить?",
                     "Перезагрузить?",
                     "Завершить сеанс?",
-                    "Ошибка питания"};
+                    "Ошибка питания", "Закрыть окно?"};
   text(midX + left + 32, midY + 172, white, labels[dialog], 2);
   if (dialog == POWER) {
     char *items[] = {"1   Блокировка", "2   Выход из сеанса",
@@ -185,15 +190,21 @@ void drawDialog() {
         card(midX + 702, midY + y, 126, 21, light);
         txt(midX + 714, midY + y + 1, white, "Завершить");
       }
-    txt(midX + 195, midY + 573, muted,
+    if (!count) txt(midX + 195, midY + 295, white, "Нет открытых окон");
+    if (count) txt(midX + 195, midY + 573, muted,
         selected >= BUILTIN
             ? "A1   64 KiB данных    Del   Завершить"
             : "Встроено в ядро     Enter   Открыть     Del   Закрыть");
     button(midX + 689, midY + 565, 139, "Esc   Назад", 0);
     return;
   } else {
-    txt(midX + 298, midY + 281, 0xffcb98,
-        dialog == LOGOUT   ? "Общие файлы сохранятся на диске."
+    if (dialog == END_TASK) {
+      txt(midX + 298, midY + 260, mint, title[selected]);
+      txt(midX + 298, midY + 303, white, "Несохранённые данные могут пропасть.");
+    } else if (liveMode && (dialog == RESTART || dialog == OFF)) {
+      txt(midX + 298, midY + 281, 0xffcb98, "Файлы Live будут удалены из памяти.");
+    } else txt(midX + 298, midY + 281, 0xffcb98,
+        dialog == LOGOUT   ? (liveMode ? "Файлы остаются в RAM до перезапуска." : "Общие файлы сохранятся на диске.")
         : dialog == FAILED ? "Ошибка записи или управления питанием."
                            : "Файлы сохранятся. Блокировка сбросится.");
     if (dialog == LOGOUT)

@@ -14,6 +14,7 @@ static void notify(char *message) {
 static void toggleMenu(void) {
   popup = 0;
   menu ^= 1;
+  resetSearch();
 }
 static void context(void) {
   menu = 0;
@@ -27,7 +28,7 @@ static void setWall(int n) {
   if (!background)
     theme = n;
   landscape();
-  char *messages[] = {"Обои / Закат", "Обои / Лагуна", "Обои / Янтарь",
+  char *messages[] = {"Обои / Озеро", "Обои / Лагуна", "Обои / Янтарь",
                       "Обои / Сияние", "Обои / Дюны"};
   notify(messages[n]);
 }
@@ -35,7 +36,7 @@ static void setPalette(int n) {
   palette = n;
   colors();
   accent[0] = mint;
-  char *messages[] = {"Тема / Полночь", "Тема / Сирень", "Тема / Хвоя"};
+  char *messages[] = {"Тема / Светлая", "Тема / Тёмная", "Тема / Хвоя"};
   notify(messages[n]);
 }
 static int animate(void) {
@@ -46,7 +47,7 @@ static int animate(void) {
       update = 1;
     }
     int target =
-        !still && !lock && !dialog && hit(dockX + 234 + i * 46, dockY, 46, 64)
+        !still && !lock && !dialog && hit(226 + i * 42, dockY, 46, 64)
             ? 6
             : 0;
     if (hoverLift[i] != target) {
@@ -57,8 +58,8 @@ static int animate(void) {
   return update;
 }
 static void settings(int x, int y) {
-  char *pal[] = {"Полночь", "Сирень", "Хвоя"};
-  char *walls[] = {"Закат", "Лагуна", "Янтарь", "Сияние", "Дюны"};
+  char *pal[] = {"Светлая", "Тёмная", "Хвоя"};
+  char *walls[] = {"Озеро", "Лагуна", "Янтарь", "Сияние", "Дюны"};
   U samples[] = {0x78efdc, 0xe5b2ff, 0xffd18a};
   txt(x, y, mint, "Цвет окон    T");
   for (int i = 0; i < 3; i++) {
@@ -78,9 +79,10 @@ static void settings(int x, int y) {
   button(x, y + 274, 282,
          speed == 1 ? "Мышь   /   обычная" : "Мышь   /   быстрая", 0);
   button(x + 294, y + 274, 282, passlen ? "Заблокировать" : "Задать пароль", 0);
-  txt(x, y + 326, muted, "F11   Размер окна     ПКМ   Меню рабочего стола");
+  if(busMaster){txt(x,y+330,white,"AC97");button(x+62,y+321,46,"-",0);card(x+124,y+333,150,9,light);box(x+124,y+333,volumePct*3/2,9,mint);button(x+290,y+321,46,"+",0);button(x+350,y+321,226,"Проверить звук   S",0);}else txt(x,y+326,muted,"Нет аудиоустройства AC97");
 }
 static void settingsClick(int x, int y) {
+  if(busMaster){if(hit(x+62,y+321,46,34))playTone(-10);if(hit(x+290,y+321,46,34))playTone(10);if(hit(x+350,y+321,226,34))playTone(0);if(hit(x+124,y+321,150,34))playTone((mx-x-124)*2/3-volumePct);}
   for (int i = 0; i < 3; i++)
     if (hit(x + 196 * i, y + 28, 184, 34))
       setPalette(i);
@@ -96,25 +98,8 @@ static void settingsClick(int x, int y) {
   if (hit(x + 294, y + 274, 282, 34))
     lock = passlen ? 3 : 1;
 }
-static const int shortcuts[] = {FILES, NOTE, TERM, SET};
-static void desktopIcons(void) {
-  for (int i = 0; i < 4; i++) {
-    int a = shortcuts[i], y = 72 + i * 100;
-    int over = hit(18, y - 6, 116, 88);
-    glass(18, y - 6, 116, 88, 16, ink, solid ? 256 : over ? 180 : 72);
-    icon(a, 59, y + 5);
-    int x = 76 - length(title[a]) * 9 / 4;
-    txt(x + 1, y + 51, 0x101229, title[a]);
-    txt(x, y + 50, white, title[a]);
-  }
-}
 static void drawShell(void) {
-  glass(midX + 530, 5, 163, 30, 15, light,
-        solid                         ? 256
-        : hit(midX + 530, 5, 163, 30) ? 245
-                                      : 164);
-  glass(midX + 543, 16, 8, 8, 4, unread ? mint : muted, 256);
-  txt(midX + 563, 11, white, "Уведомления");
+  glass(W-115,H-39,14,14,7,unread?mint:muted,256);
   if (popup == 1) {
     char *items[] = {"Новая заметка", "Новая папка",    "Терминал",
                      "Сменить обои",  "Персонализация", "Корзина"};
@@ -135,7 +120,7 @@ static void drawShell(void) {
   }
 }
 static int shellClick(void) {
-  if (hit(midX + 530, 5, 163, 30)) {
+  if (hit(W-122,H-56,120,48)) {
     popup = popup == 2 ? 0 : 2;
     menu = unread = 0;
     return 1;

@@ -63,7 +63,7 @@ static void netStart(char *url, int kind) {
   copy(r + 4, net.path);
   copy(r + length(r), " HTTP/1.1\r\nHost: ");
   copy(r + length(r), net.host);
-  copy(r + length(r), "\r\nUser-Agent: ApertumOS/0.6.0\r\nAccept-Encoding: "
+  copy(r + length(r), "\r\nUser-Agent: ApertumOS/0.7.1\r\nAccept-Encoding: "
                       "identity\r\nConnection: close\r\n\r\n");
   tcp.requestLen = length(r);
   net.deadline = runtimeClock + 3000;
