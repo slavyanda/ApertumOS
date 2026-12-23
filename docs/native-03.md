@@ -79,7 +79,7 @@ set -e
 export FONT=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 python -m pip install ziglang==0.15.2 Pillow==13.0.0 pycdlib==1.23.0
 tmp=$(mktemp -d)
-for name in test_storage test_xhci test_ramdisk test_pages test_ps2 test_virtio test_video test_webtext; do
+for name in test_storage test_fat test_xhci test_ramdisk test_pages test_ps2 test_virtio test_video test_webtext; do
   clang -std=gnu17 -Wall -Wextra -Werror -fsanitize=address,undefined "$name.c" -o "$tmp/$name"
   "$tmp/$name"
 done
@@ -100,6 +100,7 @@ ln -s "$repo/ApertumOS-0.7.7.1-Setup-x86_64.iso" "$repo/reference.raw" "$tmp"
 | Сценарий | Критерий |
 | --- | --- |
 | [test_storage.c](../test_storage.c) | Проверки границ и дробления запросов, отказ на промежуточной записи и при сбросе кэша, извлечение носителя, байты SATA FIS и три обхода очереди NVMe с ошибками фазы, CID, SQID и статуса |
+| [test_fat.c](../test_fat.c) | Файл предельного размера 131 071 байт в несмежных кластерах, сохранность соседних данных, совпадение обеих FAT, отказ при неверном размере сектора, повреждении FSInfo, цикле кластеров и повторном имени |
 | [test_xhci.c](../test_xhci.c) | Дескрипторы Bulk IN/OUT, отказ при UAS и неверных размерах, CBW, несовпадение тега и остатка CSW, заполнение очереди клавиатуры во время обмена, прежние тесты HID и DMA |
 | [test_ramdisk.c](../test_ramdisk.c) | Попытка чтения повреждённого резервного заголовка без прошивки и запрет записи. Разреженный том Live и нехватка памяти |
 | [storage_test.py](../storage_test.py) с `ahci`, `nvme`, `usb` | Q35 с отключённым PS/2, USB-клавиатура и мышь. Запись файла, синхронизация, гостевая перезагрузка, сравнение отрисованной строки, выключение. На хосте проверяются оба индекса AFS3, содержимое и неизменность областей за границами AFS3 |

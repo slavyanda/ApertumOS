@@ -130,7 +130,7 @@ set -e
 export FONT=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 python -m pip install ziglang==0.15.2 Pillow==13.0.0 pycdlib==1.23.0
 tmp=$(mktemp -d)
-for name in test_storage test_pages test_ramdisk test_xhci test_ps2 test_virtio test_video test_webtext; do
+for name in test_storage test_fat test_pages test_ramdisk test_xhci test_ps2 test_virtio test_video test_webtext; do
   clang -std=gnu17 -Wall -Wextra -fsanitize=address,undefined "$name.c" -o "$tmp/$name"
   "$tmp/$name"
 done
