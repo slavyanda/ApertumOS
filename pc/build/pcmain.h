@@ -11,9 +11,35 @@ void machinePower(int off){
  resetSystem(off?2:0,0,0,0);
 }
 #include "desktop.h"
+#include "pcinput.h"
+#include "usb_hid.h"
 #ifdef PC_SETUP
 #include "bootpicker.h"
-static int pcMenu(int graphics) {
+#include "boot_pointer.h"
+// The picker can exit to firmware, so keep USB transfers synchronous here.
+// No callback can outlive the EFI application on a Q/Esc exit.
+static int pcBootPoll(BootPointer *cursor,int count,int *selected){
+  int action=bootPoll(cursor,services,count,selected);
+  if(action)return action;
+  static int pressed[HID_MAX];
+  for(int i=0;i<HID_MAX;i++){
+    HidPort *p=hidPorts+i;
+    if(!p->handle||!hidCurrent(p->handle,p->io))continue;
+    B data[64]={0};
+    L size=sizeof data;
+    U status=0;
+    PointerSample sample;
+    if(p->io->sync(p->io,p->ep,data,&size,1u,&status)||status||
+       size>sizeof data||!hidSample(&p->layout,data,size,&sample))continue;
+    int wasDown=p->buttons&1;
+    p->buttons=sample.buttons;
+    action=bootSample(cursor,count,selected,&pressed[i],wasDown,sample);
+    if(action)return action;
+  }
+  return PICK_IDLE;
+}
+static int pcMenu(int graphics, void *table) {
+  BootPointer cursor = bootPointerInit(table);
   static const BootChoice choices[] = {
     {'1', BOOT_USB, "Live desktop", "Try Horizon without saving changes"},
     {'4', BOOT_SHIELD, "Safe graphics", "Start Live with 1024 x 768 preferred"},
@@ -28,6 +54,7 @@ static int pcMenu(int graphics) {
   for (;;) {
     if (graphical) {
       bootPicker(choices, COUNT_CHOICES, selected, "HORIZON  /  PC USB", status, 0, full);
+      if (cursor.visible) pointerFrame();
       full = 0;
     } else {
       SAY("\r\nApertumOS Horizon  /  PC USB\r\n"
@@ -39,9 +66,15 @@ static int pcMenu(int graphics) {
     int k;
     do {
       k = pollBootKey();
+      if (graphical && k < 0) {
+        int action = pcBootPoll(&cursor, COUNT_CHOICES, &selected);
+        if (action == PICK_SELECT) k = '\r';
+        if (action == PICK_MOVE) break;
+      }
       if (k < 0)
         services[31]((void *)10000);
     } while (k < 0);
+    if (k < 0) continue;
     status = 0;
     if (graphical && bootMove(k - 0x10000, &selected, COUNT_CHOICES))
       continue;
@@ -90,8 +123,6 @@ static int pcMenu(int graphics) {
   }
 }
 #endif
-#include "pcinput.h"
-#include "usb_hid.h"
 #include "usb_files.h"
 static void pcRefreshTime(void){
  B result[16] __attribute__((aligned(8)));
@@ -110,7 +141,16 @@ L boot(void *image, void *table){
  int graphics;
 #ifdef PC_SETUP
  graphics=displayInit(services,table);
- if(!pcMenu(graphics)){
+ hidPicker=1;
+ if(graphics)usbHidInit(image);
+ int launch=pcMenu(graphics,table);
+ for(int i=0;i<HID_MAX;i++)
+   if(hidPorts[i].handle){
+     hidPorts[i].buttons=0;
+     hidDetach(hidPorts+i,1);
+   }
+ hidPicker=0;
+ if(!launch){
   if(graphics)services[9](buf[0]);
   if(console[6])console[6](console);
   return 0;
@@ -137,17 +177,22 @@ L boot(void *image, void *table){
  pcInputInit(table);pcRefreshTime();init();usbHidInit(image);
  int dirty=1,last=-1;
  for(;;){
+  int ox=mx,oy=my;
   int events=pcInputPoll();
   events |= usbHidPoll();
-  if(events){syncVolume();dirty=1;}
+  if(events & PC_ACTION){syncVolume();dirty=1;}
+  int moved=mx!=ox || my!=oy;
+  if(moved && !held && !lock)
+    dirty |= hoverChanged(ox,oy) || (front()==PAINT && hit(canvasX,canvasY,CW,CH));
   if(!(runtimeClock%20))pcRefreshTime();
   runtimeClock++;
-  if(schedule() || animate())dirty=1;
+  dirty |= schedule();
+  dirty |= animate();
   int sec=rtc(0);
   if(last!=sec||dirty){
    draw(rtc(4),rtc(2),sec,0);
    dirty=0;last=sec;
-  }
+  }else if(moved && !lock)pointerFrame();
   services[31]((void*)10000);
  }
 }

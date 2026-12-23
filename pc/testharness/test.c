@@ -1,4 +1,4 @@
-/* Native macOS x86-64 test of PE UEFI application through mock boot services.
+/* Native x86-64 test of PE UEFI application through mock boot services.
    No physical storage or devices. The disk and graphics surfaces are anonymous
    memory. Boot stops on a mock ExitBootServices call or a shutdown request. */
 #include <stdio.h>
@@ -159,7 +159,7 @@ static void scenario(const char *name,const B *src,size_t len,const char *seq,in
     App app=pe_load(src,len);
     input=seq;
     int r=setjmp(stop);
-    if(!r){L status=app.boot(&sys,sys);fprintf(stderr,"Unexpected return %llu\n",status);abort();}
+    if(!r){L status=app.boot(&sys,sys);fprintf(stderr,"Unexpected return %llu\n",(unsigned long long)status);abort();}
     assert(!munmap(app.mem,app.size));
     if(r!=result||*input || !strstr(output,must) || flushes!=writes || (expectedWrites>=0 && writes!=expectedWrites)){
         fprintf(stderr,"FAILED %s result=%d reads=%u writes=%u msg=%s\n",name,r,reads,writes,output);exit(1);

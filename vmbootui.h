@@ -20,7 +20,7 @@ static void vmBootMode(int selected) {
 }
 
 #ifndef APERTUM_SETUP
-// Use the firmware input event and a one-second timer before ExitBootServices.
+// Use the firmware input event and a periodic timer before ExitBootServices.
 typedef struct {
   Fn reset, read;
   void *wait;
@@ -32,7 +32,10 @@ static void vmBootMenu(void *table, Fn *bs) {
   if (!input || !input->read || !input->wait ||
       bs[10]((void *)0x80000000u, (L)0, (void *)0, (void *)0, &timer))
     return;
-  if (bs[11](timer, 1, (L)10000000)) {
+  BootPointer cursor = bootPointerInit(table);
+  int polling = efiFindPointer(bs, cursor.handle, 0) || efiFindPointer(bs, cursor.handle, 1);
+  int hz = polling ? 100 : 1, remaining = hz;
+  if (bs[11](timer, 1, (L)10000000 / hz)) {
     bs[14](timer);
     return;
   }
@@ -48,18 +51,31 @@ static void vmBootMenu(void *table, Fn *bs) {
     bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "HORIZON  /  UEFI BOOT PICKER",
                status, seconds, full);
     full = 0;
-    L event = 0;
-    if (bs[12]((void *)(L)(seconds ? 2 : 1), events, &event))
-      break;
-    if (event == 1) {
-      if (--seconds == 0)
-        break;
-      continue;
-    }
-
+    if (cursor.visible) pointerFrame();
     unsigned short key[2] = {0, 0};
-    if (input->read(input, key))
-      continue;
+    for (;;) {
+      L event = 0;
+      if (bs[12]((void *)(L)(seconds || polling ? 2 : 1), events, &event))
+        goto done;
+      if (!event) {
+        if (!input->read(input, key)) break;
+        continue;
+      }
+      if (polling) {
+        int action = bootPoll(&cursor, bs, VM_BOOT_COUNT, &selected);
+        if (action) {
+          seconds = 0;
+          status = 0;
+          if (action == PICK_SELECT) key[1] = '\r';
+          break;
+        }
+      }
+      if (seconds && !--remaining) {
+        remaining = hz;
+        if (!--seconds) goto done;
+        break;
+      }
+    }
     if (bootMove(key[0], &selected, VM_BOOT_COUNT)) {
       seconds = 0;
       status = 0;
@@ -78,6 +94,7 @@ static void vmBootMenu(void *table, Fn *bs) {
       break;
     }
   }
+done:
   bs[14](timer);
   bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "HORIZON  /  UEFI BOOT PICKER",
              safeBoot ? "Starting Horizon in safe graphics mode" : "Starting Horizon...",

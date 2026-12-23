@@ -61,3 +61,7 @@ dkms.conf
 /Horizon.raw
 /.tls/
 /usb-build/
+/ApertumOS-*-x86_64.iso
+/reference.raw
+/payload.bin
+/payload.s

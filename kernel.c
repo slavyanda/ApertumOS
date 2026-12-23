@@ -124,8 +124,14 @@ void machinePower(int off) {
     out(100, 254);
   asm volatile("sti");
 }
+#include "ps2.h"
+#include "pointer_sample.h"
+int clamp(int, int, int);
+#include "virtio_input.h"
 #include "desktop.h"
 #include "bootpicker.h"
+#include "efi_pointer.h"
+#include "boot_pointer.h"
 #include "vmbootui.h"
 #ifdef APERTUM_SETUP
 #include "bootui.h"
@@ -141,52 +147,6 @@ static int vmBootGraphics(void *table, Fn *bs) {
 #endif
   return displayBootMode(bs, table, graphics);
 }
-// i8042, translated scan set 1. Polling keeps firmware IRQ vectors unused.
-static void ready() {
-  for (int i = 0; i < 100000 && (in(100) & 2); i++)
-    ;
-}
-static void ctl(B c) {
-  ready();
-  out(100, c);
-}
-static void send(B c) {
-  ready();
-  out(96, c);
-}
-static int readps() {
-  for (int i = 0; i < 100000; i++)
-    if (in(100) & 1)
-      return in(96);
-  return -1;
-}
-static void ps2() {
-  ctl(0xad);
-  ctl(0xa7);
-  for (int i = 0; i < 128 && (in(100) & 1); i++)
-    in(96);
-  ctl(0x20);
-  int cfg = readps();
-  ctl(0x60);
-  send((cfg & 12) | 64);
-  ctl(0xae);
-  ctl(0xa8);
-  send(244);
-  readps();
-  ctl(212);
-  send(246);
-  readps();
-  ctl(212);
-  send(243);
-  if (readps() == 250) {
-    ctl(212);
-    send(200);
-    readps();
-  }
-  ctl(212);
-  send(244);
-  readps();
-}
 static int rtc(int r) {
   out(112, r);
   int a = in(113);
@@ -198,11 +158,14 @@ static void kernel() {
     svgaInit();
   ps2();
   init();
+  viPending.x = mx;
+  viPending.y = my;
+  viInit();
+  int psButtons = 0;
   timer_init();
   if (ethernetInit())
     startDhcp();
-  int idx = 0, last = -1, dirty = 1;
-  B p[3];
+  int last = -1, dirty = 1;
   for (;;) {
     int ox = mx, oy = my, commit = 0;
     for (int n = 0; n < 128; n++) {
@@ -211,22 +174,30 @@ static void kernel() {
         break;
       B a = in(96);
       if (s & 32) {
-        if (!idx && !(a & 8))
-          continue;
-        p[idx++] = a;
-        if (idx == 3) {
-          idx = 0;
-          int buttons = p[0] & 3;
+        int x, y, buttons, wheel;
+        if (psDecode(&psMouse, s, a, ticks, &x, &y, &buttons, &wheel)) {
+          psButtons = buttons;
+          buttons |= viButtons;
           commit |= buttons != held;
-          mouse(p[1] - ((p[0] & 16) ? 256 : 0), ((p[0] & 32) ? 256 : 0) - p[2],
-                buttons);
+          mouse(x, y, buttons);
           dirty |= buttons || commit;
+          dirty |= pointerScroll(wheel);
         }
-      } else {
+      } else if (!(s & 0xc0)) {
         key(a);
         commit = 1;
         dirty = 1;
       }
+    }
+    PointerSample sample;
+    for (int n = 0; n < 32 && viPoll(&sample); ++n) {
+      viButtons = sample.buttons;
+      int buttons = psButtons | viButtons;
+      commit |= buttons != held;
+      if (sample.absolute) pointerAt(sample.x, sample.y, buttons);
+      else if (buttons != held) mouse(0, 0, buttons);
+      dirty |= buttons || commit;
+      dirty |= pointerScroll(sample.wheel);
     }
     static L prior, frame;
     static int repaint;

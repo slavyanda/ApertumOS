@@ -6,12 +6,14 @@ static void bootMenu(void *table, Fn *bs, int graphics) {
   if (!console || !keys)
     return;
 
+  BootPointer cursor = bootPointerInit(table);
   int selected = 0, redraw = 1, full = 1;
   for (;;) {
     if (redraw) {
       if (graphics) {
         bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "HORIZON  /  VM INSTALLER",
                    0, 0, full);
+        if (cursor.visible) pointerFrame();
         full = 0;
       } else {
         console[6](console);
@@ -25,6 +27,14 @@ static void bootMenu(void *table, Fn *bs, int graphics) {
     }
 
     int c = pollBootKey();
+    if (graphics && c < 0) {
+      int action = bootPoll(&cursor, bs, VM_BOOT_COUNT, &selected);
+      if (action == PICK_MOVE) {
+        redraw = 1;
+        continue;
+      }
+      if (action == PICK_SELECT) c = '\r';
+    }
     if (c < 0) {
       bs[31]((void *)10000);
       continue;

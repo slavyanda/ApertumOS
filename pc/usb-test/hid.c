@@ -8,11 +8,15 @@ typedef unsigned int U;
 typedef unsigned long long L;
 typedef L (*Fn)(void *,...);
 static Fn *keys,*services;
-static int held,lock,x,y,make[64],num,move;
+static int held,lock,mx,my,make[64],num,move;
 static void key(int k){assert(num<64);make[num++]=k;}
-static void mouse(int dx,int dy,int state){x+=dx;y+=dy;held=state;move++;}
+static void mouse(int dx,int dy,int state){mx+=dx;my+=dy;held=state;move++;}
 static void notify(char *s){(void)s;}
 static int clamp(int n,int a,int b){return n<a?a:n>b?b:n;}
+enum { W = 1280, H = 800 };
+static void pointerAt(int px,int py,int state){mouse(px-mx,py-my,state);}
+static int wheel;
+static int pointerScroll(int rows){wheel+=rows;return rows!=0;}
 #include "../build/pcinput.h"
 #include "../build/usb_hid.h"
 typedef L (*Callback)(void *,L,void *,U);
@@ -81,6 +85,7 @@ static L control(void *h,...){
   L n=va_arg(ap,L);
   U *result=va_arg(ap,U*);
   va_end(ap);
+  if(req->request==6)return 1; // no report descriptor: exercise Boot fallback
   assert(req->index==d->desc.number && timeout==100);
   *result=0;
   if(req->type==0xa1){
@@ -122,7 +127,44 @@ static void check(int code,int k){
   num=0;kbd(0,code,0);kbd(0,0,0);
   assert(usbHidPoll()&&num==2&&make[0]==k&&make[1]==k+128);
 }
+static void testReports(void){
+  // Synthetic Mouse/Pointer report: ID, 3 buttons, 5 padding bits,
+  // unsigned 16-bit X/Y (0..32767), signed wheel.
+  B desc[]={
+    5,1,9,2,0xa1,1,0x85,7,9,1,0xa1,0,
+    5,9,0x19,1,0x29,3,0x15,0,0x25,1,0x75,1,0x95,3,0x81,2,
+    0x75,5,0x95,1,0x81,1,
+    5,1,9,0x30,9,0x31,0x26,0xff,0x7f,0x75,16,0x95,2,0x81,2,
+    9,0x38,0x15,0x81,0x25,127,0x75,8,0x95,1,0x81,6,0xc0,0xc0};
+  HidLayout m;
+  PointerSample s;
+  for(U i=0;i<sizeof desc;i++)assert(!hidLayout(&m,desc,i));
+  assert(hidLayout(&m,desc,sizeof desc)&&m.bytes==7&&m.id==7);
+  B report[]={7,3,0,0x40,0xff,0x7f,0xff};
+  assert(!hidSample(&m,report,6,&s));
+  assert(hidSample(&m,report,7,&s));
+  assert(s.buttons==3&&s.absolute&&s.x==640&&s.y==799&&s.wheel==1);
+  report[0]=6;
+  assert(!hidSample(&m,report,7,&s));
+  desc[3]=6; // keyboard
+  assert(!hidLayout(&m,desc,sizeof desc));
+  desc[3]=2;
+  for(U i=0;i<sizeof desc;i++){
+    B saved=desc[i];
+    for(int v=0;v<=255;v++){
+      desc[i]=v;
+      if(hidLayout(&m,desc,sizeof desc)){
+        assert(m.bytes<=8);
+        B packet[8]={m.id};
+        assert(hidSample(&m,packet,m.bytes,&s));
+      }
+    }
+    desc[i]=saved;
+  }
+  puts("PASS HID descriptor, report ID, absolute axes, wheel, truncation and byte mutations");
+}
 int main(void){
+  testReports();
   Fn svc[44]={[9]=release,[19]=lookup,[35]=openDevice,[36]=closeDevice,[39]=list};
   services=svc;
   for(int i=0;i<6;i++){
@@ -152,16 +194,16 @@ int main(void){
   kbd(0,57,0);kbd(0,4,0);assert(usbHidPoll()&&num==16&&make[12]==42);
   kbd(0,57,0);kbd(0,0,0);assert(!usbHidPoll());
   B shortReport[]={1,8};submit(1,shortReport,2,0);submit(0,shortReport,2,0);assert(!usbHidPoll());
-  ptr(1,10,-12);assert(!move);assert(usbHidPoll()&&x==10&&y==-12&&held==1);
+  ptr(1,10,-12);assert(!move);assert(usbHidPoll()&&mx==10&&my==-12&&held==1);
   submit(1,0,0,0x10);assert(!usbHidPoll()&&held==1);
   for(int i=0;i<40;i++)ptr(1,1,0);
   assert(usbHidPoll()&&!held);
-  ptr(2,-4,5);assert(usbHidPoll()&&held==2&&x==6&&y==-7);
+  ptr(2,-4,5);assert(usbHidPoll()&&held==2&&mx==6&&my==-7);
   Callback old=dev[1].callback;void *oldCtx=dev[1].ctx;
   submit(1,0,0,2);assert(usbHidPoll()&&!held&&!usbHidMice&&dev[1].cancel==1);
   assert(dev[1].restores==1 && dev[1].protocol==1);
   usbHidRescan();assert(usbHidMice==1);
-  B stale[]={1,5,5};old(stale,3,oldCtx,0);assert(!usbHidPoll()&&x==6);
+  B stale[]={1,5,5};old(stale,3,oldCtx,0);assert(!usbHidPoll()&&mx==6);
   dev[1].present=0;submit(1,0,0,2);usbHidPoll();
   assert(!usbHidMice && dev[1].cancel==1 && dev[1].restores==1);
   usbHidRescan();assert(!usbHidMice && dev[1].cancel==1);

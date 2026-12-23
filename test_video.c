@@ -52,6 +52,12 @@ static void presentDisplay(int l, int t, int r, int b) {
 }
 
 #include "bootpicker.h"
+static int mx, my;
+static int clamp(int x, int lo, int hi) { return x < lo ? lo : min(x, hi); }
+static void colors(void) {}
+static void pointerFrame(void) {}
+#include "efi_pointer.h"
+#include "boot_pointer.h"
 #include "vmbootui.h"
 
 static int chooseSafe, waits, reads, closed;
@@ -102,7 +108,22 @@ static L closeTimer(void *timer, ...) {
 int main(void) {
   BootInput input = {0, keyEvent, &reads};
   void *table[13] = {[6] = &input};
-  Fn bs[15] = {[10] = openTimer, [11] = startTimer, [12] = waitEvent, [14] = closeTimer};
+  Fn bs[41] = {[10] = openTimer, [11] = startTimer, [12] = waitEvent, [14] = closeTimer};
+  BootPointer cursor = bootPointerInit(table);
+  int selected = 0, left = bootLeft(6,1), top = bootTop(1);
+  assert(bootTile(6,left-1,top)==-1 && bootTile(6,left+132,top)==-1);
+  assert(bootTile(6,left+144,top)==1 && bootTile(6,left,top+138)==-1);
+  PointerSample hit = {.absolute=1,.x=left+150,.y=top+20,.buttons=1};
+  assert(bootSample(&cursor,6,&selected,&cursor.pressed[0],0,hit)==PICK_MOVE);
+  assert(selected==1);
+  hit.x+=144;
+  hit.buttons=0;
+  assert(bootSample(&cursor,6,&selected,&cursor.pressed[0],1,hit)==PICK_MOVE);
+  assert(selected==2);
+  hit.buttons=1;
+  assert(bootSample(&cursor,6,&selected,&cursor.pressed[0],0,hit)==PICK_MOVE);
+  hit.buttons=0;
+  assert(bootSample(&cursor,6,&selected,&cursor.pressed[0],1,hit)==PICK_SELECT);
   vmBootMenu(table, bs);
   assert(!safeBoot && !requestedWidth && !displayValid && waits == 3 && closed == 1);
   chooseSafe = 1;

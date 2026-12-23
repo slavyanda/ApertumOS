@@ -131,12 +131,14 @@ static void usbPut(PcFile *dir,char *name,PcChar *wide,int ro){
   else logline("Exported and verified");
 }
 static void usbSummary(void){
-  char status[100]="USB HID boot: keyboards ";
+  char status[100]="USB HID: keyboards ";
   copy(status+length(status),num(usbHidKeyboards));
   copy(status+length(status),", mice ");
   copy(status+length(status),num(usbHidMice));
   logline(status);
-  logline(pcMouse?"UEFI console + pointer":"UEFI console. Insert: keyboard mouse");
+  if(pcSources[0].device)logline("UEFI Simple Pointer");
+  if(pcSources[1].device)logline("UEFI Absolute Pointer");
+  logline("Insert: keyboard mouse");
 }
 static int usbCommand(char *cmd){
   if(!eq(cmd,"usb")&&(length(cmd)<4||memcmp(cmd,"usb ",4)))return 0;

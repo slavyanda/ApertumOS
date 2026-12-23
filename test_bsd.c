@@ -1,3 +1,5 @@
+#include "upstream/freebsd/strlcpy.c"
+#include "upstream/freebsd/strlcat.c"
 #include "bsd_lib.h"
 int main(void) {
  char b[5];

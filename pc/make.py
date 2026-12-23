@@ -9,7 +9,7 @@ import tempfile
 pc = Path(__file__).resolve().parent
 root = pc.parent
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--test',action='store_true',help='Run macOS x86-64 PE and USB input tests')
+parser.add_argument('--test',action='store_true',help='Run x86-64 PE and USB input tests')
 options=parser.parse_args()
 out=pc/'outputs'
 out.mkdir(exist_ok=True)
@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory(prefix='apertum-pc-') as tmp:
         for name,src in [('test-hid','usb-test/hid.c'),('test-input','input-test/test.c')]:
             test('clang','-std=c11','-fsanitize=address,undefined',src,'-o',name)
             test('./'+name)
-        test('clang','-arch','x86_64','-O2','testharness/pctest.c','-o','testharness/pctest')
+        host = ['-arch','x86_64'] if sys.platform == 'darwin' else ['-D_GNU_SOURCE']
+        test('clang',*host,'-O2','testharness/pctest.c','-o','testharness/pctest')
         test(sys.executable,'testharness/usbtest.py','outputs/ApertumOS-0.7.8-PC-USB-x64.img')
     for file in sorted((stage/'outputs').iterdir()):
         shutil.copyfile(file,out/file.name)

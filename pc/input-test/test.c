@@ -7,11 +7,15 @@ typedef unsigned int U;
 typedef unsigned long long L;
 typedef L (*Fn)(void*, ...);
 static Fn *keys,*services;
-static int held, lock, x,y,buttons,clk,count,logbuf[32];
+static int held, lock, mx,my,buttons,clk,count,logbuf[32];
 static void notify(char *s) { puts(s); }
 static void key(int k){ assert(count < 32);logbuf[count++]=k; }
 static int clamp(int v,int min,int max){ return v < min ? min : v>max ? max : v; }
-static void mouse(int dx,int dy,int ms){ x+=dx;y+=dy;held=ms;if(ms)buttons=ms;clk++; }
+static void mouse(int dx,int dy,int ms){ mx+=dx;my+=dy;held=ms;if(ms)buttons=ms;clk++; }
+enum { W = 1280, H = 800 };
+static void pointerAt(int px,int py,int state){mouse(px-mx,py-my,state);}
+static int wheel;
+static int pointerScroll(int rows){wheel+=rows;return rows!=0;}
 #include "../build/pcinput.h"
 static int queueSize;
 static PcKeyData queued;
@@ -21,11 +25,25 @@ static L readKey(void *input, ...){
  va_list args;va_start(args,input);PcKeyData *k=va_arg(args,PcKeyData*);va_end(args);
  *k=queued;queueSize--;return 0;
 }
+static PcPointer *simple, *tablet;
+static L findPointer(void *guid, ...) {
+ va_list args;va_start(args,guid);(void)va_arg(args,int);
+ PcPointer **out=va_arg(args,PcPointer**);va_end(args);
+ *out=guid==pcPointerGuid?simple:tablet;
+ return !*out;
+}
+static AbsoluteState sample;
+static int absoluteQueue;
+static L readAbsolute(void *ptr, ...) {
+ if(!absoluteQueue)return 1;
+ va_list args;va_start(args,ptr);AbsoluteState *s=va_arg(args,AbsoluteState*);va_end(args);
+ *s=sample;absoluteQueue--;return 0;
+}
 static int pointerQueue;
 static L readMouse(void *ptr,...){
  if(!pointerQueue)return 1;
  va_list args;va_start(args,ptr);PcPointerState *s=va_arg(args,PcPointerState*);va_end(args);
- *s=(PcPointerState){.x=5,.y=-2,.left=1};pointerQueue--;return 0;
+ *s=(PcPointerState){.x=5,.y=-2,.z=1,.left=1};pointerQueue--;return 0;
 }
 static void emit(int scan,int u,U mods) {
  queueSize=1;count=0;queued=(PcKeyData){.scan=scan,.unicode=u,.modifiers=mods};
@@ -47,13 +65,26 @@ int main(){
  emit(0,3,0);assert(logbuf[0]==29&&logbuf[1]==46);
  emit(0,'w',0);assert(logbuf[0]==17);
  emit(7,0,0);emit(3,0,0);emit(2,0,0);emit(0,'w',0);
- assert(x==16 && y==15);
+ assert(mx==16 && my==15);
  emit(0,13,0);assert(buttons==1&&clk==5&&!held);
  emit(0,8,0);assert(buttons==2&&!held);
  emit(0,32,0);assert(held==1);emit(23,0,0);assert(held==0);
  emit(23,0,0);assert(logbuf[0]==1);
  emit(0,7,0);assert(pcMouseKeys);emit(0,'g',0x80000004u);assert(!pcMouseKeys);
- PcPointerMode mode={8,8,0,1,1};PcPointer ptr={.read=readMouse,.mode=&mode};pcMouse=&ptr;
- pointerQueue=1;assert(pcInputPoll());assert(held==1&&x==21&&y==13);
+ PcPointerMode mode={8,8,0,1,1};PcPointer ptr={.read=readMouse,.mode=&mode};serv[40]=findPointer;simple=&ptr;
+ pointerQueue=1;assert(pcInputPoll());assert(held==1&&mx==21&&my==13);
+ assert(wheel==-1);
+ AbsoluteMode bounds={.minX=100,.maxX=1100,.minY=100,.maxY=1100};
+ PcPointer pen={.read=readAbsolute,.mode=&bounds};tablet=&pen;
+ sample=(AbsoluteState){.x=600,.y=600,.buttons=2};absoluteQueue=1;
+ assert(pcInputPoll()&&mx==640&&my==400&&held==3);
+ simple=0;assert(pcInputPoll()&&held==2);
+ sample.x=0;sample.y=9000;absoluteQueue=1;
+ assert(pcInputPoll()&&mx==0&&my==799&&held==2);
+ tablet=0;assert(pcInputPoll()&&!held);
+ assert(pointerPixelAt(1ULL<<63,0,~0ULL,1280)==640);
+ bounds.maxX=bounds.minX;tablet=&pen;absoluteQueue=1;
+ assert(!pcInputPoll()&&absoluteQueue==1);
+ puts("Passed absolute positioning, wheel, mixed buttons and disconnect");
  puts("Passed printable ASCII, F1-12, modifiers, keyboard mouse, firmware pointer, no-event polls");
 }

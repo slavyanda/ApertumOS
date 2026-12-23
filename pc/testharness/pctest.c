@@ -74,6 +74,7 @@ static L ABI hid_endpoint(MockHid *dev,B index,B *ep){
 }
 static L ABI hid_control(MockHid *dev,B *req,U direction,U timeout,void *p,L n,U *result){
     assert(dev->opened&&timeout>0);
+    if(req[1]==6)return ERR(3); // no Report Protocol descriptor in this fixture
     if(req[0]==0xa1){
         const B get[]={0xa1,3,0,0,7,0,1,0};
         assert(!memcmp(req,get,8)&&direction==0&&p&&n==1);
@@ -213,7 +214,7 @@ static L ABI file_open(Handle *h,Handle **ret,W *name,L flags,L attr){
        strcpy(buf,paths[h->index]);pos=strlen(buf);if(h->index!=0)buf[pos++]='\\';
     }
     while(*name){assert(*name<128&&pos<120);buf[pos++]=*name++;}buf[pos]=0;
-    if(trace)printf("open vol%ld %s flags %llx attr %llx\n",d-drives,buf,flags,attr);
+    if(trace)printf("open vol%ld %s flags %llx attr %llx\n",d-drives,buf,(unsigned long long)flags,(unsigned long long)attr);
     int idx=0;while(idx<MAXN&&strcasecmp(buf,paths[idx]))idx++;
     if(idx==MAXN){fprintf(stderr,"unknown file: %s\n",buf);return LOST;}
     if((flags&2)&&d->ro)return ERR(8);
@@ -349,7 +350,7 @@ static int runpc(const char *test,const B *src,size_t len,const char *menu,const
     int result=setjmp(stop);
     if(!result){L rc=app.boot(&sys,sys);assert(!rc);result=4;}
     assert(!munmap(app.mem,app.size));assert(watchdogDisabled && (!inDesktop||cursorDisabled));
-    printf("%-24s exit %d R %u (%llu bytes) W %u (%llu bytes), %u flushes, %u ticks\n",test,result,reads,amtRead,writes,amtWritten,flushes,step);
+    printf("%-24s exit %d R %u (%llu bytes) W %u (%llu bytes), %u flushes, %u ticks\n",test,result,reads,(unsigned long long)amtRead,writes,(unsigned long long)amtWritten,flushes,step);
     if(trace||result==WAITING)printf("Console: %s\n",output);
     return result;
 }
@@ -512,7 +513,7 @@ int main(int argc,char **argv){
     assert(runpc("Reject truncated store",app->data,app->size,"q","")==4);assert(!writes);dat->size++;
     init_pc(1);drives[1].ro=1;
     assert(runpc("Reject readonly store",app->data,app->size,"q","")==4);assert(!writes);
-    printf("Validated EFI GUID coverage 0x%x\n",seenGuid);assert(seenGuid==0x3ff);
+    printf("Validated EFI GUID coverage 0x%x\n",seenGuid);assert(seenGuid==0x7ff);
     puts("PASS PC setup, Live, USB file transfers, target and failure checks, install, reboot and data persistence.");
     return 0;
 }

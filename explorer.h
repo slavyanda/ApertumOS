@@ -64,12 +64,14 @@ static void formKey(int k, char c) {
 static void newfile() {
   if (trashView || cwd == APPS || cwd == INBOX)
     enterDir(ROOT);
-  char name[40] = "note-";
+  char name[sizeof("note-4294967295.txt")] = "note-";
   int j = -1;
   for (int k = 1; k <= COUNT; k++) {
-    strlcpy(name, "note-", sizeof name);
-    strlcat(name, num(k), sizeof name);
-    strlcat(name, ".txt", sizeof name);
+    // k is a positive 32-bit index. Keep the prefix across collisions.
+    char *digits = num(k);
+    int n = length(digits);
+    memcpy(name + 5, digits, n);
+    memcpy(name + 5 + n, ".txt", 5);
     if (idByName(cwd, name) < 0) {
       j = create(cwd, name, TXT);
       break;

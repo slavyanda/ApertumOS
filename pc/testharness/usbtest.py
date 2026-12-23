@@ -50,4 +50,6 @@ else:
     assert app==(home.parent/'build/BOOTX64.EFI').read_bytes()
     cmd=[home/'test',target,home.parent/'build/reference.raw']
 target.write_bytes(app)
-subprocess.run(['arch','-x86_64',*cmd],check=True,cwd=home)
+if sys.platform == 'darwin':
+    cmd = ['arch','-x86_64',*cmd]
+subprocess.run(cmd,check=True,cwd=home)

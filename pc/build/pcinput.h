@@ -7,41 +7,39 @@ typedef struct {
   U modifiers;
   B toggle, reserved[3];
 } PcKeyData;
-typedef struct {
-  int x, y, z;
-  B left, right;
-} PcPointerState;
-typedef struct {
-  L x, y, z;
-  B left, right;
-} PcPointerMode;
-typedef struct {
-  Fn reset, read;
-  void *wait;
-  PcPointerMode *mode;
-} PcPointer;
+#include "efi_pointer.h"
 static Fn *pcExtendedKeys;
-static PcPointer *pcMouse;
+static void *pcInputHandle;
+static EfiSource pcSources[2];
+enum { HID_MAX = 8, PC_ACTION = 1, PC_MOTION = 2 };
 static int pcMouseKeys;
-static U pcPointerGuid[] = {0x31878c87,0x11d50b75,0x90004f9a,0x4dc13f27};
-static int pcUsePointerLookup;
-static void pcLookupPointer(void) {
-  PcPointer *current=0;
-  if (services[40] && !services[40](pcPointerGuid,0,&current)) pcMouse=current;
-  else pcMouse=0;
+static B pcHidButtons[HID_MAX];
+
+// Only button transitions and drags require the full desktop input path.
+// Firmware and raw HID devices keep independent button ownership.
+static int pcEmit(PointerSample s) {
+  int buttons = pcSources[0].buttons | pcSources[1].buttons;
+  for (int i = 0; i < HID_MAX; ++i) buttons |= pcHidButtons[i];
+  int moved = s.absolute ? (s.x != mx || s.y != my) : (s.x || s.y);
+  int result = 0;
+  if (moved || buttons != held) {
+    result = (buttons || held) ? PC_ACTION : PC_MOTION;
+    if (s.absolute) pointerAt(s.x, s.y, buttons);
+    else mouse(s.x, s.y, buttons);
+  }
+  if (pointerScroll(s.wheel)) result |= PC_ACTION;
+  return result;
 }
 
 static void pcInputInit(void *table) {
   static U keyGuid[] = {0xdd9e7534,0x46987762,0x85f5148c,0xaa25a617};
-  void *handle = *(void **)((B *)table + 40);
+  pcInputHandle = *(void **)((B *)table + 40);
   pcExtendedKeys = 0;
-  pcMouse = 0;
-  if (handle && services[19]) {
-    if (services[19](handle,keyGuid,&pcExtendedKeys)) pcExtendedKeys = 0;
-    if (services[19](handle,pcPointerGuid,&pcMouse)) pcMouse = 0;
-  }
-  pcUsePointerLookup = !pcMouse && services[40];
-  if (pcUsePointerLookup) pcLookupPointer();
+  if (pcInputHandle && services[19] &&
+      services[19](pcInputHandle,keyGuid,&pcExtendedKeys))
+    pcExtendedKeys = 0;
+  memset(pcSources, 0, sizeof pcSources);
+  memset(pcHidButtons, 0, sizeof pcHidButtons);
 }
 
 // EFI scan codes 1..23 are navigation, F1..F12, and Escape.
@@ -81,6 +79,8 @@ static int pcDispatch(PcKeyData *event) {
   int toggle = k == 82 || (k == 34 && (mods & 12));
   if (toggle || (pcMouseKeys && (k == 1 || lock))) {
     if (held) mouse(0,0,0);
+    memset(pcHidButtons, 0, sizeof pcHidButtons);
+    pcSources[0].buttons = pcSources[1].buttons = 0;
     pcMouseKeys = !pcMouseKeys && !lock;
     if (!lock) notify(pcMouseKeys ? "Мышь с клавиатуры / Esc для выхода" : "Обычный ввод");
     if (!lock || toggle) return 1;
@@ -111,14 +111,6 @@ static int pcDispatch(PcKeyData *event) {
   return 1;
 }
 
-static int pcPointerDelta(int d, L resolution, int *remainder) {
-  d = clamp(d,-32768,32768);
-  if (!resolution || resolution > 2048) return d;
-  int divisor = (int)resolution, n = d * 8 + *remainder;
-  *remainder = n % divisor;
-  return n / divisor;
-}
-
 static int pcInputPoll(void) {
   int changedInput = 0;
   Fn *inputProtocol = pcExtendedKeys ? pcExtendedKeys : keys;
@@ -134,22 +126,17 @@ static int pcInputPoll(void) {
       changedInput |= pcDispatch(&event);
     }
   }
-  // A non-console USB pointer can disappear between firmware polling cycles.
-  if (pcUsePointerLookup) pcLookupPointer();
-  if (pcMouse && pcMouse->read) {
-    static int rx, ry;
-    for (int n=0; n<8; n++) {
-      PcPointerState state = {0};
-      if (pcMouse->read(pcMouse,&state)) break;
-      if (pcMouseKeys) continue;
-      PcPointerMode *mode = pcMouse->mode;
-      int x = pcPointerDelta(state.x,mode ? mode->x : 0,&rx);
-      int y = pcPointerDelta(state.y,mode ? mode->y : 0,&ry);
-      int buttons = !!state.left | (!!state.right << 1);
-      if (x || y || buttons != held) {
-        mouse(x,y,buttons);
-        changedInput = 1;
+  for (int type = 0; type < 2; type++) {
+    EfiSource *src = &pcSources[type];
+    for (int n = 0; n < 8; n++) {
+      PcPointer *p = efiFindPointer(services, pcInputHandle, type);
+      PointerSample s;
+      if (!efiReadPointer(src, p, type, W, H, &s)) break;
+      if (pcMouseKeys) {
+        src->buttons = 0;
+        continue;
       }
+      changedInput |= pcEmit(s);
     }
   }
   return changedInput;

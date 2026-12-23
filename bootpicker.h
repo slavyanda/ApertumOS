@@ -81,11 +81,13 @@ static void bootWallpaper(void) {
   }
 }
 
+static int bootScale(void) { return min(3, min(W / 912, H / 530)); }
+static int bootLeft(int count, int scale) { return (W - (count * 144 - 12) * scale) / 2; }
+static int bootTop(int scale) { return H / 2 - 16 * scale; }
+
 static void bootPicker(const BootChoice *items, int count, int selected,
                        const char *edition, const char *status, int seconds, int full) {
-  int s = min(3, min(W / 912, H / 530));
-  int width = (count * 144 - 12) * s, left = (W - width) / 2;
-  int y = H / 2 - 16 * s;
+  int s = bootScale(), left = bootLeft(count, s), y = bootTop(s);
   L updateBytes = (L)W * 246 * s * sizeof(U);
   if (full) {
     bootWallpaper();
@@ -121,7 +123,7 @@ static void bootPicker(const BootChoice *items, int count, int selected,
   char countdown[] = "Starting automatically in 3";
   countdown[sizeof countdown - 2] = '0' + seconds;
   bootCentered(y + 205 * s, s, seconds ? PICK_ACCENT : PICK_MUTED,
-               seconds ? countdown : "Arrows: select     Enter: confirm     Key: shortcut");
+               seconds ? countdown : "Click a tile   /   Arrows + Enter   /   Key: shortcut");
   if (seconds) {
     int bar = 90 * s;
     box((W - bar) / 2, y + 236 * s, bar, 2 * s, 0x283b53);
