@@ -81,7 +81,7 @@ static void settings(int x,int y) {
     settingRow(u,v+114,"Экран","Разрешение при запуске UEFI",-1);
     txt(txt(u+12,v+146,white,num(W)),v+146,white," x ");
     txt(u+60,v+146,white,num(H));
-    settingRow(u,v+180,"Память при запуске","Доступная память UEFI",-1);
+    settingRow(u,v+180,"Память при запуске","        МиБ",-1);
     txt(u+12,v+212,white,num(ram/256));
   }
   if(settingsPage==1){

@@ -58,7 +58,7 @@ typedef struct {
   Mode *m;
 } GOP;
 static U *video, pitch, swapRGB;
-static B map[512 * 1024];
+static B map[512 * 1024] __attribute__((aligned(8)));
 static L ram;
 static void kernel(void);
 static inline void out(U port, B v) {
@@ -82,10 +82,14 @@ static inline U pciRead(U addr) {
   return in32(0xcfc);
 }
 
-typedef void (*Reset)(U, L, L, void *);
 #include "acpi.h"
+#ifdef APERTUM_SETUP
+typedef void (*Reset)(U, L, L, void *);
 static Reset resetSystem;
+#endif
 #include "display.h"
+#include "pages.h"
+#include "paging.h"
 #include "svga.h"
 #ifdef APERTUM_SETUP
 #include "bootconsole.h"
@@ -94,7 +98,12 @@ static Reset resetSystem;
 static int vmBootGraphics(void *table, Fn *bs);
 L boot(void *image, void *table) {
   powerInit(table);
+#ifdef APERTUM_SETUP
   resetSystem = *(Reset *)(*(B **)((B *)table + 88) + 104);
+#endif
+  L cr4;
+  asm volatile("movq %%cr4,%0" : "=r"(cr4));
+  if (cr4 & (1u << 12)) return 3; // no 5-level paging yet
   Fn *bs = *(Fn **)((B *)table + 96);
 
   if (!vmBootGraphics(table, bs))
@@ -104,12 +113,16 @@ L boot(void *image, void *table) {
     U ver;
     if (bs[7](&len, map, &key, &step, &ver))
       return 3;
+    if (len > sizeof map || !validMap(map, len, step)) return 3;
     if (!bs[29](image, key)) {
       asm volatile("cli");
-      for (L a = 0; a < len; a += step)
-        if (*(U *)(map + a) == 7)
-          ram += *(L *)(map + a + 24);
-      kernel();
+      if (!memoryInit(map, len, step)) {
+        for (U i = 0; i < pitch * 12; ++i) video[i] = 0xc01818;
+        for (;;) asm volatile("hlt");
+      }
+      ram = frameTotal;
+      enterKernel((L)kernelRoot, stackBase + (STACK_PAGES + 1) * PAGE_BYTES,
+                  &gdtr, kernel);
     }
   }
   return 3;
@@ -118,17 +131,21 @@ void machinePower(int off) {
   asm volatile("cli");
   if (off && pmPort)
     asm volatile("outw %w0,%w1" ::"a"(sleepValue), "d"(pmPort));
-  if (resetSystem)
-    resetSystem(off ? 2 : 0, 0, 0, 0);
-  if (!off)
+  if (!off) {
+    out(0xcf9, 2);
+    out(0xcf9, 6);
     out(100, 254);
+  }
   asm volatile("sti");
 }
 #include "ps2.h"
 #include "pointer_sample.h"
 int clamp(int, int, int);
 #include "virtio_input.h"
+#include "timer.h"
+#include "xhci.h"
 #include "desktop.h"
+#include "xhci_hid.h"
 #include "bootpicker.h"
 #include "efi_pointer.h"
 #include "boot_pointer.h"
@@ -152,7 +169,6 @@ static int rtc(int r) {
   int a = in(113);
   return (a >> 4) * 10 + (a & 15);
 }
-#include "timer.h"
 static void kernel() {
   if (!safeBoot)
     svgaInit();
@@ -163,6 +179,7 @@ static void kernel() {
   viInit();
   int psButtons = 0;
   timer_init();
+  xInit();
   if (ethernetInit())
     startDhcp();
   int last = -1, dirty = 1;
@@ -170,14 +187,14 @@ static void kernel() {
     int ox = mx, oy = my, commit = 0;
     for (int n = 0; n < 128; n++) {
       int s = in(100);
-      if (!(s & 1))
+      if (s == 255 || !(s & 1))
         break;
       B a = in(96);
       if (s & 32) {
         int x, y, buttons, wheel;
         if (psDecode(&psMouse, s, a, ticks, &x, &y, &buttons, &wheel)) {
           psButtons = buttons;
-          buttons |= viButtons;
+          buttons |= viButtons | xButtons();
           commit |= buttons != held;
           mouse(x, y, buttons);
           dirty |= buttons || commit;
@@ -192,13 +209,14 @@ static void kernel() {
     PointerSample sample;
     for (int n = 0; n < 32 && viPoll(&sample); ++n) {
       viButtons = sample.buttons;
-      int buttons = psButtons | viButtons;
+      int buttons = psButtons | viButtons | xButtons();
       commit |= buttons != held;
       if (sample.absolute) pointerAt(sample.x, sample.y, buttons);
       else if (buttons != held) mouse(0, 0, buttons);
       dirty |= buttons || commit;
       dirty |= pointerScroll(sample.wheel);
     }
+    if (xPoll(psButtons | viButtons)) commit = dirty = 1;
     static L prior, frame;
     static int repaint;
     if (prior != ticks || ticks < 4) {

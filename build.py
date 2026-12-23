@@ -67,3 +67,12 @@ if live:
  if setup:
   # Offline updates need the installed loader, not the installer.
   Path('esp.img').write_bytes(raw[2048*512:10240*512])
+ else:
+  from pc.build.fat32 import make_image
+  entries = {'EFI/BOOT/BOOTX64.EFI': app,
+             'README.TXT': b'ApertumOS Native 02 Live. RAM only. F4: input, mem, shutdown.\r\n',
+             'LICENSE.TXT': Path('LICENSE').read_bytes(),
+             'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
+             'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
+             'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
+  Path('ApertumOS-Native02-USB.img').write_bytes(make_image(entries))

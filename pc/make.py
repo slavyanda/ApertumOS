@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory(prefix='apertum-pc-') as tmp:
                     '.tls/bearssl.tar.gz'):
         for source in root.glob(pattern):
             if source.name in {'font.h','timer.h','ac97.h','bootui.h','vmbootui.h',
+                               'pages.h','paging.h','xhci.h','xhci_hid.h',
                                'setup.h','svga.h','webtext.h','browser.h'}:
                 continue
             dest=build/source.relative_to(root)

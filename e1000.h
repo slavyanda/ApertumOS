@@ -28,6 +28,9 @@ static int ethernetInit(void) {
     U bar = pciRead(dev + 16);
     if (!bar || bar & 1)
       return 0;
+#ifdef APERTUM_VM
+    if (!mapDevice(bar & ~15u, 128 * 1024)) return 0;
+#endif
     U cmd = pciRead(dev + 4);
     asm volatile("outw %%ax,%%dx" ::"a"(cmd | 6), "d"(0xcfc));
     nic = (volatile U *)(L)(bar & ~15u);

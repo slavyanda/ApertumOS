@@ -18,6 +18,8 @@ class Monitor:
     def __init__(self, sock, directory):
         self.socket = sock
         self.stream = sock.makefile('rb')
+        self.removed = set()
+        self.resets = 0
         self.frame = str(directory / 'frame.ppm')
         if 'QMP' not in json.loads(self.stream.readline()):
             raise RuntimeError("Missing QMP greeting")
@@ -28,6 +30,10 @@ class Monitor:
         self.socket.sendall(json.dumps(msg).encode() + b'\n')
         while True:
             result = json.loads(self.stream.readline())
+            if result.get('event') == 'RESET' and result['data']['guest']:
+                self.resets += 1
+            if result.get('event') == 'DEVICE_DELETED':
+                self.removed.add(result['data'].get('device'))
             if 'error' in result:
                 raise RuntimeError(result['error'])
             if 'return' in result:
@@ -68,13 +74,29 @@ class Monitor:
             {'type': 'btn', 'data': {'button': button, 'down': down}}])
         time.sleep(.22)
 
+    def detach(self, device):
+        self.request('device_del', id=device)
+        deadline = time.monotonic() + 5
+        while device not in self.removed:
+            if time.monotonic() >= deadline:
+                raise AssertionError(f'No deletion event for {device}')
+            time.sleep(.1)
+            self.request('query-status')
+
+    def keys(self, *names):
+        for name in names:
+            if name == ' ':
+                name = 'spc'
+            self.hmp(f'sendkey {name} 65')
+            time.sleep(.19)
+
     def click(self, button='left'):
         self.button(button, True)
         self.button(button, False)
 
 
 def check_input(q, device):
-    tablet = device in ('tablet', 'virtio')
+    tablet = device in ('tablet', 'virtio', 'xhci-tablet')
     usb = device in ('mouse', 'tablet')
     blue = (18, 101, 197)
     active = (23, 49, 75)
@@ -140,16 +162,96 @@ def check_input(q, device):
           flush=True)
 
 
+def check_native(q, device, trace):
+    # The only input path after ExitBootServices is the guest's xHCI driver.
+    q.keys('esc')
+    q.wait('USB keyboard', lambda p: p((320, 175)) != (228, 237, 247))
+    if device == 'xhci-usb':
+        q.detach('stick')
+        time.sleep(1)
+    if device == 'xhci-mouse':
+        # Force both the interrupt ring and the event ring to wrap. Count
+        # actual completions (relative motion can be coalesced by QEMU).
+        offset = trace.stat().st_size
+        for _ in range(320):
+            q.hmp('mouse_move 1 0')
+            time.sleep(.04)
+        q.wait('cursor after ring wrap', lambda p: p((430, 150)) == (244, 248, 252))
+        events = trace.read_bytes()[offset:]
+        count = events.count(b'ER_TRANSFER, CC_SUCCESS') + events.count(b'ER_TRANSFER, CC_SHORT_PACKET')
+        if count <= 256 or b'idx 0,' not in events:
+            raise AssertionError(f'Only {count} transfers or no event ring wrap')
+        print(f'PASS ring wrap, {count} transfers', flush=True)
+    if device != 'xhci-tablet':
+        q.button('left', True)
+        q.detach('pointer')
+        time.sleep(.8)
+        if q.request('query-mice'):
+            raise AssertionError('USB mouse was not detached')
+        q.request('device_add', driver='usb-mouse', id='pointer', bus='xhci.0')
+        time.sleep(1)
+        q.move(-600, -300)
+        q.click()
+        q.wait('click after reconnect', lambda p: p((120, 270)) == (228, 237, 247))
+        q.click()
+        q.wait('close after reconnect', lambda p: p((120, 270)) != (228, 237, 247))
+        print('PASS unplug with button down, reconnect and click', flush=True)
+    q.keys('f4', *'input', 'ret', *'mem', 'ret', *'passed')
+    # Compare "passed" in the self-test result to the same word typed at
+    # the prompt. The text is rendered by the guest, using its chosen TTF.
+    def passed(p, column=13):
+        def word(x, y):
+            return [p((x + i, y + j)) for j in range(18) for i in range(54)]
+        reference = word(464, 572)
+        return len(set(reference)) > 2 and word(444 + column*9, 532) == reference
+    q.wait('mem self-test', passed)
+    if device == 'xhci-usb':
+        q.keys(*(['backspace'] * 6), *'write proof passed', 'ret',
+               *'sync', 'ret', *'cat proof', 'ret', *'passed')
+        q.wait('read file in Live RAM', lambda p: passed(p, 0))
+        print('PASS boot stick detached, Live file write, sync and read', flush=True)
+    q.keys(*(['backspace'] * 6))
+    if device == 'xhci-tablet':
+        before = q.resets
+        q.keys(*'reboot', 'ret', 'ret')
+        q.wait('guest reboot and Live desktop',
+               lambda p: q.resets > before and p((850, 310)) == (18, 101, 197), 40)
+        time.sleep(.5)
+        q.keys('f4')
+        print('PASS guest reset and second boot', flush=True)
+    q.keys(*'shutdown', 'ret', 'ret')
+    while True:
+        event = json.loads(q.stream.readline())
+        if event.get('event') == 'SHUTDOWN':
+            if event['data']['reason'] != 'guest-shutdown':
+                raise AssertionError(event)
+            break
+    print(f'PASS {device}: USB keyboard, memory check, guest ACPI power off', flush=True)
+
+
 def run(device):
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF'))
-    cmd = ['qemu-system-x86_64', '-machine', 'q35', '-m', '1536',
+    native = device.startswith('xhci-')
+    machine = 'q35,i8042=off' if native else 'q35'
+    mib = {'xhci-tablet': '4608', 'xhci-usb': '768'}.get(device, '1536')
+    cmd = ['qemu-system-x86_64', '-machine', machine, '-m', mib,
            '-vga', 'std', '-display', 'none', '-net', 'none',
            '-drive', f'if=pflash,readonly=on,format=raw,file={ovmf}/OVMF_CODE_4M.fd',
            '-drive', f'if=pflash,snapshot=on,format=raw,file={ovmf}/OVMF_VARS_4M.fd']
     for key in ('BIOS', 'QDIR'):
         if os.getenv(key):
             cmd.extend(['-L', os.environ[key]])
-    if device in ('ps2', 'virtio'):
+    if native:
+        pointer = 'tablet' if device == 'xhci-tablet' else 'mouse'
+        cmd += ['-device', 'qemu-xhci,id=xhci',
+                '-device', 'usb-kbd,id=keyboard,bus=xhci.0',
+                '-device', f'usb-{pointer},id=pointer,bus=xhci.0']
+        if device == 'xhci-usb':
+            cmd += ['-drive', 'file=ApertumOS-Native02-USB.img,format=raw,if=none,snapshot=on,id=usb',
+                    '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0']
+        else:
+            cmd += ['-cdrom', 'ApertumOS-0.7.7.1-Live-x86_64.iso']
+    elif device in ('ps2', 'virtio'):
         if device == 'virtio':
             cmd += ['-device', 'virtio-tablet-pci']
         cmd += ['-cdrom', 'ApertumOS-0.7.7.1-Live-x86_64.iso']
@@ -163,6 +265,9 @@ def run(device):
         server.bind(path)
         server.listen(1)
         server.settimeout(10)
+        trace = Path(tmp) / 'trace.log'
+        if device == 'xhci-mouse':
+            cmd += ['-trace', f'enable=usb_xhci_queue_event,file={trace}']
         proc = subprocess.Popen(cmd + ['-qmp', 'unix:' + path])
         try:
             sock, _ = server.accept()
@@ -170,7 +275,15 @@ def run(device):
                 sock.settimeout(10)
                 monitor = Monitor(sock, Path(tmp))
                 check_input(monitor, device)
-                monitor.request('quit')
+                if native:
+                    mice = monitor.request('query-mice')
+                    if len(mice) != 1 or mice[0]['name'] != 'QEMU HID ' + pointer.title():
+                        raise AssertionError(mice)
+                    check_native(monitor, device, trace)
+                    if proc.wait(timeout=10) != 0:
+                        raise AssertionError('Unexpected exit status')
+                else:
+                    monitor.request('quit')
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -179,8 +292,9 @@ def run(device):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('device', choices=('ps2', 'virtio', 'mouse', 'tablet', 'all'),
+    devices = ('ps2', 'virtio', 'mouse', 'tablet', 'xhci-mouse', 'xhci-tablet', 'xhci-usb')
+    parser.add_argument('device', choices=devices + ('all',),
                         nargs='?', default='ps2')
     target = parser.parse_args().device
-    for device in (['ps2', 'virtio', 'mouse', 'tablet'] if target == 'all' else [target]):
+    for device in (devices if target == 'all' else [target]):
         run(device)

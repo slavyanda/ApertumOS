@@ -33,7 +33,7 @@ static void closeApp(int a) {
     memset(draft,0,sizeof draft);
     scrollRows = draftPos = cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell 0.7.7.1   |   help");
+    logline("Apertum shell Native 02   |   help");
   }
 }
 void modal(int mode) {

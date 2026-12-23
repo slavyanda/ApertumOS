@@ -53,6 +53,9 @@ static int viCapabilities(U dev, ViPci *bus) {
       if (!base || base >= (1ULL << 47) || (off & 3) ||
           base + off + len >= (1ULL << 47)) return 0;
       L addr = base + off;
+#ifdef APERTUM_VM
+      if (!mapDevice(addr, len)) return 0;
+#endif
       if (type == 1 && len >= sizeof(ViCommon)) bus->common = (volatile ViCommon *)addr;
       if (type == 4 && len >= 136) bus->config = (volatile B *)addr;
       if (type == 2 && len >= 2) {

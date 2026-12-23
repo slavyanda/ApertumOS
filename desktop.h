@@ -337,6 +337,12 @@ void logline(char *s) {
     s += n;
   } while (*s);
 }
+static void logCount(char *label, int count) {
+  char line[64];
+  copy(line, label);
+  copy(line + length(line), num(count));
+  logline(line);
+}
 static void closeApp(int a);
 static void browserClose(void);
 #include "volume.h"
@@ -435,7 +441,7 @@ void command() {
     logline("browser [http:// or https:// URL]");
     logline("volume sync trash calc paint gallery games F7: RU/EN");
     logline("ls  cat  new  files  settings  timer  clear");
-    logline("info input video whoami  lock reboot shutdown gui help");
+    logline("info input mem video whoami  lock reboot shutdown gui help");
     logline("tasks  exit  logout  wait (Ctrl+C to cancel)");
     logline("mkdir cd pwd touch write append cp mv rm rmdir open");
     logline("pkg search | install | list | info | verify | remove");
@@ -456,6 +462,25 @@ void command() {
     logline(!psMouseReady ? "PS/2 mouse: no ACK" :
             psMouse.id ? "PS/2 mouse: wheel" : "PS/2 mouse: standard");
     logline(vi.common ? "VirtIO tablet: active" : "VirtIO tablet: inactive");
+    int keyboards = 0, pointers = 0;
+    for (U i = 0; i < X_SLOTS; ++i) {
+      if (!xh.dev[i].slot) continue;
+      keyboards += xh.dev[i].kind == X_KEYBOARD;
+      pointers += xh.dev[i].kind == X_POINTER;
+    }
+    logline(xh.running ? "xHCI: running" : xh.errors ? "xHCI: stopped" : "xHCI: absent");
+    logCount("USB keyboards: ", keyboards);
+    logCount("USB pointers: ", pointers);
+    logCount("Interrupt transfers: ", xh.completions);
+    logCount("Controller / transfer errors: ", xh.errors);
+  } else if (eq(line, "mem")) {
+    logline("Native 02 / 4 KiB pages / identity map");
+    logCount("Managed pages: ", frameTotal);
+    logCount("Free pages: ", frameFree);
+    logCount("Page table pages: ", tablePages);
+    logCount("Stack KiB: ", STACK_PAGES * 4);
+    logline(nxBit ? "NX on managed RAM: yes" : "NX on managed RAM: no");
+    logline(memoryCheck() ? "Memory check passed" : "Memory check failed");
   } else if (eq(line, "video")) {
     logline("UEFI GOP / 32 bpp");
     logline(svgaDamage ? "Present: VMSVGA damage FIFO" : "Present: framebuffer");
@@ -476,8 +501,8 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Horizon / x86_64 / GOP / PS2");
-    logline("Free MiB at boot:");
+    logline("Apertum Native 02 / x86_64 / GOP");
+    logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
     lock = passlen ? 3 : 1;
@@ -536,7 +561,7 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell 0.7.7.1   |   help");
+  logline("Apertum shell Native 02   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
          : recovered ? "Восстановлен индекс AFS2"

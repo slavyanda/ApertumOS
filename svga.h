@@ -78,6 +78,9 @@ static void svgaInit(void) {
     if (regs <= FIFO_CURSOR_LAST || regs > 1024 || bytes < 16384 ||
         bytes > 2 * 1024 * 1024 || (bytes & 3) || (L)address + bytes > (1ull << 32))
       continue;
+#ifdef APERTUM_VM
+    if (!mapDevice(address, bytes)) continue;
+#endif
     volatile U *ring = (volatile U *)(L)address;
     if (!(ring[FIFO_CAPS] & FIFO_CURSOR_BYPASS))
       continue;

@@ -48,7 +48,7 @@ static void vmBootMenu(void *table, Fn *bs) {
   copy(mode + length(mode), " x ");
   copy(mode + length(mode), num(H));
   for (;;) {
-    bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "HORIZON  /  UEFI BOOT PICKER",
+    bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 02  /  UEFI BOOT PICKER",
                status, seconds, full);
     full = 0;
     if (cursor.visible) pointerFrame();
@@ -96,7 +96,7 @@ static void vmBootMenu(void *table, Fn *bs) {
   }
 done:
   bs[14](timer);
-  bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "HORIZON  /  UEFI BOOT PICKER",
+  bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 02  /  UEFI BOOT PICKER",
              safeBoot ? "Starting Horizon in safe graphics mode" : "Starting Horizon...",
              0, 0);
   displayValid = 0;

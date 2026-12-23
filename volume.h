@@ -55,11 +55,24 @@ static int transfer(U lba, void *p, U sectors, int write) {
 #ifdef APERTUM_LIVE
   // Only the AFS region exists. No IDE access in the Live build.
   enum { END_RAM = BASE + 5120 + COUNT * 512 };
-  static B ram[END_RAM - BASE][512];
+  static B *blocks[(END_RAM - BASE + 7) / 8];
   if (lba < BASE || lba >= END_RAM || !sectors || sectors > END_RAM - lba ||
       (write && (!mounted || lba < BASE + 4096))) return 0;
-  if (write) memcpy(ram[lba - BASE], p, sectors * 512);
-  else memcpy(p, ram[lba - BASE], sectors * 512);
+  B *bytes = p;
+  for (U sector = lba - BASE; sectors; ) {
+    U index = sector / 8, offset = sector % 8;
+    U n = sectors < 8 - offset ? sectors : 8 - offset;
+    if (write && !blocks[index]) {
+      blocks[index] = newPages(1, 1, PAGE_LIMIT);
+      if (!blocks[index]) return 0;
+    }
+    if (!blocks[index]) memset(bytes, 0, n * 512);
+    else if (write) memcpy(blocks[index] + offset * 512, bytes, n * 512);
+    else memcpy(bytes, blocks[index] + offset * 512, n * 512);
+    sector += n;
+    sectors -= n;
+    bytes += n * 512;
+  }
   return 1;
 #else
   if (write && (!mounted || lba < BASE + 4096 || lba + sectors > SECTORS - 34))
