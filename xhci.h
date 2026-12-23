@@ -3,8 +3,8 @@
 // interrupt completions while an unrelated device is being enumerated.
 #include "hid_pointer.h"
 enum {
-  X_KEYBOARD = 1, X_POINTER = 2,
-  X_SLOTS = 8, X_TRBS = 256, X_SLOT_PAGES = 5, X_SCRATCH = 64,
+  X_KEYBOARD = 1, X_POINTER = 2, X_STORAGE = 4,
+  X_KEYS = 32, X_SLOTS = 8, X_TRBS = 256, X_SLOT_PAGES = 6, X_SCRATCH = 64,
   X_NORMAL = 1, X_SETUP = 2, X_DATA = 3, X_STATUS = 4, X_LINK = 6,
   X_ENABLE = 9, X_DISABLE = 10, X_ADDRESS = 11, X_CONFIGURE = 12,
   X_EVALUATE = 13, X_TRANSFER = 32, X_COMPLETE = 33, X_PORT = 34,
@@ -17,12 +17,15 @@ _Static_assert(sizeof(XTrb) * X_TRBS == PAGE_BYTES, "single segment ring");
 typedef struct {
   U port, slot, speed, dci, packet, interval, intf, kind;
   B *pages, *data;
-  XRing control, interrupt;
+  XRing control, interrupt, bulkOut;
+  U outDci, outPacket, tag;
+  Drive *drive;
   L queued;
   U received;
   int failed, pressed;
   HidLayout layout;
-  B keys[8];
+  B keys[8], reports[X_KEYS][8];
+  U readKey, keyCount;
 } XDevice;
 
 typedef struct {
@@ -93,6 +96,7 @@ static int xPop(XTrb *out) {
   return 1;
 }
 
+static void xListen(XDevice *d);
 static void xRoute(XTrb e) {
   U type = (e.control >> 10) & 63;
   if (type == X_PORT) {
@@ -112,6 +116,15 @@ static void xRoute(XTrb e) {
     else {
       d->received = d->packet - residual;
       xh.completions++;
+      // BOT may be waiting for several transfers while the shell is busy.
+      // Keep listening without dispatching a key recursively into the shell.
+      if (d->kind == X_KEYBOARD) {
+        if (d->received >= 8 && d->keyCount < X_KEYS) {
+          memcpy(d->reports[(d->readKey + d->keyCount) % X_KEYS], d->data, 8);
+          d->keyCount++;
+        }
+        if (d->keyCount < X_KEYS && !xh.fatal) xListen(d);
+      }
     }
     return;
   }

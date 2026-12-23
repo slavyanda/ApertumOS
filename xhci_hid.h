@@ -1,5 +1,5 @@
 // Device enumeration on direct root ports. All DMA buffers are in the same
-// five-page allocation. Free only once Disable Slot has completed.
+// six-page allocation. Free only once Disable Slot has completed.
 
 static int xInterface(XDevice *d, const B *data, U length, U *reportBytes) {
   if (length < 9 || data[0] != 9 || data[1] != 2 || !data[4] || !data[5] ||
@@ -53,6 +53,8 @@ static void xEndpoint(U *ep, U size, U interval, L ring, int control) {
   ep[4] = control ? 8 : size | (size << 16);
 }
 
+#include "usb_mass.h"
+
 static int xEnumerate(XDevice *d) {
   if (!xCommand(X_ENABLE, 0, 0, &d->slot)) return 0;
   if (!d->slot || d->slot > xh.slots) {
@@ -86,9 +88,10 @@ static int xEnumerate(XDevice *d) {
   if (!xControl(d, 0x80, 6, 0x200, 0, 9)) return 0;
   U length = buf[2] | (buf[3] << 8), report = 0;
   if (length < 9 || length > PAGE_BYTES || !xControl(d, 0x80, 6, 0x200, 0, length) ||
-      !xInterface(d, buf, length, &report)) return 0;
+      (!xInterface(d, buf, length, &report) && !massInterface(d, buf, length))) return 0;
   U configuration = buf[5];
   if (!xControl(d, 0, 9, configuration, 0, 0)) return 0; // SET_CONFIGURATION
+  if (d->kind == X_STORAGE) return massConfigure(d);
   if (d->kind == X_KEYBOARD) {
     if (!xControl(d, 0x21, 11, 0, d->intf, 0)) return 0; // SET_PROTOCOL(Boot)
   } else {
@@ -164,6 +167,8 @@ static int xButtons(void) {
 
 static void xRelease(XDevice *d) {
   if (d->kind == X_KEYBOARD) xKeyboard(d, (B[8]){0});
+  d->queued = 0;
+  driveRemove(d->drive);
   d->pressed = 0;
   if (d->slot && !xh.fatal) {
     if (!xCommand(X_DISABLE, d->slot, 0, 0)) xh.fatal = 1;
@@ -201,11 +206,11 @@ static void xPorts(void) {
     }
     d->speed = (state >> 10) & 15;
     d->port = port;
-    if (xEnumerate(d)) xListen(d);
-    else {
+    if (xEnumerate(d)) {
+      if (d->kind != X_STORAGE) xListen(d);
+    } else {
       xRelease(d);
-      // A storage device or hub is not a HID device. Don't reset it
-      // repeatedly. Retry only after a connect change.
+      // Unsupported device. Retry only after a connect change.
       d->port = port;
     }
   }
@@ -234,11 +239,19 @@ static int xPoll(int otherButtons) {
   if (state != held) { mouse(0,0,state); action = 1; }
   for (U i = 0; i < X_SLOTS; ++i) {
     XDevice *d = xh.dev+i;
-    if (!d->slot || d->queued) continue;
+    if (!d->slot || d->kind == X_STORAGE) continue;
     if (d->failed) { xh.changes = 1; xh.errors++; continue; }
     if (d->kind == X_KEYBOARD) {
-      if (d->received >= 8) action |= xKeyboard(d, d->data);
+      for (U j=0; d->keyCount && j<X_KEYS && !xh.fatal; j++) {
+        B report[8];
+        memcpy(report, d->reports[d->readKey], 8);
+        d->readKey = (d->readKey + 1) % X_KEYS;
+        --d->keyCount;
+        action |= xKeyboard(d, report);
+      }
+      if (d->queued || xh.fatal || d->failed) continue;
     } else {
+      if (d->queued) continue;
       PointerSample s;
       if (hidSample(&d->layout, d->data, d->received, &s)) {
         d->pressed = s.buttons;

@@ -70,9 +70,9 @@ if live:
  else:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
-             'README.TXT': b'ApertumOS Native 02 Live. RAM only. F4: input, mem, shutdown.\r\n',
+             'README.TXT': b'ApertumOS Native 03 Live. RAM only. F4: disks, usb, input, mem, shutdown.\r\n',
              'LICENSE.TXT': Path('LICENSE').read_bytes(),
              'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
              'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
              'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
-  Path('ApertumOS-Native02-USB.img').write_bytes(make_image(entries))
+  Path('ApertumOS-Native03-USB.img').write_bytes(make_image(entries))

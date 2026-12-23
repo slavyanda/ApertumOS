@@ -143,9 +143,12 @@ void machinePower(int off) {
 int clamp(int, int, int);
 #include "virtio_input.h"
 #include "timer.h"
+#include "block.h"
+#include "disk_pci.h"
 #include "xhci.h"
 #include "desktop.h"
 #include "xhci_hid.h"
+#include "fat_exchange.h"
 #include "bootpicker.h"
 #include "efi_pointer.h"
 #include "boot_pointer.h"
@@ -173,13 +176,15 @@ static void kernel() {
   if (!safeBoot)
     svgaInit();
   ps2();
+  timer_init();
+  xInit();
+  if (xh.running) xPorts();
+  storagePCI();
   init();
   viPending.x = mx;
   viPending.y = my;
   viInit();
   int psButtons = 0;
-  timer_init();
-  xInit();
   if (ethernetInit())
     startDhcp();
   int last = -1, dirty = 1;
@@ -217,6 +222,10 @@ static void kernel() {
       dirty |= pointerScroll(sample.wheel);
     }
     if (xPoll(psButtons | viButtons)) commit = dirty = 1;
+    if (systemDrive && systemDrive->failed) {
+      mounted = 0;
+      ioError = 1;
+    }
     static L prior, frame;
     static int repaint;
     if (prior != ticks || ticks < 4) {

@@ -350,6 +350,7 @@ static void browserClose(void);
 #include "fs.h"
 
 #include "process.h"
+static void usbFiles(char *cmd);
 
 static int showImage(int);
 static void notify(char *);
@@ -395,7 +396,22 @@ void command() {
     cursor = line[0] = 0;
     return;
   }
-  if (eq(line, "calc"))
+  if (eq(line, "usb") || starts((B *)line,"usb ")) usbFiles(line);
+  else if (eq(line, "disks")) {
+    if (liveMode) logline("System: Live RAM");
+    if (ambiguousVolume) logline("Multiple Apertum disks. Writes blocked.");
+    if (driveOverflow) logline("Device limit reached.");
+    for (U i = 0; i < DRIVE_LIMIT; i++) {
+      Drive *d = drives+i;
+      if (!d->request && d != systemDrive) continue;
+      logline(d->name);
+      logCount("MiB: ", d->sectors / 2048 > 2147483647 ? 2147483647 : d->sectors / 2048);
+      logline(d->failed ? "I/O stopped" : d == systemDrive ? "Active AFS3" : "Detected");
+      logCount("Sectors read: ", d->reads);
+      logCount("Sectors written: ", d->writes);
+      logCount("Flushes: ", d->flushes);
+    }
+  } else if (eq(line, "calc"))
     openapp(CALC);
   else if (eq(line, "paint"))
     openapp(PAINT);
@@ -422,9 +438,9 @@ void command() {
     listDir();
     openapp(FILES);
   } else if (eq(line, "sync"))
-    logline(syncVolume() ? (liveMode ? "Saved to RAM" : "Saved to IDE") : "Disk error");
+    logline(syncVolume() ? (liveMode ? "Saved to RAM" : "Saved to disk") : "Disk error");
   else if (eq(line, "volume")) {
-    logline(ioError ? "IDE ERROR" : (liveMode ? "Live / AFS3 / RAM only" : "Apertum Data / AFS3 / 256 MiB"));
+    logline(ioError ? "DISK ERROR" : (liveMode ? "Live / AFS3 / RAM only" : "Apertum Data / AFS3 / 256 MiB"));
     int used = 0, deleted = 0;
     for (int i = 0; i < COUNT; i++) {
       used += !!nodes[i].type;
@@ -439,13 +455,14 @@ void command() {
   } else if (eq(line, "help")) {
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");
-    logline("volume sync trash calc paint gallery games F7: RU/EN");
+    logline("disks volume sync trash calc paint gallery games F7: RU/EN");
     logline("ls  cat  new  files  settings  timer  clear");
     logline("info input mem video whoami  lock reboot shutdown gui help");
     logline("tasks  exit  logout  wait (Ctrl+C to cancel)");
     logline("mkdir cd pwd touch write append cp mv rm rmdir open");
     logline("pkg search | install | list | info | verify | remove");
     logline("run ID   ps   kill PID   nice PID 1..4");
+    logline("usb ls | usb get NAME.TXT | usb put NAME.TXT");
   } else if (eq(line, "new"))
     newfile();
   else if (eq(line, "files"))
@@ -474,7 +491,7 @@ void command() {
     logCount("Interrupt transfers: ", xh.completions);
     logCount("Controller / transfer errors: ", xh.errors);
   } else if (eq(line, "mem")) {
-    logline("Native 02 / 4 KiB pages / identity map");
+    logline("Native 03 / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
     logCount("Free pages: ", frameFree);
     logCount("Page table pages: ", tablePages);
@@ -501,7 +518,7 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Native 02 / x86_64 / GOP");
+    logline("Apertum Native 03 / x86_64 / GOP");
     logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
@@ -561,11 +578,11 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell Native 02   |   help");
+  logline("Apertum shell Native 03   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
          : recovered ? "Восстановлен индекс AFS2"
-                     : liveMode ? "Live   Файлы временные" : "Horizon 0.7.7.1 готова к работе");
+                     : liveMode ? "Live   Файлы временные" : "Native 03 готова к работе");
   openapp(FILES);
 }
 int step(char *s, int i) { return i + 1 + ((B)s[i] >= 192); }
@@ -1074,7 +1091,7 @@ void draw(int h, int m, int s, int moving) {
     if(W>=1140) button(W-290,H-49,86,"Задачи",0);
     button(W-193,H-49,68,nic?"Сеть":"Офл.",0);
     txt(W-86,H-41,white,time);
-    if(W>=1240) txt(W-361,H-41,ioError?0xc22c38:mint,ioError?"Сбой":liveMode?"Live":"IDE");
+    if(W>=1240) txt(W-361,H-41,ioError?0xc22c38:mint,ioError?"Сбой":liveMode?"Live":systemDrive?systemDrive->name:"--");
     if(menu) drawLauncher();
     drawShell();
     if (popup == 3)

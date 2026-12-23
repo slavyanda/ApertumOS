@@ -20,6 +20,7 @@ static U released;
 static int dropPages(void *p) { ++released; free(p); return 1; }
 
 #include "pointer_sample.h"
+#include "block.h"
 #include "xhci.h"
 static int held, logKeys[64], length;
 static void key(int code) {
@@ -145,12 +146,65 @@ static void completions(void) {
   free((void *)dcbaa[2]); // end of simulated machine
 }
 
+static void storage(void) {
+  B config[] = {9,2,32,0,1,1,0,128,50, 9,4,0,0,2,8,6,80,0,
+                7,5,129,2,0,2,0, 7,5,2,2,0,2,0};
+  XDevice d = {.speed=3};
+  assert(massInterface(&d,config,sizeof config));
+  assert(d.kind==X_STORAGE && d.dci==3 && d.outDci==4 && d.packet==512);
+  for (U n=0; n<sizeof config; ++n) {
+    config[2]=n;
+    assert(!massInterface(&d,config,n));
+  }
+  config[2]=sizeof config;
+  config[27]=130;
+  assert(!massInterface(&d,config,sizeof config));
+  config[27]=2;
+  config[16]=98; // UAS
+  assert(!massInterface(&d,config,sizeof config));
+  B cbw[31], csw[13]={'U','S','B','S',1};
+  massCBW(cbw,7,0x2a,0x12345678,4096,0);
+  assert(!memcmp(cbw,"USBC",4) && cbw[4]==7 && cbw[9]==16 && !cbw[12]);
+  assert(cbw[14]==10 && cbw[15]==0x2a && massBE(cbw+17)==0x12345678 && cbw[23]==8);
+  assert(massStatus(csw,1)==1 && massStatus(csw,2)==-1);
+  csw[8]=1;
+  assert(!massStatus(csw,1));
+  csw[8]=0;
+  csw[12]=1;
+  assert(!massStatus(csw,1));
+  csw[12]=2;
+  assert(massStatus(csw,1)==-1);
+  csw[0]=0;
+  assert(massStatus(csw,1)==-1);
+}
+
+static void reports(void) {
+  memset(&xh,0,sizeof xh);
+  xh.doorbell = bells;
+  B data[8] = {0};
+  XDevice *d = xh.dev;
+  *d = (XDevice){.slot=1, .kind=X_KEYBOARD, .dci=3, .packet=8, .data=data,
+                 .interrupt={commands,0,1}};
+  xListen(d);
+  for (U i=0; i<X_KEYS; i++) {
+    data[2] = 4+i;
+    assert(d->queued);
+    xRoute((XTrb){d->queued, X_SUCCESS<<24, (1<<24)|(3<<16)|(X_TRANSFER<<10)|1});
+    assert(d->keyCount == i+1);
+  }
+  assert(!d->queued);
+  for (U i=0; i<X_KEYS; i++) assert(d->reports[i][2] == 4+i);
+}
+
 int main(void) {
+  assert(!blockIO(0,0,1,0,0));
   xInit();
   assert(!xh.running && !xPoll(0));
   rings();
   descriptors();
+  storage();
   keyboard();
+  reports();
   completions();
-  puts("PASS xHCI cycles, ERDP, HID descriptors, rollover, completions and DMA lifetime");
+  puts("PASS xHCI cycles, ERDP, HID descriptors, rollover, BOT, completions and DMA lifetime");
 }

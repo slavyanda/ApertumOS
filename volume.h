@@ -1,5 +1,4 @@
-// Primary IDE master, ATA PIO 28. AFS3 writes only. AFS1 is read-only for
-// migration.
+// Shared AFS transfer path for the native disk drivers and sparse Live volume.
 enum { BASE = 12288, SLOT = 1024, SECTORS = 524288 };
 static int mounted, ioError, recovered, slot = -1;
 static U generation;
@@ -33,6 +32,8 @@ static int same(const void *a, const void *b, U n) {
       return 0;
   return 1;
 }
+#ifndef APERTUM_LIVE
+#include "gpt_volume.h"
 static int ataReady(int data) {
   for (int i = 0; i < 1000000; i++) {
     B s = in(0x1f7);
@@ -51,6 +52,65 @@ static void delayATA() {
   for (int i = 0; i < 4; i++)
     in(0x3f6);
 }
+static int ideIO(void *context, U op, L lba, U n, B *q) {
+  (void)context;
+  if (op == BLOCK_FLUSH) {
+    out(0x1f7, 0xe7);
+    delayATA();
+    return ataReady(0);
+  }
+  int write = op == BLOCK_WRITE;
+  if (!ataReady(0))
+    return 0;
+  out(0x1f6, 0xe0 | (lba >> 24));
+  delayATA();
+  out(0x1f2, n);
+  out(0x1f3, lba);
+  out(0x1f4, lba >> 8);
+  out(0x1f5, lba >> 16);
+  out(0x1f7, write ? 0x30 : 0x20);
+  delayATA();
+  for (U j = 0; j < n; j++) {
+    if (!ataReady(1))
+      return 0;
+    L words = 256;
+    if (write)
+      asm volatile("cld; rep outsw"
+                   : "+S"(q), "+c"(words)
+                   : "d"(0x1f0)
+                   : "memory");
+    else
+      asm volatile("cld; rep insw"
+                   : "+D"(q), "+c"(words)
+                   : "d"(0x1f0)
+                   : "memory");
+    delayATA();
+  }
+  if (!ataReady(0))
+    return 0;
+  return 1;
+}
+static void ideDiscover(void) {
+  B block[512];
+  out(0x3f6, 2);
+  out(0x1f6, 0xa0);
+  delayATA();
+  out(0x1f2, 0);
+  out(0x1f3, 0);
+  out(0x1f4, 0);
+  out(0x1f5, 0);
+  out(0x1f7, 0xec);
+  delayATA();
+  if (!ataReady(1))
+    return;
+  B *q = block;
+  L n = 256;
+  asm volatile("cld; rep insw" : "+D"(q), "+c"(n) : "d"(0x1f0) : "memory");
+  delayATA();
+  if (dword(block + 120) == SECTORS)
+    driveAdd("IDE", 0, ideIO, SECTORS, 128);
+}
+#endif
 static int transfer(U lba, void *p, U sectors, int write) {
 #ifdef APERTUM_LIVE
   // Only the AFS region exists. No IDE access in the Live build.
@@ -75,77 +135,19 @@ static int transfer(U lba, void *p, U sectors, int write) {
   }
   return 1;
 #else
-  if (write && (!mounted || lba < BASE + 4096 || lba + sectors > SECTORS - 34))
+  U end = BASE + 5120 + COUNT * 512;
+  if (write && (!mounted || lba < BASE + 4096 || lba >= end || sectors > end-lba))
     return 0;
-  B *q = p;
-  while (sectors) {
-    int n = min(128, sectors);
-    if (!ataReady(0))
-      return 0;
-    out(0x1f6, 0xe0 | (lba >> 24));
-    delayATA();
-    out(0x1f2, n);
-    out(0x1f3, lba);
-    out(0x1f4, lba >> 8);
-    out(0x1f5, lba >> 16);
-    out(0x1f7, write ? 0x30 : 0x20);
-    delayATA();
-    for (int j = 0; j < n; j++) {
-      if (!ataReady(1))
-        return 0;
-      L words = 256;
-      if (write)
-        asm volatile("cld; rep outsw"
-                     : "+S"(q), "+c"(words)
-                     : "d"(0x1f0)
-                     : "memory");
-      else
-        asm volatile("cld; rep insw"
-                     : "+D"(q), "+c"(words)
-                     : "d"(0x1f0)
-                     : "memory");
-      delayATA();
-    }
-    if (!ataReady(0))
-      return 0;
-    sectors -= n;
-    lba += n;
-  }
-  if (write) {
-    out(0x1f7, 0xe7);
-    delayATA();
-    return ataReady(0);
-  }
-  return 1;
+  return blockIO(systemDrive, lba, sectors, p, write);
 #endif
 }
-static int probe() {
+static int probe(void) {
 #ifdef APERTUM_LIVE
   return 1;
+#else
+  if (!systemDrive) ideDiscover();
+  return chooseVolume();
 #endif
-  B block[512];
-  out(0x3f6, 2);
-  out(0x1f6, 0xa0);
-  delayATA();
-  out(0x1f2, 0);
-  out(0x1f3, 0);
-  out(0x1f4, 0);
-  out(0x1f5, 0);
-  out(0x1f7, 0xec);
-  delayATA();
-  if (!ataReady(1))
-    return 0;
-  B *q = block;
-  L n = 256;
-  asm volatile("cld; rep insw" : "+D"(q), "+c"(n) : "d"(0x1f0) : "memory");
-  delayATA();
-  static const B kind[] = {0xdb, 0x21, 0xa8, 0x55, 0x6b, 0x00, 0x16, 0x4e,
-                           0xa4, 0xcc, 0x14, 0x09, 0x43, 0xe4, 0x12, 0x34};
-  return dword(block + 120) == SECTORS && transfer(1, block, 1, 0) &&
-         same(block, "EFI PART", 8) && transfer(2, block, 1, 0) &&
-         same(block + 128, kind, 16) && qword(block + 160) == BASE &&
-         qword(block + 168) == SECTORS - 34 && transfer(BASE, block, 1, 0) &&
-         same(block, "APERTUM-VOLUME43", 16);
 }
 static U blocks(U count) {
   return (__builtin_offsetof(State, files) + count * 4096 + 511) / 512;
