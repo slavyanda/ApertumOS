@@ -25,7 +25,8 @@ typedef struct {
   HidIo *io;
   HidLayout layout;
   U token, head, tail, failed, overflow;
-  B kind, ep, buttons, caps, intf, previous, down[6], queue[HID_RING][8];
+  PcChord chord;
+  B kind, ep, buttons, caps, deleting, intf, previous, down[6], queue[HID_RING][8];
 } HidPort;
 static HidPort hidPorts[HID_MAX];
 static U hidGuid[]={0x2b2f68d6,0x44cf0cd2,0xa2bb8b8e,0x755b1b0b};
@@ -54,7 +55,7 @@ static L hidInterrupt(void *data,L bytes,void *ctx,U status) {
   return 0;
 }
 
-// Convert usages to the PC input path so F7, Ctrl combinations, keyboard
+// Convert usages to the PC input path so Ctrl combinations, keyboard
 // mouse mode and the existing editor layouts all use the same dispatch.
 static int hidPress(HidPort *p,B code,B mods) {
   static const B plain[]="abcdefghijklmnopqrstuvwxyz1234567890\r\033\b\t -=[]\\#;'\x60,./";
@@ -63,7 +64,14 @@ static int hidPress(HidPort *p,B code,B mods) {
   U shift=!!(mods&0x22);
   if(code==0x39){p->caps^=1;return 0;}
   if(code>=4 && code<=29 && !(mods&0xdd))shift^=p->caps;
-  PcKeyData event={0};
+  // Preserve Delete edges so the desktop can generate repeat events.
+  if (code==76 && !(mods&0xcc) && !pcMouseKeys && !lock) {
+    p->deleting=(mods&0x11)?2:1;
+    if (p->deleting==2) key(29);
+    key(83);
+    return 1;
+  }
+  PcKeyData event={.toggle=0x80|(p->caps?4:0)};
   event.modifiers=0x80000000u|shift|((mods&0x11)?4:0)|
                   ((mods&0x44)?16:0)|((mods&0x88)?64:0);
   if(code>=4 && code<=0x38)event.unicode=(shift?upper:plain)[code-4];
@@ -74,10 +82,23 @@ static int hidPress(HidPort *p,B code,B mods) {
   else return 0;
   return pcDispatch(&event);
 }
+static void hidDeleteUp(HidPort *p) {
+  if (!p->deleting) return;
+  key(211);
+  if (p->deleting==2) key(157);
+  p->deleting=0;
+}
 static int hidKeyboard(HidPort *p,const B *r) {
   // Preserve prior held keys across ErrorRollOver, POSTFail, ErrorUndefined.
   for(int i=2;i<8;i++)if(r[i] && r[i]<=3)return 0;
-  int changed=0;
+  int any=0,del=0;
+  for (int i=2;i<8;i++) {
+    any|=r[i]!=0;
+    del|=r[i]==76;
+  }
+  if (!del || (p->deleting==2 && !(r[0]&0x11))) hidDeleteUp(p);
+  U mods=!!(r[0]&0x22)|((r[0]&0x11)?4:0)|((r[0]&0x44)?16:0)|((r[0]&0x88)?64:0);
+  int changed=pcChord(&p->chord,mods,any);
   for(int i=2;i<8;i++)if(r[i]){
     int seen=0;
     for(int j=0;j<6;j++)seen|=p->down[j]==r[i];
@@ -111,6 +132,7 @@ static void hidRestore(HidPort *p) {
 }
 static int hidDetach(HidPort *p,int present) {
   HID_PUT(p->token,0);
+  hidDeleteUp(p);
   int dirty=hidMove(p,(PointerSample){0});
   if(present && hidCurrent(p->handle,p->io)){
     if(!hidPicker)p->io->async(p->io,p->ep,0,0ULL,0ULL,(void*)0,(void*)0);
@@ -251,6 +273,8 @@ static int usbHidPoll(void) {
     if(HID_GET(p->failed)){changed|=hidDetach(p,1);continue;}
     if(__atomic_exchange_n(&p->overflow,0,__ATOMIC_ACQ_REL)){
       HID_PUT(p->tail,HID_GET(p->head));
+      hidDeleteUp(p);
+      p->chord=(PcChord){0};
       memset(p->down,0,sizeof p->down);
       changed|=hidMove(p,(PointerSample){0});
     }

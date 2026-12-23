@@ -1,19 +1,43 @@
-// Title shortcuts and the dock share the same drawing and click geometry.
-static int titleStrip(int x,int y,int w,int click) {
-  static const int pinned[]={HOME,FILES,NOTE,TERM,SET};
-  int start=x+w-126-276;
-  for (int i=0;i<5;i++) {
-    int u=start+i*40, a=pinned[i];
-    int over=hit(u,y+4,39,38);
+// The drawn tabs and their click targets use the same ordered membership.
+// Keep a free drag area before the minimize/maximize/close controls.
+static int titleStrip(int id,int x,int y,int w,int click) {
+  int ids[BUILTIN], count=tabsIn(id,ids);
+  if (!count) return 0;
+  int cell=min(174,(w-188)/count);
+  for (int i=0;i<count;i++) {
+    int u=x+cell*i, target=ids[i], a=appFor(target);
+    int current=target==id, over=hit(u+3,y+3,cell-4,40);
+    int close=count>1 && cell>=144;
+    int remove=close && hit(u+cell-25,y+10,22,25);
     if (click) {
-      if (over) { openapp(a); return 1; }
-    } else {
-      if (over) card(u,y+4,39,38,mint);
-      icon(a,u+2,y+6);
+      if (!over) continue;
+      if (remove) closeApp(target);
+      else if (!current) openapp(target);
+      else return 0; // the selected tab can be used to drag its frame
+      return 1;
+    }
+    if (current || over)
+      glass(u+3,y+3,cell-5,40,9,mint,current ? 48 : 25);
+    if (current) box(u+12,y+43,cell-18,2,id==front()?mint:muted);
+    icon(a,u+(cell<48 ? 4 : 8),y+6);
+    int columns=(cell-(close ? 72 : 52))/9;
+    if (columns>=4) {
+      int numbered=a<BUILTIN && (target>=APP_END || extraFor(a)>=0);
+      int suffix=numbered ? 2+length(num(win[target].number)) : 0;
+      int end=u+47;
+      if (columns-suffix>=4)
+        end=txt(end,y+14,current ? white : muted,clipName(title[a],columns-suffix));
+      if (numbered && suffix<=columns)
+        txt(txt(end,y+14,muted," #"),y+14,white,num(win[target].number));
+    }
+    if (close) {
+      if (remove) card(u+cell-25,y+10,22,25,0xc44050);
+      for (int z=0;z<9;z++) {
+        box(u+cell-19+z,y+18+z,2,2,remove ? 0xffffff : muted);
+        box(u+cell-11-z,y+18+z,2,2,remove ? 0xffffff : muted);
+      }
     }
   }
-  if (!click) button(start+204,y+6,64,"Все",0);
-  else if (hit(start+204,y+6,64,34)) { toggleMenu(); return 1; }
   return 0;
 }
 
@@ -46,8 +70,8 @@ static void dockMenu(int click) {
     labels[count++]="Следующее окно";
   }
   ids[count]=DOCK_NEW;
-  labels[count++]=a==NOTE ? "Новый файл" : a==PAINT ? "Новый рисунок" : "Новое окно";
-  if (a==FILES) { ids[count]=DOCK_FILE; labels[count++]="Новый файл"; }
+  labels[count++]=a==PAINT ? "Новый рисунок" : "Новое окно";
+  if (a==FILES || a==NOTE) { ids[count]=DOCK_FILE; labels[count++]="Новый файл"; }
   if (win[a].active) { ids[count]=DOCK_CLOSE; labels[count++]="Закрыть окно"; }
   int h=54+count*40;
   py=dockY-h-6;

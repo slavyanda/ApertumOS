@@ -98,6 +98,7 @@ static void erase(int i) {
 }
 enum { FILE_ROWS = 8 };
 #ifdef APERTUM_DESKTOP
+#include "note_state.h"
 static int fileShift;
 static void clearRange(void);
 #endif
@@ -133,10 +134,14 @@ static int recycle(int i) {
   if (i <= 0 || i >= INBOX || !nodes[i].type || nodes[i].type == APP ||
       hidden(i) || under(cwd, i))
     return 0;
+#ifdef APERTUM_DESKTOP
+  noteRecycled(i);
+#else
   if (under(file, i)) {
     file = 0;
     pos = 0;
   }
+#endif
   nodes[i].flags = 1;
   return 1;
 }
@@ -412,9 +417,14 @@ static void enterDir(int d) {
   listDir();
 }
 static void openText(int i) {
+#ifdef APERTUM_DESKTOP
+  if (!openNoteHere()) return;
+  note = (NotePicker){0};
+#else
+  openapp(NOTE);
+#endif
   file = i;
   pos = length(files[i]);
-  openapp(NOTE);
 }
 static char *word(char **p) {
   while (**p == ' ')

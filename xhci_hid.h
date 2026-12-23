@@ -136,8 +136,8 @@ static int xKeyIn(const B *report, U end, B usage) {
   return 0;
 }
 
-// Deliver releases and modifier changes even when no redraw is needed.
-// Only a new key press can edit data or change the visible desktop.
+// Standalone Win acts on release, Alt+Shift when the chord is completed.
+// Both can change the desktop without a printable key in the report.
 static int xKeyboard(XDevice *d, const B *report) {
   int redraw=0;
   static const B modifiers[] = {29,42,56,91};
@@ -149,11 +149,17 @@ static int xKeyboard(XDevice *d, const B *report) {
     int code = xScan(old[i]);
     if (code && !xKeyIn(report, 8, old[i]) && !xKeyIn(old, i, old[i])) key(code | 128);
   }
-  for (int i = 0; i < 4; ++i) {
-    int mask = 0x11 << i;
-    if (!!(old[0] & mask) != !!(report[0] & mask))
-      key(modifiers[i] | (report[0] & mask ? 0 : 128));
+  // Release first so an Alt-to-Shift transition is not a layout chord.
+  for (int down=0; down<=1; down++) {
+    for (int i=0; i<4; i++) {
+      int mask=0x11<<i;
+      if (!!(old[0]&mask)!=down && !!(report[0]&mask)==down)
+        key(modifiers[i] | (down ? 0 : 128));
+    }
   }
+  if (((old[0]&0x88) && !(report[0]&0x88)) ||
+      ((report[0]&0x22) && (report[0]&0x44) &&
+       (!(old[0]&0x22) || !(old[0]&0x44)))) redraw=1;
   for (U i = 2; i < 8; ++i) {
     int code = xScan(report[i]);
     if (code && !xKeyIn(old, 8, report[i]) && !xKeyIn(report, i, report[i])) {
@@ -172,7 +178,12 @@ static int xButtons(void) {
 }
 
 static void xRelease(XDevice *d) {
-  if (d->kind == X_KEYBOARD) xKeyboard(d, (B[8]){0});
+  if (d->kind == X_KEYBOARD) {
+#ifdef APERTUM_DESKTOP
+    if (d->keys[0]&0x88) keyboard.winTap=0;
+#endif
+    xKeyboard(d, (B[8]){0});
+  }
   d->queued = 0;
   driveRemove(d->drive);
   d->pressed = 0;

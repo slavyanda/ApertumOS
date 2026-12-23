@@ -2,13 +2,13 @@
 // inactive instance owns a backing store sized for that application only.
 typedef struct {
   int cwd, trashView, selection, page, items, focusList[COUNT];
-  int fileAnchor, filePressed, fileShift, form, formIndex, pkgView, namePos, nameRu;
+  int fileAnchor, filePressed, fileShift, form, formIndex, pkgView, namePos;
   char *notice, typed[256];
   int batchCount, batch[COUNT];
 } FolderView;
 typedef struct {
   char line[LINE], history[12][LINE], logbuf[LOG_ROWS][64], draft[LINE];
-  int cursor, draftPos, scrollRows, hist, indexh, termRu, waiting;
+  int cursor, draftPos, scrollRows, hist, indexh, waiting;
 } TerminalView;
 typedef struct {
   int details, settingsPage, elapsed, running, picture, zoom, panX, panY;
@@ -18,6 +18,7 @@ typedef struct {
 
 static L viewSize(int app) {
   if (app==FILES) return sizeof(FolderView);
+  if (app==NOTE) return sizeof(NoteView);
   if (app==TERM) return sizeof(TerminalView);
 #ifdef APERTUM_VM
   if (app==BROWSER) return sizeof browser;
@@ -37,13 +38,17 @@ static void exchangeView(int id) {
     FolderView *v=win[id].view;
     FIELD(cwd); FIELD(trashView); FIELD(selection); FIELD(page);
     FIELD(items); FIELD(focusList); FIELD(fileAnchor); FIELD(filePressed); FIELD(fileShift);
-    FIELD(form); FIELD(formIndex); FIELD(pkgView); FIELD(namePos); FIELD(nameRu);
+    FIELD(form); FIELD(formIndex); FIELD(pkgView); FIELD(namePos);
     FIELD(notice); FIELD(typed); FIELD(batch); FIELD(batchCount);
+  } else if (app==NOTE) {
+    NoteView *v=win[id].view;
+    FIELD(file); FIELD(pos); FIELD(note);
+    noteClampCursor();
   } else if (app==TERM) {
     TerminalView *v=win[id].view;
     FIELD(line); FIELD(history); FIELD(logbuf); FIELD(draft);
     FIELD(cursor); FIELD(draftPos); FIELD(scrollRows); FIELD(hist);
-    FIELD(indexh); FIELD(termRu); FIELD(waiting);
+    FIELD(indexh); FIELD(waiting);
 #ifdef APERTUM_VM
   } else if (app==BROWSER) {
     __typeof__(browser) *v=win[id].view;
@@ -100,13 +105,33 @@ static void releaseCopy(int a) {
   removeView(id);
 }
 
+// Opening a document from a second Files frame must not replace the
+// document being edited in the first. Attach a new editor to this frame.
+static int openNoteHere(void) {
+  if (front()==FILES && win[NOTE].active && localTab(NOTE)<0) {
+    int id=addView(NOTE,viewSize(NOTE));
+    if (id<0) { notify("Не хватает памяти для Блокнота"); return 0; }
+    openapp(id);
+  } else openLocal(NOTE);
+  return 1;
+}
+
 static void newWindow(int a) {
   if (a>=BUILTIN) {
     if (!spawn(installed(((Package *)proc[a].code)->id)))
       notify("Нет свободного процесса");
     return;
   }
-  if (a==NOTE) { newfile(); return; }
+  if (a==NOTE && !win[NOTE].active) {
+    int j=createNoteFile(trashView ? ROOT : cwd);
+    if (j>=0) {
+      openDetached(NOTE);
+      file=j;
+      pos=0;
+      note=(NotePicker){0};
+    }
+    return;
+  }
   if (a==PAINT) {
     if (dirtyArt) saveArt();
     if (!dirtyArt) {
@@ -117,7 +142,7 @@ static void newWindow(int a) {
     openapp(a);
     return;
   }
-  if (!win[a].active) { openapp(a); return; }
+  if (!win[a].active) { openDetached(a); return; }
 #ifdef APERTUM_VM
   if (a==BROWSER && browserLoading()) {
     notify("Дождитесь загрузки страницы");
@@ -126,7 +151,11 @@ static void newWindow(int a) {
 #endif
   int id=addView(a,viewSize(a));
   if (id<0) { notify("Не хватает памяти для нового окна"); return; }
-  if (a==FILES) {
+  if (a==NOTE) {
+    int j=createNoteFile(nodes[file].parent);
+    if (j<0) { removeView(id); return; }
+    ((NoteView *)win[id].view)->file=j;
+  } else if (a==FILES) {
     FolderView *v=win[id].view;
     v->cwd=ROOT;
     v->fileAnchor=v->pkgView=-1;
@@ -143,7 +172,7 @@ static void newWindow(int a) {
   win[id].y=clamp(win[a].y+42,40,dockY-win[id].h);
   win[id].started=uptime;
   win[id].owner=desk;
-  openapp(id);
+  openDetached(id);
   if (a==TERM) logline("Apertum shell   |   help");
   if (a==GAMES) newGame(0);
   if (a==CALC) calcInput('c');

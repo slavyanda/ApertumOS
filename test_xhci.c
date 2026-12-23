@@ -96,14 +96,21 @@ static void keyboard(void) {
   assert(!xKeyboard(&k, (B[8]){32,0,4}) && k.keys[0] == 32); // right Shift still held
   assert(length == 2);
   assert(xKeyboard(&k, (B[8]){1,0,6}));
-  assert(length == 6 && logKeys[2] == (30|128) && logKeys[3] == 29 &&
-         logKeys[4] == (42|128) && logKeys[5] == 46);
+  assert(length == 6 && logKeys[2] == (30|128) && logKeys[3] == (42|128) &&
+         logKeys[4] == 29 && logKeys[5] == 46);
   xRelease(&k);
   assert(length == 8 && logKeys[6] == (46|128) && logKeys[7] == (29|128));
   assert(!xKeyboard(&k, (B[8]){1}) && logKeys[8]==29);
   assert(xKeyboard(&k, (B[8]){1,0,76}) && logKeys[9]==83);
   assert(!xKeyboard(&k, (B[8]){0}) && length==12 &&
          logKeys[10]==(83|128) && logKeys[11]==(29|128));
+  assert(!xKeyboard(&k, (B[8]){128}) && logKeys[12]==91);
+  assert(xKeyboard(&k, (B[8]){0}) && logKeys[13]==219);
+  assert(!xKeyboard(&k, (B[8]){4}) && logKeys[14]==56);
+  assert(!xKeyboard(&k, (B[8]){2}) && logKeys[15]==184 && logKeys[16]==42);
+  assert(xKeyboard(&k, (B[8]){66}) && logKeys[17]==56);
+  assert(!xKeyboard(&k, (B[8]){0}) && logKeys[18]==170 && logKeys[19]==184);
+  assert(xScan(57)==58);
   assert(xScan(74)==71 && xScan(61) == 62 && xScan(82) == 72 && !xScan(255));
 }
 

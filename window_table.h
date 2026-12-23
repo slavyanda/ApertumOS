@@ -4,6 +4,8 @@
 typedef struct {
   int x, y, shown, full, active, w, h, lift;
   int owner, visible, saved, started, number, app;
+  L frame, tab;
+  int current;
   void *view;
 } Window;
 static Window baseWindows[APP_END], *win = baseWindows;

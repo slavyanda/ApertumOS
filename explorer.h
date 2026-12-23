@@ -1,6 +1,6 @@
 static int form, formIndex;
 static char typed[256];
-static int nameRu, namePos;
+static int namePos;
 static void activateEntry(void);
 #include "file_selection.h"
 static void prompt(int action) {
@@ -29,13 +29,11 @@ static void formKey(int k, char c) {
     return;
   }
   if (form <= 2) {
-    if (k == 65)
-      nameRu ^= 1;
-    if (c && length(typed) + (nameRu ? 2 : 1) > 255)
+    if (c && length(typed) + (ru ? 2 : 1) > 255)
       notice = "Лимит имени 255 байт";
     else if (c || k == 14 || k == 83)
       notice = "";
-    edit(typed, &namePos, sizeof typed, k, c, nameRu);
+    edit(typed, &namePos, sizeof typed, k, c, ru);
   }
   if (k != 28)
     return;
@@ -65,9 +63,9 @@ static void formKey(int k, char c) {
   form = 0;
   listDir();
 }
-static void newfile() {
-  if (trashView || cwd == APPS || cwd == INBOX)
-    enterDir(ROOT);
+static int createNoteFile(int dir) {
+  if (dir == APPS || dir == INBOX || !directory(dir) || hidden(dir))
+    dir = ROOT;
   char name[sizeof("note-4294967295.txt")] = "note-";
   int j = -1;
   for (int k = 1; k <= COUNT; k++) {
@@ -76,16 +74,18 @@ static void newfile() {
     int n = length(digits);
     memcpy(name + 5, digits, n);
     memcpy(name + 5 + n, ".txt", 5);
-    if (idByName(cwd, name) < 0) {
-      j = create(cwd, name, TXT);
+    if (idByName(dir, name) < 0) {
+      j = create(dir, name, TXT);
       break;
     }
   }
-  if (j >= 0) {
-    listDir();
-    openText(j);
-  } else
-    notice = "Нет места";
+  if (j >= 0) refreshList();
+  else notify("Нет места для нового файла");
+  return j;
+}
+static void newfile(void) {
+  int j = createNoteFile(trashView ? ROOT : cwd);
+  if (j >= 0) openText(j);
 }
 static void activateEntry() {
   if (!items)
@@ -269,7 +269,7 @@ static void explorer(int x, int y) {
         : form == 3 ? "Переместить в корзину?"
                     : "Удалить навсегда со всем содержимым?");
     if (form <= 2) {
-      txt(x + 305, y + 25, mint, nameRu ? "F7   RU" : "F7   EN");
+      txt(x + 305, y + 25, mint, ru ? "RU  Alt+Shift" : "EN  Alt+Shift");
       txt(txt(x + 440, y + 25, muted, num(length(typed))), y + 25, muted,
           " / 255 Б");
     }

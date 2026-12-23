@@ -1,4 +1,4 @@
-"""Pack Native 06. Create the Disk edition only through the unpacked installer."""
+"""Pack Native 07. Create the Disk edition only through the unpacked installer."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir
@@ -18,7 +18,7 @@ def package(out):
     if not __debug__:
         raise RuntimeError('Test assertions must be enabled')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    notice = f"""ApertumOS Native 06. Тестовая сборка для x86-64 с UEFI и GOP.
+    notice = f"""ApertumOS Native 07. Тестовая сборка для x86-64 с UEFI и GOP.
 После загрузки ядро работает без служб прошивки. Проверено в QEMU с OVMF.
 На физическом ПК эта версия пока не испытывалась. Secure Boot выключен.
 Для USB используйте прямые порты xHCI. Для первого запуска выделите 1536 МиБ ОЗУ.
@@ -38,18 +38,23 @@ Enter проверяет диск без записи. Если все сект�
 и загрузите SSD через UEFI. Система использует один том Apertum.
 В терминале F4 доступны disks, volume, stat, verify, usb и shutdown.
 
-Home открывает поиск файлов и приложений. F7 переключает язык.
+Win открывает меню приложений. Home открывает поиск. Alt+Shift меняет раскладку.
+Shift и Caps Lock управляют регистром. Delete удаляет символ справа и
+повторяется при удержании. Ctrl+Delete удаляет слово справа, в конце текста
+удаляет предыдущее слово.
+Встроенные программы открываются во вкладках. Для переключения нажмите
+на вкладку или Ctrl+Tab. Ctrl+W закрывает текущую вкладку.
+В Блокноте доступны «Сохранить», «Открыть», «Новый файл» и «Новое окно».
 В «Файлах» зажмите ЛКМ на первой строке и ведите к последней.
 Удерживайте указатель у нижнего или верхнего края списка для прокрутки.
 Отпустите кнопку и проверьте число выбранных элементов перед удалением.
 ПКМ по значку внизу открывает меню «Новое окно» и «Следующее окно».
 F8 показывает список окон. Листайте его колёсиком или Page Up и Page Down.
-Ctrl+Delete удаляет слово справа, при удержании ускоряется.
 
 Исходный код
 https://github.com/slavyanda/ApertumOS/tree/{commit}
 Сборка, оборудование, тесты и ограничения
-https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-06.md
+https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-07.md
 """
     efi = Path('BOOTX64.EFI').read_bytes()
     checks = []
@@ -65,7 +70,7 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-06.md
             raw = source.read_bytes()
             if kind != 'Disk' and (not efi or raw.count(efi) != 1):
                 raise ValueError(f'{source} does not match BOOTX64.EFI')
-            stem = 'ApertumOS-Native06-' + kind
+            stem = 'ApertumOS-Native07-' + kind
             name = stem + ('.img' if kind == 'Disk' else source.suffix)
             dest = stage / (stem + '.zip')
             entries = {name: raw, 'README.txt': (notice + '\n' + usage + '\n').encode('utf-8-sig'),

@@ -8,6 +8,7 @@ typedef unsigned int U;
 typedef unsigned long long L;
 typedef L (*Fn)(void *,...);
 static Fn *keys,*services;
+static int ru;
 static int held,lock,mx,my,make[64],num,move;
 static void key(int k){assert(num<64);make[num++]=k;}
 static void mouse(int dx,int dy,int state){mx+=dx;my+=dy;held=state;move++;}
@@ -193,6 +194,16 @@ int main(void){
   kbd(0,4,5);assert(usbHidPoll()&&num==12&&make[8]==30&&make[10]==48);
   kbd(0,57,0);kbd(0,4,0);assert(usbHidPoll()&&num==16&&make[12]==42);
   kbd(0,57,0);kbd(0,0,0);assert(!usbHidPoll());
+  num=0;kbd(8,0,0);kbd(0,0,0);
+  assert(usbHidPoll()&&num==2&&make[0]==91&&make[1]==219);
+  num=0;kbd(8,0,0);kbd(8,7,0);kbd(0,0,0);
+  assert(usbHidPoll()&&num==4&&make[0]==91&&make[1]==32&&make[3]==219);
+  num=0;kbd(0x20,0,0);kbd(0x60,0,0);kbd(0x60,0,0);kbd(0,0,0);
+  assert(usbHidPoll()&&num==4&&make[0]==42&&make[1]==56&&make[2]==184&&make[3]==170);
+  num=0;kbd(0x10,76,0);kbd(0x10,76,0);
+  assert(usbHidPoll()&&num==2&&make[0]==29&&make[1]==83);
+  kbd(0,76,0);kbd(0,0,0);
+  assert(!usbHidPoll()&&num==4&&make[2]==211&&make[3]==157);
   B shortReport[]={1,8};submit(1,shortReport,2,0);submit(0,shortReport,2,0);assert(!usbHidPoll());
   ptr(1,10,-12);assert(!move);assert(usbHidPoll()&&mx==10&&my==-12&&held==1);
   submit(1,0,0,0x10);assert(!usbHidPoll()&&held==1);

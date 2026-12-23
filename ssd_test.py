@@ -17,7 +17,7 @@ from inbox import stage
 
 from storage_test import LIVE, Monitor, desktop, line, verify_word, make_image, fat_check
 
-USB = 'ApertumOS-Native06-USB.img'
+USB = 'ApertumOS-Native07-USB.img'
 MIB = 1 << 20
 WIDE = bytes(range(256))*300
 SAMPLE = bytes(range(256))*8192+b'final partial sector'
@@ -43,13 +43,14 @@ def digest(path):
 
 
 @contextmanager
-def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False):
+def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False, ps2=False):
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF'))
-    cmd = ['qemu-system-x86_64', '-machine', 'q35,i8042=off', '-cpu', 'max', '-m', '1536',
+    cmd = ['qemu-system-x86_64', '-machine', 'q35' if ps2 else 'q35,i8042=off', '-cpu', 'max', '-m', '1536',
            '-vga', 'std', '-display', 'none', '-net', 'none',
            '-drive', f'if=pflash,readonly=on,format=raw,file={ovmf}/OVMF_CODE_4M.fd',
            '-drive', f'if=pflash,snapshot=on,format=raw,file={ovmf}/OVMF_VARS_4M.fd',
-           '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
+           '-device', 'qemu-xhci,id=xhci',
+           *([] if ps2 else ['-device', 'usb-kbd,bus=xhci.0']),
            '-device', ('usb-tablet' if tablet else 'usb-mouse')+',bus=xhci.0']
     for key in ('BIOS', 'QDIR'):
         if os.getenv(key):
@@ -128,7 +129,7 @@ def long_line(q, command):
     # Wait until the terminal has redrawn the prompt after a synchronous
     # transfer. Avoid sending a new command while the kernel polls a disk.
     def blank(p):
-        return len({p((x, y)) for x in range(477, 518) for y in range(572, 590)}) == 1
+        return len({p((x, y)) for x in range(513, 554) for y in range(516, 534)}) == 1
     q.keys(*('dot' if c == '.' else c for c in command))
     q.wait('typed '+command, lambda p: not blank(p))
     q.keys('ret')
@@ -161,7 +162,7 @@ def validate(disk, initial=False, wide=False):
             return raw[off:off+length]
         if initial:
             assert generation == 2 and len(items) == 6
-            assert contents('welcome.txt').startswith(b'ApertumOS Native 06')
+            assert contents('welcome.txt').startswith(b'ApertumOS Native 07')
             return
         assert contents('proof') == b'passed' and items['proof'][0] > 256*MIB
         off, size = items['big']

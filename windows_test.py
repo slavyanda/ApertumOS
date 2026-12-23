@@ -124,7 +124,7 @@ def draft(p):
     # Find the active title underline next to the terminal icon. The
     # compositor may reposition a new window to fit the available space.
     for y in range(40, 330):
-        for sample in range(120, 840, 120):
+        for sample in range(120, 1120, 120):
             if p((sample, y+43)) != BLUE or p((sample, y+44)) != BLUE:
                 continue
             left = sample
@@ -132,7 +132,11 @@ def draft(p):
                 left -= 1
             if left < 12 or p((left+2, y+18)) != (128, 218, 251):
                 continue
+            # Primary Terminal is the second tab of the Files frame.
+            # New windows have a single tab at the origin of their frame.
             x = left - 12
+            if (x, y) == (452 + 174, 176):
+                x -= 174
             if p((x+48, y+340)) == BLUE:  # caret at column 0
                 return ()
             if p((x+57, y+340)) == BLUE:  # one glyph and the caret
@@ -167,7 +171,10 @@ def terminals(q):
     active = current(q, lambda d: d in saved and d != active)
     while len(saved) > 1:
         saved.remove(active)
-        dock(q, 685)  # Close window
+        dock(q, 685)
+        # Closing the first Terminal tab reveals its Files sibling. Bring
+        # the remaining terminal back to the front before reading its draft.
+        q.keys('f4')
         active = current(q, lambda d: d in saved)
     capture(q, 'last-terminal')
     print('PASS six terminals, next window, close and retain each distinct draft', flush=True)

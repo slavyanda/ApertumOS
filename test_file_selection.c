@@ -19,7 +19,7 @@ static int clamp(int x,int a,int b) { return min(b,max(x,a)); }
 static int length(char *s) { return strlen(s); }
 static int eq(char *a,char *b) { return !strcmp(a,b); }
 static void copy(char *p,char *s) { strcpy(p,s); }
-static void openapp(int id) { (void)id; abort(); }
+static int openNoteHere(void) { abort(); }
 static void logline(char *s) { (void)s; }
 static int probe(void) { return 1; }
 static int transfer(U at,void *buf,U count,int write) {
@@ -33,6 +33,9 @@ static void loadLegacy(void) {
   mounted=total=1;
   copy(names[0],"welcome.txt");
 }
+enum { APP_END=1 };
+static struct { int active, app; void *view; } win[APP_END+2];
+static int windowCount = APP_END;
 #define APERTUM_DESKTOP
 #include "fs.h"
 
@@ -213,11 +216,38 @@ static void testRestore(void) {
   release();
   assert(!restoreRange() && nodes[3].flags && !nodes[4].flags);
 }
+static void testEditors(void) {
+  folder(4);
+  nodes[2].type=DIR;
+  nodes[1].parent=2;
+  file=1;
+  copy(files[file],"яz");
+  pos=1;
+  noteClampCursor();
+  assert(pos==0);
+  pos=18;
+  noteClampCursor();
+  assert(pos==3);
+
+  // Two editors share a file, and a third is browsing the parent folder.
+  NoteView other={.file=1,.pos=2}, picker={.file=3,.note={1,2,0}};
+  windowCount=APP_END+2;
+  win[APP_END]=(__typeof__(*win)){1,NOTE,&other};
+  win[APP_END+1]=(__typeof__(*win)){1,NOTE,&picker};
+  assert(recycle(2));
+  assert(file==0 && !pos && other.file==0 && !other.pos);
+  assert(!picker.note.picking && picker.file==3);
+  purge(2);
+  assert(create(INBOX,"replacement",TXT)==1);
+  assert(other.file!=1 && !file);
+  windowCount=APP_END;
+}
 int main(void) {
   testEdges();
   testBatch();
   testRestore();
+  testEditors();
   char path[]="/",*p=path;
   fsCmd("ls",word(&p),"","");
-  puts("PASS stationary edge scroll, reverse, partial page, capture, 765 rows, protection, trash, restore and purge");
+  puts("PASS stationary edge scroll, reverse, partial page, capture, 765 rows, protection, trash, restore, purge and editor references");
 }

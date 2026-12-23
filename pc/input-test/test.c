@@ -7,6 +7,7 @@ typedef unsigned int U;
 typedef unsigned long long L;
 typedef L (*Fn)(void*, ...);
 static Fn *keys,*services;
+static int ru;
 static int held, lock, mx,my,buttons,clk,count,logbuf[32];
 static void notify(char *s) { puts(s); }
 static void key(int k){ assert(count < 32);logbuf[count++]=k; }
@@ -64,6 +65,16 @@ int main(){
  emit(0,'A',0x80000004u);assert(logbuf[0]==29&&logbuf[1]==30&&logbuf[3]==157);
  emit(0,3,0);assert(logbuf[0]==29&&logbuf[1]==46);
  emit(0,'w',0);assert(logbuf[0]==17);
+ PcChord chord={0};
+ count=0;
+ assert(!pcChord(&chord,64,0) && pcChord(&chord,0,0));
+ assert(count==2 && logbuf[0]==91 && logbuf[1]==219);
+ assert(pcChord(&chord,17,0) && !pcChord(&chord,17,0) && !pcChord(&chord,0,0));
+ assert(count==6 && logbuf[2]==42 && logbuf[3]==56);
+ ru=1;count=0;
+ assert(pcDispatch(&(PcKeyData){.unicode=';',.toggle=0x84}));
+ assert(count==4 && logbuf[0]==42 && logbuf[1]==39);
+ ru=0;
  emit(7,0,0);emit(3,0,0);emit(2,0,0);emit(0,'w',0);
  assert(mx==16 && my==15);
  emit(0,13,0);assert(buttons==1&&clk==5&&!held);

@@ -35,8 +35,8 @@ def verify_word(q):
     def equal(p):
         def word(x, y):
             return [p((x+i, y+j)) for j in range(18) for i in range(54)]
-        reference = word(464, 572)
-        return len(set(reference)) > 2 and word(444, 532) == reference
+        reference = word(500, 516)
+        return len(set(reference)) > 2 and word(480, 476) == reference
     q.wait('readback', equal)
     q.keys(*(['backspace'] * 6))
 

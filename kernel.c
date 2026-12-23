@@ -210,7 +210,9 @@ static void kernel() {
           dirty |= pointerScroll(wheel);
         }
       } else if (!(s & 0xc0)) {
-        key(a);
+        int scan=psScanCode(a);
+        if (!scan) continue;
+        key(scan);
         commit = 1;
         dirty = 1;
       }

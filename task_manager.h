@@ -129,6 +129,7 @@ static void drawTasks(void) {
     txt(midX + 494, y + 2, fg,
         process && proc[i].halted ? "Ошибка"
         : win[i].owner != desk    ? (win[i].owner == 0 ? "Стол 1" : win[i].owner == 1 ? "Стол 2" : "Стол 3")
+        : win[i].frame && !win[i].current ? "Вкладка"
         : !win[i].shown          ? "Свёрнуто"
         : process && proc[i].wake > runtimeClock ? "Ожидание"
         : focus == i             ? "В фокусе" : "На экране");

@@ -180,6 +180,7 @@ L boot(void *image, void *table){
   int ox=mx,oy=my;
   int events=pcInputPoll();
   events |= usbHidPoll();
+  events |= repeatDelete();
   if(events & PC_ACTION){syncVolume();dirty=1;}
   int moved=mx!=ox || my!=oy;
   if(moved && !held && !lock)

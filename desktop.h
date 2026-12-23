@@ -181,26 +181,7 @@ static int desk, autoTheme, manualPalette;
 static int recent[2]={-1,-1};
 static int promote(int id);
 static void releaseCopy(int id);
-void openapp(int a) {
-  a=promote(a);
-  if(a<BUILTIN && a!=recent[0]) {recent[1]=recent[0];recent[0]=a;}
-  win[a].owner=desk;
-  desktopMode = 0;
-  if (!win[a].active)
-    win[a].started = uptime;
-  win[a].active = 1;
-  int i = 0;
-  while (order[i] != a)
-    i++;
-  for (; i < windowCount - 1; i++)
-    order[i] = order[i + 1];
-  order[i] = a;
-  if (!win[a].shown && !still)
-    win[a].lift = 14;
-  win[a].shown = 1;
-  popup = 0;
-  menu = 0;
-}
+#include "tabs.h"
 // Keep the hit regions of the last composed frame for pointer-only updates.
 typedef struct {
   int x, y, w, h;
@@ -288,7 +269,7 @@ enum { liveMode = 0 };
 char files[COUNT][CAP], names[64][20];
 int total = 1, file, page, pos, ru;
 char line[LINE], history[12][LINE], logbuf[LOG_ROWS][64];
-int termRu, cursor, hist, indexh;
+int cursor, hist, indexh;
 static char draft[LINE];
 static int draftPos, scrollRows;
 static int termRows(int h) { return min(LOG_ROWS, 10 + (h - 420) / 26); }
@@ -339,6 +320,7 @@ static void browserClose(void);
 #include "volume.h"
 
 #define APERTUM_DESKTOP
+static int openNoteHere(void);
 #include "fs.h"
 
 #include "process.h"
@@ -455,7 +437,7 @@ void command() {
   } else if (eq(line, "help")) {
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");
-    logline("disks volume sync trash calc paint gallery games F7: RU/EN");
+    logline("disks volume sync trash calc paint gallery games Alt+Shift: RU/EN");
     logline("ls  cat  new  files  settings  timer  clear");
     logline("info input mem video whoami  lock reboot shutdown gui help");
     logline("tasks  exit  logout  wait (Ctrl+C to cancel)");
@@ -495,7 +477,7 @@ void command() {
     logCount("Interrupt transfers: ", xh.completions);
     logCount("Controller / transfer errors: ", xh.errors);
   } else if (eq(line, "mem")) {
-    logline("Native 06 / 4 KiB pages / identity map");
+    logline("Native 07 / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
     logCount("Free pages: ", frameFree);
     logCount("Page table pages: ", tablePages);
@@ -522,7 +504,7 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Native 06 / x86_64 / GOP");
+    logline("Apertum Native 07 / x86_64 / GOP");
     logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
@@ -560,8 +542,8 @@ void init() {
   }
   copy(names[0], "welcome.txt");
   copy(files[0], "Apertum OS / Horizon\n\nF2  Files     F3  Editor     F4  "
-                 "Terminal\nF5  Settings  F6  Stopwatch  F10 Lock\n\nF7  RU / "
-                 "EN in editor\nF11 Maximize  Esc Minimize   Tab "
+                 "Terminal\nF5  Settings  F6  Stopwatch  F10 Lock\n\nAlt+Shift  RU / "
+                 "EN\nF11 Maximize  Esc Minimize   Tab "
                  "Switch\n\nFiles and settings are saved to disk.");
   calcInput('c');
   newGame(0);
@@ -584,11 +566,11 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell Native 06   |   help");
+  logline("Apertum shell Native 07   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
          : recovered ? "Восстановлен индекс AFS"
-                     : liveMode ? "Live   Файлы временные" : "Native 06 готова к работе");
+                     : liveMode ? "Live   Файлы временные" : "Native 07 готова к работе");
   openapp(FILES);
 }
 int step(char *s, int i) { return i + 1 + ((B)s[i] >= 192); }
@@ -717,7 +699,7 @@ static void terminalKey(int k, char c, int ctrl) {
     cursor = indexh < 0 ? draftPos : length(line);
     return;
   }
-  if (!ctrl) { edit(line,&cursor,LINE,k,c,termRu); return; }
+  if (!ctrl) { edit(line,&cursor,LINE,k,c,ru); return; }
   switch (k) {
     case 75: case 77: cursor = wordEdge(cursor,k==77); break;
     case 30: cursor = 0; break; // Ctrl+A
@@ -734,43 +716,17 @@ static void terminalKey(int k, char c, int ctrl) {
   }
 }
 #include "instances.h"
+#include "notepad.h"
 #include "navigation.h"
 #include "word_delete.h"
+#include "keyboard.h"
 void key(int k) {
-#ifdef APERTUM_VM
-  if (k==211 || k==157 || (k<128 && k!=29 && k!=83)) deleting=0;
-#endif
-  static int shift, ctrl, alt, super;
-  if (k == 29 || k == 157) {
-    ctrl = k == 29;
-    return;
-  }
-  if (k == 56 || k == 184) {
-    alt = k == 56;
-    return;
-  }
-  if (k == 91 || k == 92 || k == 219 || k == 220) {
-    super = k < 128;
-    return;
-  }
-  if (k == 42 || k == 54 || k == 170 || k == 182) {
-    shift = k < 128;
-    return;
-  }
-  if (k >= 128)
-    return;
-  char *s = shift ? "__!@#$%^&*()_+__QWERTYUIOP{}__ASDFGHJKL:\"~_|ZXCVBNM<>?"
-                  : "__1234567890-=__qwertyuiop[]__asdfghjkl;'#_\\zxcvbnm,./";
-  char c = k == 57 ? ' '
-           : ((k >= 2 && k <= 13) || (k >= 16 && k <= 27) ||
-              (k >= 30 && k <= 41) || (k >= 43 && k <= 53))
-               ? s[k]
-               : 0;
+  if (!keyPress(k)) return;
+  int shift=keyboard.shift, ctrl=keyboard.ctrl, alt=keyboard.alt, super=keyboard.super;
 #ifdef APERTUM_INSTALLER
-  if (ssdStage) { ssdKey(k,c); return; }
+  if (ssdStage) { ssdKey(k,keyCharacter(k,0)); return; }
 #endif
-  if (k == 41)
-    c = shift ? '~' : 96;
+  char c=keyCharacter(k,ru && !lock);
   if (!lock && !dialog) {
     if (front()>=APP_END) promote(front());
     if (popup && k == 1) {
@@ -794,12 +750,9 @@ void key(int k) {
     modal(dialog == TASKS ? NONE : TASKS);
     return;
   }
+  if (!lock && !alt && !super && k==83 && startDeleting(ctrl)) return;
   if (!lock && dialog) {
     handleDialog(k);
-    return;
-  }
-  if (!lock && ctrl && !alt && !super && k==83) {
-    startDeleting();
     return;
   }
   if (!lock && !ctrl && !alt && !super && k==71) {
@@ -809,14 +762,14 @@ void key(int k) {
   if (!lock && ctrl && !alt && k==71) {
     if (menu) queryPos=0;
     else if (front()==TERM) cursor=0;
-    else if (front()==NOTE) pos=0;
+    else if (front()==NOTE) { if (note.picking) note.row=0; else pos=0; }
     else if (front()==FILES && (form==1 || form==2)) namePos=0;
 #ifdef APERTUM_VM
     else if (front()==BROWSER) browser.cursor=0;
 #endif
     return;
   }
-  if (!lock && menu && !alt && !ctrl && !super && (k<59 || k==65 || k>=69)) {
+  if (!lock && menu && !alt && !ctrl && !super && (k<59 || k>=69)) {
     launcherKey(k,c);
     return;
   }
@@ -826,6 +779,10 @@ void key(int k) {
   }
   int a = front();
 
+  if (ctrl && !alt && !super && a>=0 && a<BUILTIN) {
+    if (k==15) { cycleTab(a,shift); return; }
+    if (k==17) { closeApp(a); return; }
+  }
   if(ctrl && alt && (k==75 || k==77)){
     changeDesk((desk+(k==75?2:1))%3);
     notify(desk==0?"Рабочий стол 1":desk==1?"Рабочий стол 2":"Рабочий стол 3");return;
@@ -846,7 +803,8 @@ void key(int k) {
   }
   if (alt && k == 15) {
     for (int i = 0; i < windowCount; i++)
-      if (win[order[i]].active && win[order[i]].owner==desk) {
+      if (win[order[i]].active && win[order[i]].owner==desk &&
+          (!win[order[i]].frame || win[order[i]].current)) {
         openapp(order[i]);
         break;
       }
@@ -875,7 +833,7 @@ void key(int k) {
   }
 
   if (k >= 59 && k <= 64) {
-    openapp(k - 59);
+    openLocal(k - 59);
     return;
   }
 
@@ -891,6 +849,10 @@ void key(int k) {
         openapp(order[i]);
         break;
       }
+    return;
+  }
+  if (k == 1 && a == NOTE && note.picking) {
+    note.picking = 0;
     return;
   }
   if (k == 1 && a == FILES && trashView && !form) {
@@ -919,21 +881,12 @@ void key(int k) {
   if (k == 87 && a >= 0)
     win[a].full ^= 1;
   if (a == TERM) {
-    form = 0;
-    pkgView = -1;
     if (waiting)
       return;
-    if (k == 65)
-      termRu ^= 1;
     terminalKey(k,c,ctrl);
   }
-  if (a == NOTE) {
-    if (k == 65)
-      ru ^= 1;
-    if (c || k == 14 || k == 28 || k == 83)
-      changed[file] = 1;
-    edit(files[file], &pos, CAP, k, k == 28 ? '\n' : c, ru);
-  }
+  if (a == NOTE && !menu && !alt && !super)
+    noteKey(k, c, ctrl, shift);
   if (a == BROWSER)
     browserKey(k, c, ctrl, win[a].full ? workHeight : win[a].h);
   if (a == CALC) {
@@ -983,29 +936,6 @@ void key(int k) {
   if (a == SET && c >= '1' && c <= '4') settingsPage=c-'1';
 }
 #include "pointer.h"
-void editor(int x, int y, int cols, int rows) {
-  char *s = files[file];
-  int row = 0, col = 0, cr = 0, cc = 0;
-  for (int p = 0; p < pos; p = step(s, p)) {
-    if (s[p] == '\n' || ++cc == cols) {
-      cr++;
-      cc = 0;
-    }
-  }
-  int start = max(0, cr - rows + 1);
-  for (int p = 0; s[p];) {
-    int q = step(s, p);
-    char ch[] = {s[p], q - p == 2 ? s[p + 1] : 0, 0};
-    if (*ch != '\n' && row >= start && row < start + rows)
-      txt(x + col * 9, y + (row - start) * 21, white, ch);
-    if (*ch == '\n' || ++col == cols) {
-      row++;
-      col = 0;
-    }
-    p = q;
-  }
-  box(x + cc * 9, y + (cr - start) * 21, 2, 18, mint);
-}
 #include "windows.h"
 void draw(int h, int m, int s, int moving) {
   if(autoTheme && palette!=(h<7||h>=19)){setPalette(h<7||h>=19);moving=0;}

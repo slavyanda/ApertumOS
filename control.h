@@ -3,6 +3,7 @@ int dialog, selected, waiting;
 static void closeApp(int a) {
   if (a < 0 || a >= windowCount)
     return;
+  leaveTab(a);
   if (a == selected) {
     selected = -1;
     if (dialog == END_TASK) dialog = TASKS;
@@ -34,8 +35,10 @@ static void closeApp(int a) {
   win[a] = initialWindow(a);
   if (a == TIMER)
     elapsed = running = 0;
-  if (a == NOTE)
+  if (a == NOTE) {
     pos = 0;
+    note = (NotePicker){0};
+  }
   if (a == TERM) {
     memset(line, 0, sizeof line);
     memset(history, 0, sizeof history);
@@ -43,7 +46,7 @@ static void closeApp(int a) {
     memset(draft,0,sizeof draft);
     scrollRows = draftPos = cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell Native 06   |   help");
+    logline("Apertum shell Native 07   |   help");
   }
   releaseCopy(a);
 }

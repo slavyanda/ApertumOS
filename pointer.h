@@ -6,9 +6,7 @@ static void pointerAt(int x, int y, int buttons) {
   int b = buttons & 1, click = b && !(held & 1);
   int right = (buttons & 2) && !(held & 2);
   held = buttons;
-#ifdef APERTUM_VM
-  if (click || right) deleting=0;
-#endif
+  if (click || right) keyboard.winTap=deleting=0;
 #ifdef APERTUM_INSTALLER
   if (ssdStage) { if (click) ssdClick(); return; }
 #endif
@@ -118,7 +116,7 @@ static void pointerAt(int x, int y, int buttons) {
       if (win[i].shown && front() == i)
         win[i].shown = 0;
       else
-        openapp(i);
+        openLocal(i);
       return;
     }
   if (menu) {launcherClick(); return;}
@@ -144,7 +142,7 @@ static void pointerAt(int x, int y, int buttons) {
       return;
     }
     if (my < v + 46) {
-      if (titleStrip(u,v,w,1)) return;
+      if (titleStrip(a,u,v,w,1)) return;
       if (mx >= u + w - 42)
         closeApp(a);
       else if (mx >= u + w - 84)
@@ -160,6 +158,10 @@ static void pointerAt(int x, int y, int buttons) {
     }
     u += 28;
     v += 66;
+    if (a == NOTE) {
+      noteWindow(u, v, w, h, 1);
+      return;
+    }
     if (a == TERM && hit(u+16,v+270+(termRows(h)-10)*26,548,26)) {
       int col = clamp((mx-u-16)/9,0,59);
       int p = tailStart(line,cursor,55);
@@ -187,7 +189,7 @@ static void pointerAt(int x, int y, int buttons) {
     if (a == HOME) {
       if (hit(u,v+282,175,34)) details^=1;
       if (!details) {
-        for(int i=0;i<6;i++) if(hit(u+196*(i%3),v+102+79*(i/3),184,66)) openapp(quick[i]);
+        for(int i=0;i<6;i++) if(hit(u+196*(i%3),v+102+79*(i/3),184,66)) openLocal(quick[i]);
         if(hit(u+390,v+282,186,34)) toggleMenu();
       }
     }
@@ -230,6 +232,10 @@ static int pointerScroll(int rows) {
   if (!hit(t.full ? 0 : t.x, t.full ? 40 : t.y, t.full ? W : t.w, height))
     return 0;
   rows = clamp(rows, -12, 12);
+  if (a == NOTE && note.picking) {
+    noteMove(rows);
+    return 1;
+  }
   if (a == FILES && !form && pkgView < 0) {
     selection += rows;
     listDir();

@@ -202,11 +202,14 @@ def check_native(q, device, trace):
     q.keys('f4', *'input', 'ret', *'mem', 'ret', *'passed')
     # Compare "passed" in the self-test result to the same word typed at
     # the prompt. The text is rendered by the guest, using its chosen TTF.
+    # The terminal occupies the same frame as the dragged Files tab.
+    origin = (352, 126)
     def passed(p, column=13):
         def word(x, y):
             return [p((x + i, y + j)) for j in range(18) for i in range(54)]
-        reference = word(464, 572)
-        return len(set(reference)) > 2 and word(444 + column*9, 532) == reference
+        left, top = origin
+        reference = word(left + 48, top + 340)
+        return len(set(reference)) > 2 and word(left + 28 + column*9, top + 300) == reference
     q.wait('mem self-test', passed)
     if device == 'xhci-usb':
         q.keys(*(['backspace'] * 6), *'write proof passed', 'ret',
@@ -222,6 +225,7 @@ def check_native(q, device, trace):
         q.wait('guest reboot and desktop',
                lambda p: q.resets > before and p((850, 310)) == (18, 101, 197), 40)
         time.sleep(.5)
+        origin = (452, 176)
         q.keys('f4')
         print('PASS guest reset and second boot', flush=True)
     if device == 'xhci-ide':
@@ -261,7 +265,7 @@ def run(device):
         if device == 'xhci-ide':
             cmd += ['-cpu', 'max', '-drive', 'file=reference.raw,format=raw,if=ide,index=0,snapshot=on']
         elif device == 'xhci-usb':
-            cmd += ['-drive', 'file=ApertumOS-Native06-USB.img,format=raw,if=none,snapshot=on,id=usb',
+            cmd += ['-drive', 'file=ApertumOS-Native07-USB.img,format=raw,if=none,snapshot=on,id=usb',
                     '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0']
         else:
             cmd += ['-cdrom', 'ApertumOS-0.7.7.1-Live-x86_64.iso']

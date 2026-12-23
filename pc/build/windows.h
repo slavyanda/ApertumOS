@@ -17,15 +17,7 @@ void window(int id) {
       for (int i = 0; i <= j; i++)
         box(x + w - 10 - 4 * i, y + h - 10 - 4 * (j - i), 2, 2,
             hit(x + w - 22, y + h - 22, 22, 22) ? mint : muted);
-  if(id==front()) {
-    glass(x+2,y+2,min(190,w-130),42,10,mint,48);
-    box(x+12,y+43,min(166,w-150),2,mint);
-  }
-  icon(a, x + 8, y + 6);
-  int numbered=id>=APP_END || (a<BUILTIN && extraFor(a)>=0);
-  int end=txt(x+56,y+14,white,clipName(title[a],numbered ? 12 : 15));
-  if (numbered) txt(txt(end,y+14,muted," #"),y+14,white,num(win[id].number));
-  titleStrip(x,y,w,0);
+  titleStrip(id,x,y,w,0);
   for (int j = 0; j < 3; j++) {
     int u = x + w - 126 + 42 * j;
     int hover = hit(u, y, 42, 46);
@@ -94,16 +86,8 @@ void window(int id) {
   }
   if (a >= BUILTIN)
     processWindow(a, x, y);
-  if (a == NOTE) {
-    txt(x, y, mint, clipName(nodes[file].name, 30));
-    txt(x + 284, y, muted, "F7   RU / EN");
-    txt(x + 510, y, white, ru ? "RU" : "EN");
-    editor(x, y + 36, (w - 80) / 9, 13 + (h - 420) / 21);
-    txt(txt(x, y + h - 102, muted, num(length(files[file]))), y + h - 102,
-        muted,
-        ioError ? " / 131071 байт    Ошибка записи"
-                : liveMode ? " / 131071 байт    В RAM до перезапуска" : " / 131071 байт    Сохранено на диск");
-  }
+  if (a == NOTE)
+    noteWindow(x, y, w, h, 0);
   if (a == TERM) {
     card(x - 10, y - 6, w - 36, h - 74, ink);
     int rows = termRows(h);
@@ -120,8 +104,8 @@ void window(int id) {
     if (scrollRows)
       txt(txt(x,y+314,mint,"PgDn   К последним строкам     Сдвиг "),y+314,mint,num(scrollRows));
     else
-      txt(x,y+314,muted,termRu ? "RU   F7 / EN    Ctrl+стрелки   Слова    PgUp   Вывод"
-                               : "EN   F7 / RU    Ctrl+стрелки   Слова    PgUp   Вывод");
+      txt(x,y+314,muted,ru ? "RU   Alt+Shift    Ctrl+стрелки   Слова    PgUp   Вывод"
+                               : "EN   Alt+Shift    Ctrl+стрелки   Слова    PgUp   Вывод");
   }
   if (a == SET)
     settings(x, y);

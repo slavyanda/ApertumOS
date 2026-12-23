@@ -72,6 +72,34 @@ static int pcScan(PcKeyData *event, U *mods) {
   return 0;
 }
 
+// Some extended consoles expose modifier-only reports. Raw USB keyboards
+// always do. Keep the two sources separate and synthesize only complete taps.
+typedef struct { B win, pair; } PcChord;
+static int pcChord(PcChord *state, U mods, int hasKey) {
+  int action=0;
+  if (mods&192) {
+    if (!state->win) state->win=1;
+    if (hasKey || (mods&63) || pcMouseKeys || lock) state->win=2;
+  } else {
+    if (state->win==1 && !pcMouseKeys && !lock) {
+      key(91);
+      key(219);
+      action=1;
+    }
+    state->win=0;
+  }
+  int pair=(mods&3) && (mods&48) && !(mods&204);
+  if (pair && !state->pair && !pcMouseKeys && !lock) {
+    key(42);
+    key(56);
+    key(184);
+    key(170);
+    action=1;
+  }
+  state->pair=pair;
+  return action;
+}
+
 static int pcDispatch(PcKeyData *event) {
   U mods;
   int k = pcScan(event,&mods);
@@ -98,6 +126,13 @@ static int pcDispatch(PcKeyData *event) {
     }
     return 1;
   }
+  // Alt+Shift was already delivered on the modifier transition.
+  if ((mods&3) && !(mods&204)) mods&=~48u;
+  // Firmware applies Caps Lock to Latin letters only. Some punctuation
+  // positions also represent letters in the Russian layout.
+  if (ru && !lock && (event->toggle&0x84)==0x84 &&
+      (k==26 || k==27 || k==39 || k==40 || k==41 || k==51 || k==52))
+    mods=(mods&~3u)|!(mods&3);
   if (mods & 3) key(42);
   if (mods & 12) key(29);
   if (mods & 48) key(56);
@@ -123,6 +158,9 @@ static int pcInputPoll(void) {
         if (status == 0x8000000000000003ULL) pcExtendedKeys = 0;
         break;
       }
+      static PcChord chord;
+      if (event.modifiers&0x80000000u)
+        changedInput |= pcChord(&chord,event.modifiers,event.scan || event.unicode);
       changedInput |= pcDispatch(&event);
     }
   }

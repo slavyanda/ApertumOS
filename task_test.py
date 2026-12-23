@@ -28,7 +28,9 @@ def check(q):
             q.keys('k')
             saved = current(q, bool)
         if number < 16:
-            q.keys('esc')
+            # The first terminal shares a frame with Files. Other terminals
+            # are standalone windows, so minimize those to reveal Files.
+            q.keys('f2' if number == 1 else 'esc')
             q.wait('Files in front', lambda p: p((850, 310)) == BLUE)
     q.keys('f8')
     task_page(q, 1, False, True)
@@ -68,9 +70,15 @@ def check(q):
     current(q, lambda d: d == ())
     line(q, 'exit')
     q.wait('Files after exit', lambda p: p((850, 310)) == BLUE)
-    q.keys('f4')
+    # The dock's Show command opens the last remaining active instance.
+    # F4 from Files, in contrast, must select its own sibling tab (#1).
+    dock(q, 565)
     current(q, lambda d: d == saved)
     capture(q, 'promoted-draft')
+    q.keys('f2', 'f4')
+    current(q, lambda d: d == ())
+    q.wait('local Terminal tab', lambda p: p((672, 219)) == BLUE)
+    capture(q, 'local-terminal')
     print('PASS cancel/confirm close of #15, exit #16, preserved draft in #14', flush=True)
     q.request('quit')
 

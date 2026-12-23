@@ -63,6 +63,18 @@ static int feed(B byte) {
 }
 
 int main(void) {
+  assert(!psScanCode(0xe0) && !psScanCode(42));
+  assert(!psScanCode(0xe0) && psScanCode(29)==97);
+  assert(!psScanCode(0xe0) && psScanCode(83)==83);
+  assert(!psScanCode(0xe0) && psScanCode(211)==211);
+  assert(!psScanCode(0xe0) && psScanCode(157)==225);
+  assert(!psScanCode(0xe0) && psScanCode(56)==100);
+  assert(!psScanCode(0xe0) && psScanCode(184)==228);
+  assert(!psScanCode(0xe0) && psScanCode(91)==91);
+  assert(!psScanCode(0xe0) && psScanCode(219)==219);
+  const B pause[]={0xe1,0x1d,0x45,0xe1,0x9d,0xc5};
+  for (int i=0;i<6;i++) assert(!psScanCode(pause[i]));
+  assert(psScanCode(42)==42 && psScanCode(170)==170);
   retry = 1;
   ps2();
   assert(enables == 1 && psMouseReady && !psMouse.id && !retry);
@@ -91,5 +103,5 @@ int main(void) {
   missing = 1;
   ps2();
   assert(!psMouseReady && enables == 5);
-  puts("PASS i8042 negotiation, RESEND, missing mouse, PS/2 IDs 0/3/4, framing and overflow");
+  puts("PASS extended keyboard scan codes, i8042 negotiation, RESEND, missing mouse, PS/2 IDs 0/3/4, framing and overflow");
 }

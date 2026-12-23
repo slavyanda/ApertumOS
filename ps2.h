@@ -73,6 +73,24 @@ static void ps2(void) {
     psCommand(0, 0xf4);
 }
 
+// The i8042 translates the keyboard into scan set 1. Extended navigation
+// keys may be wrapped in synthetic Shift events. They must not change case
+// or trigger Alt+Shift. Keep right Ctrl and Alt independent of the left pair.
+static int psScanCode(B code) {
+  static int extended, pause;
+  if (pause) { pause--; return 0; }
+  if (code==0xe1) { extended=0; pause=5; return 0; }
+  if (code==0xe0) { extended=1; return 0; }
+  if (!extended) return code;
+  extended=0;
+  switch (code&127) {
+    case 42: case 54: case 55: return 0; // synthetic Shift and Print Screen
+    case 29: return 97 | (code&128);
+    case 56: return 100 | (code&128);
+    default: return code;
+  }
+}
+
 // Wheel units are rows, positive towards the bottom of the document.
 static int psDecode(Ps2Mouse *m, B status, B byte, L tick,
                     int *x, int *y, int *buttons, int *wheel) {

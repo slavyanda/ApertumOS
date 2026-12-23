@@ -22,6 +22,65 @@ static void windowFree(void *p) {
 }
 #include "window_table.h"
 
+static int desk, desktopMode, uptime, still, popup, menu, recent[2];
+static int front(void) {
+  for (int j=windowCount-1;j>=0;j--)
+    if (win[order[j]].shown) return order[j];
+  return -1;
+}
+static int promote(int id) {
+  if (id<APP_END) return id;
+  int app=appFor(id);
+  swapWindows(app,id);
+  return app;
+}
+#include "tabs.h"
+
+static void testTabs(void) {
+  int ids[BUILTIN];
+  openapp(FILES);
+  L group=win[FILES].frame;
+  win[FILES].x=83; win[FILES].w=970; win[FILES].full=1;
+  openapp(TERM);
+  assert(front()==TERM && win[TERM].x==83 && win[TERM].w==970 && win[TERM].full);
+  assert(!win[FILES].shown && !win[FILES].current && win[FILES].active);
+  openapp(HOME);
+  assert(tabsIn(HOME,ids)==3 && ids[0]==FILES && ids[1]==TERM && ids[2]==HOME);
+  cycleTab(HOME,0);
+  assert(front()==FILES);
+  cycleTab(FILES,1);
+  assert(front()==HOME);
+  int id=addView(TERM,64);
+  openDetached(id);
+  assert(front()==TERM && win[HOME].shown && win[TERM].frame!=group);
+  assert(tabsIn(TERM,ids)==1 && tabsIn(HOME,ids)==3 && ids[1]==id);
+  win[TERM].x=6;
+  openapp(HOME);
+  assert(localTab(TERM)==id);
+  openLocal(TERM); // switch to the tab, not the standalone instance
+  assert(front()==TERM && win[TERM].x==83 && win[id].x==6 && win[id].shown);
+  win[TERM].full=0;
+  leaveTab(TERM);
+  win[TERM]=initialWindow(TERM);
+  promote(id);
+  removeView(id);
+  assert(front()==HOME && win[TERM].x==6 && !win[HOME].full && win[TERM].shown);
+  assert(tabsIn(HOME,ids)==2 && ids[1]==HOME && !blocks);
+  win[HOME].shown=0;
+  leaveTab(HOME);
+  win[HOME]=initialWindow(HOME);
+  assert(!win[FILES].shown && win[FILES].current && front()==TERM);
+  openapp(FILES);
+  assert(win[FILES].x==83 && win[FILES].w==970 && front()==FILES);
+  openapp(HOME);
+  desk=1;
+  openapp(FILES);
+  assert(win[HOME].owner==1 && !win[HOME].shown && win[FILES].owner==1);
+  openapp(BUILTIN);
+  assert(!win[BUILTIN].frame && win[FILES].shown && front()==BUILTIN);
+  puts("PASS shared frame geometry, stable tabs, promotion, close, minimize and desktops");
+}
+
 static void checkOrder(void) {
   int seen[256]={0};
   assert(windowCount>=APP_END && windowCount<=windowCapacity && windowCount<=256);
@@ -86,6 +145,9 @@ int main(void) {
   swapWindows(TERM,id);
   removeView(id);
   assert(!blocks && win[TERM].active && win[TERM].number==2);
+  checkOrder();
+  for (int i=0;i<APP_END;i++) win[i]=initialWindow(i);
+  testTabs();
   checkOrder();
   puts("PASS 130 extra windows, growth failure, reuse, promotion and cleanup");
 }

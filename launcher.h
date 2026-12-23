@@ -1,6 +1,6 @@
 // The same filtered list drives painting, keyboard focus and mouse dispatch.
 static char query[49];
-static int queryPos, choice, english, details;
+static int queryPos, choice, details;
 static void resetSearch(void) {
   query[0] = 0;
   choice = queryPos = 0;
@@ -76,22 +76,20 @@ static void launchId(int id) {
     }
     return;
   }
-  if(id<BUILTIN) openapp(id);
+  if(id<BUILTIN) openLocal(id);
   else if(!spawn(id-BUILTIN)) {enterDir(APPS);openapp(FILES);}
 }
 static void launcherKey(int k,char c) {
   int n=results(launchList);
   if(k==1){menu=0;return;}
-  if(k==65){english^=1;return;}
   if(k==28){if(n)launchId(launchList[choice]);return;}
   if(k==72||k==80||k==15||k==75||k==77){
     int d=k==72?-3:k==80?3:k==75?-1:1;
     if(n)choice=(choice+d+3*n)%n;
     return;
   }
-  if(!*query && k>=2 && k<=11){openapp(k-2);return;}
-  if(c>='A'&&c<='Z')c+='a'-'A';
-  if(k==14||k==83||k==79||c){edit(query,&queryPos,sizeof query,k,c,!english);choice=0;}
+  if(!*query && k>=2 && k<=11){openLocal(k-2);return;}
+  if(k==14||k==83||k==79||c){edit(query,&queryPos,sizeof query,k,c,ru);choice=0;}
 }
 static void launcher(int click){
   int x=12,y=H-658,n=results(launchList),base=choice/12*12;
@@ -104,11 +102,11 @@ static void launcher(int click){
     txt(x+31,y+29,*query?white:muted,*query?clipName(query+start,30):"Программы, файлы, действия");
     box(x+30+9*col,y+29,2,18,mint);
     if(*query) txt(x+318,y+29,white,"x");
-    button(x+350,y+21,76,english?"EN F7":"RU F7",0);
+    button(x+350,y+21,76,ru?"RU":"EN",0);
     txt(x+24,y+75,white,n?(*query?"Результаты":"Приложения"):"Ничего не найдено");
     if(n>12)button(x+278,y+67,148,"Далее",0);
   } else {
-    if(hit(x+350,y+21,76,34)){english^=1;return;}
+    if(hit(x+350,y+21,76,34)){ru^=1;return;}
     if(hit(x+307,y+18,33,40)){resetSearch();return;}
     if(n>12 && hit(x+278,y+67,148,34)){choice=base+12<n?base+12:0;return;}
   }
@@ -132,7 +130,7 @@ static void launcher(int click){
   for(int i=0;i<2;i++)if(recent[i]>=0){
     int u=x+18+i*206;
     if(!click) button(u,y+460,198,title[recent[i]],0);
-    else if(hit(u,y+460,198,34)){openapp(recent[i]);return;}
+    else if(hit(u,y+460,198,34)){openLocal(recent[i]);return;}
   }
   if(click){
     if(hit(x+18,y+516,116,34))modal(TASKS);
