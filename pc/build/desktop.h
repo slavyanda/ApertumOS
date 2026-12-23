@@ -157,54 +157,41 @@ enum {
   VIEW,
   GAMES,
   BUILTIN,
-  APP_END = BUILTIN + 4,
-  N = APP_END + 2
+  APP_END = BUILTIN + 4
 };
-char *title[N] = {"Обзор",     "Файлы",      "Блокнот",     "Терминал",
+char *title[APP_END] = {"Обзор",     "Файлы",      "Блокнот",     "Терминал",
                   "Настройки", "Секундомер", "Калькулятор", "Paint",
                   "Галерея",   "Игры",       "A1",          "A1",
                   "A1",        "A1"};
-U accent[N] = {0x78efdc, 0xffc674, 0xaab8ff, 0x80dafb, 0xf2a4d5,
+U accent[APP_END] = {0x78efdc, 0xffc674, 0xaab8ff, 0x80dafb, 0xf2a4d5,
                0xbde78b, 0xffad81, 0x83ead4, 0xa9caff, 0xd1afff,
                0x78efdc, 0xffcb98, 0xffadc8, 0xacebff};
-typedef struct {
-  int x, y, shown, full, active, w, h, lift;
-} Window;
-Window win[N];
-static Window initialWindow(int i) {
-  return (Window){i==FILES ? W-828 : midX + 192 + (i % 5) * 32,
-                  midY + 132 + (i % 5) * 28,
-                  0,
-                  0,
-                  0,
-                  i==FILES?800:640,
-                  420,
-                  0};
-}
-int order[N], mx = 850, my = 510, held, drag = -1, dx, dy, menu, speed = 1;
+#include "window_memory.h"
+#include "window_table.h"
+int mx = 850, my = 510, held, drag = -1, dx, dy, menu, speed = 1;
 int front() {
-  for (int i = N - 1; i >= 0; i--)
+  for (int i = windowCount - 1; i >= 0; i--)
     if (win[order[i]].shown)
       return order[i];
   return -1;
 }
-int desktopMode, uptime, started[N];
-static int desk, owner[N], visible[N], autoTheme, manualPalette;
+int desktopMode, uptime;
+static int desk, autoTheme, manualPalette;
 static int recent[2]={-1,-1};
 static int promote(int id);
 static void releaseCopy(int id);
 void openapp(int a) {
   a=promote(a);
   if(a<BUILTIN && a!=recent[0]) {recent[1]=recent[0];recent[0]=a;}
-  owner[a]=desk;
+  win[a].owner=desk;
   desktopMode = 0;
   if (!win[a].active)
-    started[a] = uptime;
+    win[a].started = uptime;
   win[a].active = 1;
   int i = 0;
   while (order[i] != a)
     i++;
-  for (; i < N - 1; i++)
+  for (; i < windowCount - 1; i++)
     order[i] = order[i + 1];
   order[i] = a;
   if (!win[a].shown && !still)
@@ -350,12 +337,11 @@ static void notify(char *);
 #include "pictures.h"
 #include "utilities.h"
 
-int savedVisible;
 static void changeDesk(int next) {
   if (next == desk) return;
-  for (int i=0;i<N;i++) {
-    if (owner[i]==desk) visible[i]=desktopMode ? ((savedVisible>>i)&1) : win[i].shown;
-    win[i].shown=win[i].active && owner[i]==next && visible[i];
+  for (int i=0;i<windowCount;i++) {
+    if (win[i].owner==desk) win[i].visible=desktopMode ? win[i].saved : win[i].shown;
+    win[i].shown=win[i].active && win[i].owner==next && win[i].visible;
   }
   desk=next;
   menu=desktopMode=0;
@@ -468,8 +454,10 @@ void command() {
     modal(LOGOUT);
   else if (eq(line, "tasks"))
     modal(TASKS);
-  else if (eq(line, "exit"))
+  else if (eq(line, "exit")) {
     closeApp(TERM);
+    return; // Closing may have promoted a terminal with its own draft.
+  }
   else if (eq(line, "wait")) {
     waiting = 1;
     logline("Waiting for Ctrl+C ...");
@@ -484,7 +472,7 @@ void init() {
   audioInit();
   mx = W * 5 / 6;
   my = H * 2 / 3;
-  for (int i = 0; i < N; i++) {
+  for (int i = 0; i < windowCount; i++) {
     order[i] = i;
     win[i] = initialWindow(i);
   }
@@ -772,8 +760,8 @@ void key(int k) {
     return;
   }
   if (alt && k == 15) {
-    for (int i = 0; i < N; i++)
-      if (win[order[i]].active && owner[order[i]]==desk) {
+    for (int i = 0; i < windowCount; i++)
+      if (win[order[i]].active && win[order[i]].owner==desk) {
         openapp(order[i]);
         break;
       }
@@ -781,14 +769,13 @@ void key(int k) {
   }
   if (super && k == 32) {
     menu = 0;
-    if (!desktopMode)
-      savedVisible = 0;
-    for (int i = 0; i < N; i++) {
+    for (int i=0;i<windowCount;i++) {
       if (!desktopMode) {
-        savedVisible |= win[i].shown << i;
-        win[i].shown = 0;
-      } else
-        win[i].shown = win[i].active && ((savedVisible >> i) & 1);
+        win[i].saved=win[i].shown;
+        win[i].shown=0;
+      } else {
+        win[i].shown=win[i].active && win[i].saved;
+      }
     }
     desktopMode ^= 1;
     return;
@@ -814,7 +801,7 @@ void key(int k) {
   }
   if (k == 15) {
     /* clean desktop */
-    for (int i = 0; i < N; i++)
+    for (int i = 0; i < windowCount; i++)
       if (win[order[i]].shown) {
         openapp(order[i]);
         break;
@@ -963,10 +950,10 @@ void draw(int h, int m, int s, int moving) {
     goto panels;
   }
   cached = -1;
-  for (int id=APP_END;id<N;id++) {
-    ExtraView *v=&extra[id-APP_END];
-    if (win[id].active && v->app==TIMER && v->running && previous>=0)
-      v->elapsed+=(s+60-previous)%60;
+  for (int id=APP_END;id<windowCount;id++) {
+    if (!win[id].active || win[id].app!=TIMER) continue;
+    UtilityView *v=win[id].view;
+    if (v->running && previous>=0) v->elapsed+=(s+60-previous)%60;
   }
   if (running && previous >= 0)
     elapsed += (s + 60 - previous) % 60;
@@ -1009,7 +996,7 @@ void draw(int h, int m, int s, int moving) {
       txt(midX + 232, midY + 492, mint, "Esc   Отмена");
   } else {
     /* clean desktop */
-    for (int i = 0; i < N; i++)
+    for (int i = 0; i < windowCount; i++)
       if (win[order[i]].shown) {
         if (order[i] == topWindow) {
           cached = topWindow;

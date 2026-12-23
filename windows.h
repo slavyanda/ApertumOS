@@ -22,7 +22,9 @@ void window(int id) {
     box(x+12,y+43,min(166,w-150),2,mint);
   }
   icon(a, x + 8, y + 6);
-  txt(x + 56, y + 14, white, clipName(title[a],15));
+  int numbered=id>=APP_END || (a<BUILTIN && extraFor(a)>=0);
+  int end=txt(x+56,y+14,white,clipName(title[a],numbered ? 12 : 15));
+  if (numbered) txt(txt(end,y+14,muted," #"),y+14,white,num(win[id].number));
   titleStrip(x,y,w,0);
   for (int j = 0; j < 3; j++) {
     int u = x + w - 126 + 42 * j;
@@ -66,7 +68,7 @@ void window(int id) {
     if (details) {
       char *keys[]={"Версия","Архитектура","Свободно при старте","Экран"};
       for(int i=0;i<4;i++) txt(x,y+109+37*i,muted,keys[i]);
-      txt(x+248,y+109,white,"Native 05");
+      txt(x+248,y+109,white,"Native 06");
       txt(x+248,y+146,white,"x86-64");
       txt(txt(x+248,y+183,white,num(ram/256)),y+183,white," МиБ");
       int pw=txt(x+248,y+220,white,num(W));

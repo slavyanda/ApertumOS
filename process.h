@@ -17,7 +17,7 @@ typedef struct {
   char output[6][55];
   U bar[6];
 } Process;
-static Process proc[N];
+static Process proc[APP_END];
 static U nextPid = 100;
 static int pkgView = -1, pkgPage;
 static char *notice = "";

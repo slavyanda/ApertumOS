@@ -96,22 +96,39 @@ static void erase(int i) {
   memset(files[i], 0, CAP);
   changed[i] = 0;
 }
+enum { FILE_ROWS = 8 };
 #ifdef APERTUM_DESKTOP
+static int fileShift;
 static void clearRange(void);
 #endif
+static int listed(int i) {
+  return nodes[i].type && (trashView ? nodes[i].flags :
+          (!nodes[i].flags && nodes[i].parent == (U)cwd));
+}
 static void listDir() {
 #ifdef APERTUM_DESKTOP
   clearRange();
+  fileShift = 0;
 #endif
   items = 0;
   for (int i = 0; i < COUNT; i++)
-    if (nodes[i].type &&
-        (trashView ? nodes[i].flags
-                   : (!nodes[i].flags && nodes[i].parent == (U)cwd)))
-      focusList[items++] = i;
+    if (listed(i)) focusList[items++] = i;
   selection = clamp(selection, 0, max(0, items - 1));
-  page = selection / 8;
+  page = selection / FILE_ROWS;
 }
+#ifdef APERTUM_DESKTOP
+// Repainting or switching to an inactive window must not move its viewport
+// or clear its selection. Invalidate the range if the row mapping changed.
+static void refreshList(void) {
+  int row = 0;
+  for (int i = 0; i < COUNT; i++)
+    if (listed(i) && (row >= items || focusList[row++] != i)) {
+      listDir();
+      return;
+    }
+  if (row != items) listDir();
+}
+#endif
 static int recycle(int i) {
   if (i <= 0 || i >= INBOX || !nodes[i].type || nodes[i].type == APP ||
       hidden(i) || under(cwd, i))

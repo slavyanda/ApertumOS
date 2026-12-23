@@ -1,9 +1,18 @@
 enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED, END_TASK };
 int dialog, selected, waiting;
 static void closeApp(int a) {
-  if (a < 0 || a >= N)
+  if (a < 0 || a >= windowCount)
     return;
-  if (a>=APP_END) { releaseCopy(a); return; }
+  if (a == selected) {
+    selected = -1;
+    if (dialog == END_TASK) dialog = TASKS;
+  }
+  if (a >= APP_END) {
+    if (drag == a) drag = -1;
+    if (sizing == a) sizing = -1;
+    if (win[a].active) releaseCopy(a);
+    return;
+  }
   if (a >= BUILTIN) {
     memset(proc + a, 0, sizeof(Process));
     title[a] = "A1";
@@ -36,21 +45,21 @@ static void closeApp(int a) {
   }
   releaseCopy(a);
 }
+void modal(int mode);
+#include "task_manager.h"
+
 void modal(int mode) {
+  if (filePressed) clearRange();
   dialog = mode;
   menu = 0;
   drag = sizing = -1;
-  selected = 0;
-  for (int i = 0; i < N; i++)
-    if (win[i].active) {
-      selected = i;
-      break;
-    }
-  if (mode == TASKS && front() >= 0)
-    selected = front();
+  taskFirst = 0;
+  selected = mode == TASKS ? front() : -1;
+  if (mode == TASKS) taskList();
 }
 void endSession() {
-  for (int i = N-1; i >= 0; i--)
+  // Closing extra slots first prevents a promotion during logout.
+  for (int i = windowCount - 1; i >= 0; i--)
     closeApp(i);
   memset(canvas, 0, PIXELS);
   undoReady = dirtyArt = 0;
@@ -81,7 +90,7 @@ void powerChoice(int i) {
 }
 void handleDialog(int k) {
   if (dialog == END_TASK) {
-    if (k == 28 && win[selected].active) closeApp(selected);
+    if (k == 28 && taskActive()) closeApp(selected);
     if (k == 28) modal(TASKS);
     if (k == 1) dialog = TASKS;
     return;
@@ -96,27 +105,7 @@ void handleDialog(int k) {
     return;
   }
   if (dialog == TASKS) {
-    if (k == 72 || k == 80)
-      for (int j = 0; j < N; j++) {
-        selected = (selected + (k == 72 ? N - 1 : 1)) % N;
-        if (win[selected].active)
-          break;
-      }
-    if (win[selected].active) {
-      if (k == 50) {
-        if (owner[selected]==desk) win[selected].shown=0;
-        visible[selected]=0;
-        savedVisible &= ~(1<<selected);
-      }
-      if (k == 83) {
-        dialog = END_TASK;
-      }
-      if (k == 28) {
-        changeDesk(owner[selected]);
-        openapp(selected);
-        modal(NONE);
-      }
-    }
+    taskKey(k);
     return;
   }
   if (k != 28)
@@ -138,22 +127,14 @@ void dialogClick() {
       if (hit(midX + 298, midY + 261 + i * 50, 428, 34))
         powerChoice(i);
   } else if (dialog == TASKS) {
-    int row = 0;
-    for (int i = 0; i < N; i++)
-      if (win[i].active) {
-        if (hit(midX + 195, midY + 244 + row * 19, 634, 19)) {
-          selected = i;
-          handleDialog(mx >= midX + 702 ? 83 : 28);
-          return;
-        }
-        row++;
-      }
+    if (hit(midX + 689, midY + 565, 139, 34)) handleDialog(1);
+    else taskClick();
+    return;
   } else if (dialog != FAILED && hit(midX + 298, midY + 420, 202, 34)) {
     handleDialog(28);
     return;
   }
-  if (dialog == TASKS ? hit(midX + 689, midY + 565, 139, 34)
-                      : hit(midX + 524, midY + 536, 202, 34))
+  if (hit(midX + 524, midY + 536, 202, 34))
     handleDialog(1);
 }
 void drawDialog() {
@@ -175,40 +156,11 @@ void drawDialog() {
     for (int i = 0; i < 5; i++)
       button(midX + 298, midY + 261 + 50 * i, 428, items[i], 0);
   } else if (dialog == TASKS) {
-    int count = 0;
-    txt(midX + 195, midY + 220, muted, "Имя");
-    txt(midX + 422, midY + 220, muted, "PID");
-    txt(midX + 494, midY + 220, muted, "Состояние");
-    txt(midX + 610, midY + 220, muted, "Время");
-    for (int i = 0; i < N; i++)
-      if (win[i].active) {
-        int y = 244 + 19 * count++, seconds = uptime - started[i];
-        char stamp[] = "00:00:00";
-        time2(stamp, seconds / 3600 % 100);
-        time2(stamp + 3, seconds / 60 % 60);
-        time2(stamp + 6, seconds % 60);
-        U fg = i == selected ? ink : white;
-        card(midX + 195, midY + y, 498, 18, i == selected ? mint : light);
-        txt(midX + 204, midY + y + 1, fg, title[i]);
-        txt(midX + 422, midY + y + 1, fg, i < BUILTIN || i>=APP_END ? "-" : num(proc[i].pid));
-        txt(midX + 494, midY + y + 1, fg,
-            i >= BUILTIN && i<APP_END && proc[i].halted                ? "Ошибка"
-            : owner[i]!=desk ? (owner[i]==0?"Стол 1":owner[i]==1?"Стол 2":"Стол 3")
-            : !win[i].shown                               ? "Свёрнуто"
-            : i >= BUILTIN && i<APP_END && proc[i].wake > runtimeClock ? "Ожидание"
-            : front() == i                                ? "В фокусе"
-                                                          : "На экране");
-        txt(midX + 610, midY + y + 1, fg, stamp);
-        card(midX + 702, midY + y, 126, 18, light);
-        txt(midX + 714, midY + y + 1, white, "Завершить");
-      }
-    if (!count) txt(midX + 195, midY + 295, white, "Нет открытых окон");
-    if (count) txt(midX+195,midY+573,muted,"Enter  Открыть    M  Свернуть    Del  Закрыть");
-    button(midX + 689, midY + 565, 139, "Esc   Назад", 0);
+    drawTasks();
     return;
   } else {
     if (dialog == END_TASK) {
-      txt(midX + 298, midY + 260, mint, title[selected]);
+      if (taskActive()) taskLabel(midX + 298, midY + 260, mint, selected);
       txt(midX + 298, midY + 303, white, "Несохранённые данные могут пропасть.");
     } else if (liveMode && (dialog == RESTART || dialog == OFF)) {
       txt(midX + 298, midY + 281, 0xffcb98, "Файлы Live будут удалены из памяти.");

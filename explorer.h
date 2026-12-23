@@ -3,7 +3,6 @@ static char typed[256];
 static int nameRu, namePos;
 static void activateEntry(void);
 #include "file_selection.h"
-static int batch[8], batchCount;
 static void prompt(int action) {
   notice = "";
   if (trashView ? action != 4 : (cwd == APPS || (action == 1 && cwd == INBOX)))
@@ -11,16 +10,7 @@ static void prompt(int action) {
   if (action != 1 && !items)
     return;
   batchCount=0;
-  if (action>=3 && fileCount()>1) {
-    for (int row=fileFirst();row<=fileLast() && row<items;row++) {
-      int id=focusList[row];
-      if (id<=0 || id>=INBOX || nodes[id].type==APP || batchCount==8) {
-        notice="Исключите системные записи из выделения";
-        return;
-      }
-      batch[batchCount++]=id;
-    }
-  }
+  if (action>=3 && !captureBatch(action==4)) return;
   formIndex = action == 1 ? -1 : focusList[selection];
   if (action != 1 && (formIndex <= 0 || formIndex >= INBOX))
     return;
@@ -49,23 +39,16 @@ static void formKey(int k, char c) {
   }
   if (k != 28)
     return;
-  if (form>=3 && batchCount>1) {
-    for (int i=0;i<batchCount;i++) {
-      int entry=batch[i];
-      if (form==4) purge(entry);
-      else if (nodes[entry].parent==(U)cwd) recycle(entry);
-    }
-    notice=form==4 ? "Удалено навсегда" : "Перемещено в корзину";
+  if (form==3 || form==4) {
+    if (!applyBatch(form==4))
+      notice="Список изменился. Выберите файлы заново.";
+    else
+      notice=form==4 ? "Удалено навсегда" : "Перемещено в корзину";
+    batchCount=0;
   } else if (form == 1) {
     if (create(cwd, typed, DIR) < 0) {
       notice = "Проверьте имя и свободное место";
       return;
-    }
-  } else if (form == 4) {
-    if (trashView && formIndex > 0 && formIndex < INBOX &&
-        nodes[formIndex].flags) {
-      purge(formIndex);
-      notice = "Удалено навсегда";
     }
   } else if (formIndex <= 0 || formIndex >= INBOX || !nodes[formIndex].type ||
              nodes[formIndex].flags || nodes[formIndex].parent != cwd) {
@@ -78,9 +61,6 @@ static void formKey(int k, char c) {
       return;
     }
     copy(nodes[formIndex].name, typed);
-  } else {
-    if (recycle(formIndex))
-      notice = "Перемещено в корзину";
   }
   form = 0;
   listDir();
@@ -113,10 +93,7 @@ static void activateEntry() {
   int i = focusList[selection];
   notice = "";
   if (trashView && fileCount()>1) {
-    int ok=1;
-    for (int row=fileFirst();row<=fileLast() && row<items;row++)
-      if (!restore(focusList[row])) ok=0;
-    notice=ok ? "Восстановлено" : "Часть элементов осталась в корзине";
+    notice=restoreRange() ? "Восстановлено" : "Часть элементов осталась в корзине";
     listDir();
     return;
   }
@@ -201,7 +178,7 @@ static void fileKey(int k, char c) {
   if (c == 'n')
     newfile();
   if (k == 72 || k == 80 || k == 73 || k == 81) {
-    selection += k == 72 ? -1 : k == 80 ? 1 : k == 73 ? -8 : 8;
+    selection += k == 72 ? -1 : k == 80 ? 1 : k == 73 ? -FILE_ROWS : FILE_ROWS;
     listDir();
   }
   if (k == 14 && cwd != ROOT)
@@ -335,7 +312,7 @@ static void explorer(int x, int y) {
   button(x + 74, y, 84, trashView ? "Вернуть" : "+ Файл", 1);
   button(x + 160, y, 88, trashView ? "Удалить" : "+ Папка", 0);
   button(x + 256, y, 96, trashView ? "Назад" : "Корзина", trashView);
-  if (fileCount()==1) txt(x + 362, y + 8, mint,
+  if (fileCount()<=1) txt(x + 362, y + 8, mint,
       trashView     ? num(items)
       : cwd == ROOT ? "/"
                     : clipName(nodes[cwd].name, 6));
@@ -343,8 +320,9 @@ static void explorer(int x, int y) {
   button(x + 500, y, 70, ">", 0);
   if (!items)
     txt(x, y + 80, muted, trashView ? "Корзина пуста" : "Папка пуста");
-  for (int i = 0; i < 8 && page * 8 + i < items; i++) {
-    int row = page * 8 + i, j = focusList[row], v = y + 52 + i * 36;
+  int first = fileViewport();
+  for (int i = 0; i < FILE_ROWS && first + i < items; i++) {
+    int row = first + i, j = focusList[row], v = y + 52 + i * 36;
     Node *t = nodes + j;
     int marked=row>=fileFirst() && row<=fileLast();
     if(marked || hit(x,v,570,34)) card(x,v,570,34,marked?mint:light);

@@ -1,0 +1,223 @@
+// Feed the real Explorer range code pointer samples and deterministic clock
+// ticks. A small in-memory filesystem exercises the actual trash operations.
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef unsigned char B;
+typedef unsigned int U;
+typedef unsigned long long L;
+enum { COUNT=768, CAP=256, BASE=12288, SECTORS=524288, NOTE, FILES };
+static int page,file,pos,total,theme,speed,ru,autoTheme,manualPalette;
+static int palette,background,solid,still,mounted,recovered,slot,ioError;
+static U generation;
+static char files[COUNT][CAP],names[64][20];
+static int min(int a,int b) { return a<b ? a : b; }
+static int max(int a,int b) { return a>b ? a : b; }
+static int clamp(int x,int a,int b) { return min(b,max(x,a)); }
+static int length(char *s) { return strlen(s); }
+static int eq(char *a,char *b) { return !strcmp(a,b); }
+static void copy(char *p,char *s) { strcpy(p,s); }
+static void openapp(int id) { (void)id; abort(); }
+static void logline(char *s) { (void)s; }
+static int probe(void) { return 1; }
+static int transfer(U at,void *buf,U count,int write) {
+  (void)at;
+  if (!write) memset(buf,0,count*512);
+  return 1;
+}
+static U checksum(void *p,U n) { (void)p; (void)n; return 0; }
+static int same(void *p,void *q,U n) { return !memcmp(p,q,n); }
+static void loadLegacy(void) {
+  mounted=total=1;
+  copy(names[0],"welcome.txt");
+}
+#define APERTUM_DESKTOP
+#include "fs.h"
+
+static int active=FILES,held,mx,my,lock,menu,popup,form,pkgView=-1,opened;
+static char *notice;
+static L ticks;
+static int front(void) { return active; }
+static int hit(int x,int y,int w,int h) { return mx>=x && mx<x+w && my>=y && my<y+h; }
+static void activateEntry(void) { opened++; }
+
+enum { mint, ink, white };
+static int displayed;
+static int num(int count) { return count; }
+static void txt(int x,int y,int color,int count) {
+  assert(x==362 && y==8 && color==mint);
+  displayed=count;
+}
+static void box(int x,int y,int w,int h,int color) {
+  (void)color;
+  assert(x>=0 && y>=52 && w>0 && h>0 && x+w<=570 && y+h<=336);
+}
+static void glass(int x,int y,int w,int h,int r,int color,int opacity) {
+  assert(!r && opacity>0);
+  box(x,y,w,h,color);
+}
+#define APERTUM_VM
+#include "file_selection.h"
+
+static void folder(int n) {
+  memset(&fs,0,sizeof fs);
+  loadVolume();
+  for (int i=1;i<=n;i++) {
+    nodes[i]=(Node){.type=TXT,.parent=INBOX};
+    snprintf(nodes[i].name,sizeof nodes[i].name,"file-%d",i);
+  }
+  enterDir(INBOX);
+  assert(items==n);
+}
+static void press(int row) {
+  held=1;
+  mx=220;
+  my=52+row*36+17;
+  filePress(0,0);
+}
+static void move(int y) {
+  mx=385;
+  my=y;
+  fileMotion(1);
+  assert(!fileScrollTick());
+}
+static void release(void) {
+  held=0;
+  fileMotion(0);
+  ticks+=100;
+  assert(!filePressed && !fileScrollTick());
+}
+static int advance(int n) {
+  ticks+=n;
+  return fileScrollTick();
+}
+static void testEdges(void) {
+  folder(0);
+  press(3);
+  assert(!filePressed && !fileCount());
+  folder(19);
+  press(2);
+  release();
+  assert(opened==1);
+  press(2);
+  move(332);
+  assert(fileCount()==6 && !advance(21));
+  assert(advance(1) && fileViewport()==1 && selection==8);
+  assert(!advance(9) && advance(1) && fileViewport()==2);
+  move(220);
+  assert(!advance(500) && fileViewport()==2);
+  move(336);
+  for (int i=0;i<9;i++) assert(advance(i ? 10 : 22));
+  assert(!advance(100) && fileViewport()==11);
+  assert(fileFirst()==2 && fileLast()==18 && fileCount()==17);
+  drawFileRange(0,0);
+  assert(displayed==17);
+  refreshList();
+  assert(filePressed && fileViewport()==11 && fileCount()==17);
+  move(54);
+  assert(!advance(21) && advance(1) && selection==10);
+  for (int i=0;i<10;i++) assert(advance(10));
+  assert(!advance(100) && fileFirst()==0 && fileLast()==2);
+  drawFileRange(0,0);
+  release();
+  assert(opened==1 && fileCount()==3);
+
+  // The keyboard can start the next drag on a partial final page.
+  selection=18;
+  listDir();
+  press(6);
+  release();
+  assert(opened==1);
+  press(2);
+  move(-100);
+  while (advance(22)) {}
+  release();
+  assert(fileCount()==19 && !fileFirst() && fileLast()==18);
+  refreshList();
+  assert(fileCount()==19);
+  assert(recycle(17));
+  refreshList();
+  assert(items==18 && fileCount()==1);
+  press(0);
+  move(450);
+  assert(advance(22) && fileViewport()==4);
+  active=NOTE;
+  assert(advance(1) && !filePressed && fileCount()==1);
+  active=FILES;
+  release();
+}
+
+static void testBatch(void) {
+  folder(INBOX-1);
+  press(0);
+  move(500);
+  while (advance(22)) {}
+  release();
+  assert(fileCount()==INBOX-1 && captureBatch(0) && batchCount==INBOX-1);
+  assert(applyBatch(0));
+  trashView=1;
+  selection=0;
+  listDir();
+  assert(items==INBOX-1);
+  press(0);
+  move(500);
+  while (advance(22)) {}
+  release();
+  assert(restoreRange());
+  listDir();
+  assert(!items);
+  enterDir(INBOX);
+  assert(items==INBOX-1);
+
+  press(2);
+  move(335);
+  for (int i=0;i<20;i++) assert(advance(22));
+  release();
+  assert(captureBatch(0) && batchCount==26);
+  // A stale confirmation must do nothing, even to the earlier safe rows.
+  assert(recycle(28) && !applyBatch(0) && !nodes[3].flags);
+  assert(restore(28) && captureBatch(0) && applyBatch(0));
+  trashView=1;
+  selection=0;
+  listDir();
+  press(0);
+  move(360);
+  while (advance(22)) {}
+  release();
+  assert(captureBatch(1) && batchCount==26 && applyBatch(1));
+  assert(nodes[2].type && !nodes[3].type && !nodes[28].type && nodes[29].type);
+  enterDir(ROOT);
+  press(0);
+  move(140);
+  release();
+  assert(!captureBatch(0) && !batchCount && *notice);
+}
+static void testRestore(void) {
+  folder(4);
+  nodes[1].parent=2;
+  nodes[2].type=DIR;
+  for (int i=1;i<=4;i++) assert(recycle(i));
+  trashView=1;
+  listDir();
+  press(0);
+  move(175);
+  release();
+  assert(restoreRange() && !nodes[1].flags && !nodes[2].flags);
+  assert(recycle(3) && recycle(4));
+  assert(create(INBOX,nodes[3].name,TXT)>0);
+  listDir();
+  press(0);
+  move(100);
+  release();
+  assert(!restoreRange() && nodes[3].flags && !nodes[4].flags);
+}
+int main(void) {
+  testEdges();
+  testBatch();
+  testRestore();
+  char path[]="/",*p=path;
+  fsCmd("ls",word(&p),"","");
+  puts("PASS stationary edge scroll, reverse, partial page, capture, 765 rows, protection, trash, restore and purge");
+}

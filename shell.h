@@ -3,7 +3,7 @@
 #define DOCK_CELL 42
 #endif
 static char *events[5];
-static int unread, hoverLift[N];
+static int unread, hoverLift[APP_END];
 static void notify(char *message) {
   if (events[0] && eq(events[0], message)) {
     unread = popup != 2;
@@ -44,11 +44,12 @@ static void setPalette(int n) {
 }
 static int animate(void) {
   int update = 0;
-  for (int i = 0; i < N; i++) {
+  for (int i = 0; i < windowCount; i++) {
     if (win[i].lift) {
       win[i].lift = still ? 0 : max(0, win[i].lift - 1);
       update = 1;
     }
+    if (i>=APP_END) continue;
     int target =
         !still && !lock && !dialog && hit(226 + i * DOCK_CELL, dockY, DOCK_CELL, 64)
             ? 6

@@ -27,7 +27,14 @@ static void dockContext(int a) {
   drag=sizing=-1;
 }
 static void dockMenu(int click) {
-  int a=dockTarget, other=extraFor(a);
+  int a=dockTarget, other=-1, copies=0;
+  // Oldest to newest makes repeated "Next window" cycle through all copies.
+  for (int j=0;j<windowCount;j++) {
+    int id=order[j];
+    if (id<APP_END || !win[id].active || appFor(id)!=a) continue;
+    if (other<0) other=id;
+    copies++;
+  }
   int ids[5], count=0;
   char *labels[5];
   if (win[a].active) {
@@ -36,18 +43,18 @@ static void dockMenu(int click) {
   }
   if (other>=0) {
     ids[count]=DOCK_OTHER;
-    labels[count++]="Другое окно";
-  } else {
-    ids[count]=DOCK_NEW;
-    labels[count++]=a==NOTE ? "Новый файл" : a==PAINT ? "Новый рисунок" : "Новое окно";
+    labels[count++]="Следующее окно";
   }
+  ids[count]=DOCK_NEW;
+  labels[count++]=a==NOTE ? "Новый файл" : a==PAINT ? "Новый рисунок" : "Новое окно";
   if (a==FILES) { ids[count]=DOCK_FILE; labels[count++]="Новый файл"; }
   if (win[a].active) { ids[count]=DOCK_CLOSE; labels[count++]="Закрыть окно"; }
   int h=54+count*40;
   py=dockY-h-6;
   if (!click) {
     surface(px,py,256,h,ink,1);
-    txt(px+16,py+14,mint,clipName(title[a],24));
+    txt(px+16,py+14,mint,clipName(title[a],copies?15:24));
+    if (copies) txt(px+167,py+14,mint,num(copies+1));
   } else popup=0;
   for (int i=0;i<count;i++) {
     int y=py+42+40*i;

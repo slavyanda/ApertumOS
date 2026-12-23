@@ -130,7 +130,7 @@ static void ssdDraw(void) {
   box(0,0,W,H,0x0b1628);
   card(x,y,760,500,ink);
   box(x+32,y+32,8,54,color);
-  txt(x+58,y+32,mint,"APERTUM OS    /    NATIVE 05");
+  txt(x+58,y+32,mint,"APERTUM OS    /    NATIVE 06");
   txt(x+58,y+64,white,"Установка на SSD    /    UEFI x86_64    /    AFS4");
   if (ssdStage==SSD_LIST) {
     txt(x+32,y+116,white,"Выберите диск стрелками вверх и вниз. Проверьте серийный номер.");

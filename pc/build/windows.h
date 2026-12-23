@@ -22,7 +22,9 @@ void window(int id) {
     box(x+12,y+43,min(166,w-150),2,mint);
   }
   icon(a, x + 8, y + 6);
-  txt(x + 56, y + 14, white, clipName(title[a],15));
+  int numbered=id>=APP_END || (a<BUILTIN && extraFor(a)>=0);
+  int end=txt(x+56,y+14,white,clipName(title[a],numbered ? 12 : 15));
+  if (numbered) txt(txt(end,y+14,muted," #"),y+14,white,num(win[id].number));
   titleStrip(x,y,w,0);
   for (int j = 0; j < 3; j++) {
     int u = x + w - 126 + 42 * j;

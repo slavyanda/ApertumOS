@@ -43,7 +43,7 @@ static void pointerAt(int x, int y, int buttons) {
   }
   if (!dialog && click && popup==DOCK_ACTIONS) { dockMenu(1); return; }
   if (right && !dialog && !b && my >= 40 && my < dockY) {
-    for (int i = 0; i < N; i++) {
+    for (int i = 0; i < windowCount; i++) {
       Window t = win[i];
       if (t.shown && (t.full || hit(t.x, t.y, t.w, t.h)))
         return;
@@ -122,7 +122,7 @@ static void pointerAt(int x, int y, int buttons) {
       return;
     }
   if (menu) {launcherClick(); return;}
-  for (int j = N - 1; j >= 0; j--) {
+  for (int j = windowCount - 1; j >= 0; j--) {
     int a = order[j];
     Window *t = win + a;
     if (!t->shown)
@@ -219,6 +219,7 @@ static int pointerScroll(int rows) {
     return rows!=0;
   }
 #endif
+  if (rows && !held && !lock && dialog==TASKS) return taskScroll(rows);
   if (!rows || held || lock || dialog || menu || popup)
     return 0;
   int a = promote(front());

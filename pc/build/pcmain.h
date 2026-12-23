@@ -186,6 +186,7 @@ L boot(void *image, void *table){
     dirty |= hoverChanged(ox,oy) || (front()==PAINT && hit(canvasX,canvasY,CW,CH));
   if(!(runtimeClock%20))pcRefreshTime();
   runtimeClock++;
+  dirty |= fileScrollTick();
   dirty |= schedule();
   dirty |= animate();
   int sec=rtc(0);
