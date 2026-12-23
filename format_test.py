@@ -10,7 +10,7 @@ from ssd_test import MIB, desktop, digest, guest, line, validate, verify_word, w
 
 def run(folder, kind):
     target = folder/'reinstall.raw'
-    extra = folder/'keep.raw' if kind=='nvme' else None
+    extra = folder/'keep.raw' if kind in ('nvme','usb-sata') else None
     if extra:
         with extra.open('xb') as f:
             f.write(b'KEEP THIS DISK')
@@ -73,6 +73,6 @@ def run(folder, kind):
 
 
 if __name__ == '__main__':
-    for device in ('ahci','nvme'):
+    for device in ('usb-sata','ahci','nvme'):
         with tempfile.TemporaryDirectory() as work:
             run(Path(work),device)

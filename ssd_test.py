@@ -54,7 +54,7 @@ def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False):
     for key in ('BIOS', 'QDIR'):
         if os.getenv(key):
             cmd += ['-L', os.environ[key]]
-    if live and kind == 'nvme':
+    if live and kind in ('nvme', 'usb-sata'):
         cmd += ['-drive', f'file={USB},format=raw,if=none,snapshot=on,id=usb',
                 '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0,bootindex=1']
     elif live:

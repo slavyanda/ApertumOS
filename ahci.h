@@ -82,7 +82,11 @@ static void ahciStart(U dev, L bar) {
   for (U i = 0; i < 32 && ahciCount < AHCI_LIMIT; i++) {
     if (!(ports & (1u << i))) continue;
     volatile U *p = h + 64 + 32*i;
-    if ((p[10] & 15) != 3 || p[9] != 0x101 || p[13] || p[14]) continue;
+    if ((p[10] & 15) != 3 || p[13] || p[14]) continue;
+    // A USB boot may leave the port at the reset signature. The HBA
+    // needs a receive buffer before it can accept the initial D2H FIS.
+    U signature=p[9];
+    if (signature!=0x101 && signature!=~0u) continue;
     p[5] = 0;
     p[6] &= ~1u;
     if (!diskWait(p+6, 1 << 15, 0)) continue;
@@ -99,6 +103,12 @@ static void ahciStart(U dev, L bar) {
     p[12] = ~0u;
     p[4] = ~0u;
     p[6] |= 16;
+    // Never start command processing for ATAPI, a multiplier, an
+    // unresponsive link, or a disk that disappeared during detection.
+    if (!diskWait(p+8,0x88,0) || p[9]!=0x101 || (p[10]&15)!=3) {
+      p[6] &= ~16u;
+      continue;
+    }
     p[6] |= 1;
     char serial[21]={0};
     L sectors=ahciIdentify(a,serial);
