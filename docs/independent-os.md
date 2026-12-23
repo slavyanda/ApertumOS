@@ -148,6 +148,7 @@ python build.py --setup "$FONT"
 python build.py --live "$FONT"
 python pc/make.py --test
 python mouse_test.py all
+python mouse_test.py xhci-ide
 ln -s "$repo/ApertumOS-0.7.7.1-Setup-x86_64.iso" "$repo/reference.raw" "$tmp"
 (cd "$tmp" && python "$repo/test_setup.py")
 ```

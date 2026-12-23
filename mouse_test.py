@@ -1,6 +1,7 @@
-"""Headless end-to-end input checks against freshly built VM/PC Live images.
+"""Headless end-to-end input checks against freshly built VM/PC images.
 
-QEMU std VGA, OVMF, 1280x800. No guest instrumentation, guest disks or network.
+QEMU std VGA, OVMF, 1280x800. No guest instrumentation or network.
+The optional xhci-ide target uses a temporary snapshot of reference.raw.
 """
 import argparse
 import json
@@ -119,7 +120,7 @@ def check_input(q, device):
             q.move(-140, 0)
         q.wait('hover Live', lambda p: p((300, 410)) == active)
         q.click()
-    q.wait('Live Files window', lambda p: p((850, 310)) == blue, 30)
+    q.wait('Files window', lambda p: p((850, 310)) == blue, 30)
     if tablet:
         q.move(800, 420, True)
     else:
@@ -158,7 +159,7 @@ def check_input(q, device):
     q.click('right')
     q.wait('context menu after release', lambda p: p((750, 260)) == blue
            and p((320, 175)) == (228, 237, 247))
-    print(f'PASS {device}: Live, movement, wheel, drag, launcher open/close, right click',
+    print(f'PASS {device}: movement, wheel, drag, launcher open/close, right click',
           flush=True)
 
 
@@ -211,14 +212,21 @@ def check_native(q, device, trace):
         q.wait('read file in Live RAM', lambda p: passed(p, 0))
         print('PASS boot stick detached, Live file write, sync and read', flush=True)
     q.keys(*(['backspace'] * 6))
-    if device == 'xhci-tablet':
+    if device == 'xhci-ide':
+        q.keys(*'write proof passed', 'ret', *'sync', 'ret')
+    if device in ('xhci-tablet', 'xhci-ide'):
         before = q.resets
         q.keys(*'reboot', 'ret', 'ret')
-        q.wait('guest reboot and Live desktop',
+        q.wait('guest reboot and desktop',
                lambda p: q.resets > before and p((850, 310)) == (18, 101, 197), 40)
         time.sleep(.5)
         q.keys('f4')
         print('PASS guest reset and second boot', flush=True)
+    if device == 'xhci-ide':
+        q.keys(*'cat proof', 'ret', *'passed')
+        q.wait('read file from IDE after reboot', lambda p: passed(p, 0))
+        q.keys(*(['backspace'] * 6))
+        print('PASS IDE file write, sync, reboot and read via USB keyboard', flush=True)
     q.keys(*'shutdown', 'ret', 'ret')
     while True:
         event = json.loads(q.stream.readline())
@@ -233,6 +241,8 @@ def run(device):
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF'))
     native = device.startswith('xhci-')
     machine = 'q35,i8042=off' if native else 'q35'
+    if device == 'xhci-ide':
+        machine = 'pc,i8042=off'
     mib = {'xhci-tablet': '4608', 'xhci-usb': '768'}.get(device, '1536')
     cmd = ['qemu-system-x86_64', '-machine', machine, '-m', mib,
            '-vga', 'std', '-display', 'none', '-net', 'none',
@@ -246,7 +256,9 @@ def run(device):
         cmd += ['-device', 'qemu-xhci,id=xhci',
                 '-device', 'usb-kbd,id=keyboard,bus=xhci.0',
                 '-device', f'usb-{pointer},id=pointer,bus=xhci.0']
-        if device == 'xhci-usb':
+        if device == 'xhci-ide':
+            cmd += ['-cpu', 'max', '-drive', 'file=reference.raw,format=raw,if=ide,index=0,snapshot=on']
+        elif device == 'xhci-usb':
             cmd += ['-drive', 'file=ApertumOS-Native02-USB.img,format=raw,if=none,snapshot=on,id=usb',
                     '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0']
         else:
@@ -293,7 +305,7 @@ def run(device):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     devices = ('ps2', 'virtio', 'mouse', 'tablet', 'xhci-mouse', 'xhci-tablet', 'xhci-usb')
-    parser.add_argument('device', choices=devices + ('all',),
+    parser.add_argument('device', choices=devices + ('all', 'xhci-ide'),
                         nargs='?', default='ps2')
     target = parser.parse_args().device
     for device in (devices if target == 'all' else [target]):
