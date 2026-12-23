@@ -74,6 +74,21 @@ static int nvIO(void *context, U op, L lba, U count, B *data) {
   return 1;
 }
 
+static L nvIdentify(NvController *n,char *serial) {
+  B *id = n->bounce;
+  if (!nvSubmit(n, 0, 6, 0, (L)id, 0, 1, 0, 0) || !dword(id+516)) return 0;
+  for (U j=0;j<20;j++) {
+    B c=id[4+j];
+    serial[j]=c>=32 && c<127 ? c : '?';
+  }
+  if (!nvSubmit(n, 0, 6, 1, (L)id, 0, 0, 0, 0)) return 0;
+  L size = qword(id);
+  U fmt = id[26] & 15;
+  if (!size || !qword(id+8) || (id[26] & 0x70) || fmt > id[25] ||
+      (dword(id + 128 + 4*fmt) & 0xffffff) != 9u << 16) return 0;
+  return size;
+}
+
 static void nvmeStart(U dev, L bar) {
   if (nvCount == NV_LIMIT || !mapDevice(bar, 4096)) return;
   volatile U *r = (volatile U *)bar;
@@ -102,15 +117,12 @@ static void nvmeStart(U dev, L bar) {
   r[13] = 0;
   r[5] = (4 << 20) | (6 << 16) | 1;
   if (!diskWait(r+7, 3, 1)) return;
-  B *id = n->bounce;
-  if (!nvSubmit(n, 0, 6, 0, (L)id, 0, 1, 0, 0) || !dword(id+516)) return;
-  if (!nvSubmit(n, 0, 6, 1, (L)id, 0, 0, 0, 0)) return;
-  L size = qword(id);
-  U fmt = id[26] & 15;
-  if (!size || !qword(id+8) || (id[26] & 0x70) || fmt > id[25] ||
-      (dword(id + 128 + 4*fmt) & 0xffffff) != 9u << 16) return;
+  char serial[21]={0};
+  L size=nvIdentify(n,serial);
+  if (!size) return;
   U config = ((NV_DEPTH-1)<<16) | 1;
   if (!nvSubmit(n, 0, 5, 0, (L)n->q[1].cq, 0, config, 1, 0) ||
       !nvSubmit(n, 0, 1, 0, (L)n->q[1].sq, 0, config, (1<<16) | 1, 0)) return;
-  driveAdd("NVMe", n, nvIO, size, NV_SECTORS);
+  Drive *d = driveAdd("NVMe", n, nvIO, size, NV_SECTORS);
+  if (d) memcpy(d->serial,serial,20);
 }

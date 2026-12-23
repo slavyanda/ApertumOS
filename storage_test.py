@@ -1,4 +1,4 @@
-"""QEMU tests on private copies of Native 03 media, with PS/2 disabled."""
+"""QEMU tests on private copies of AFS3 and Live media, with PS/2 disabled."""
 import argparse
 from hashlib import sha256
 import os
@@ -98,7 +98,7 @@ def exercise(q, kind):
     q.keys('ret')
 
 
-def fat_check(raw):
+def fat_check(raw, expected=None):
     # Independent FAT32 reader for the fixed layout in pc/build/fat32.py.
     fat = (2048+32)*512
     data = fat+2*993*512
@@ -128,8 +128,8 @@ def fat_check(raw):
             c = struct.unpack_from('<I', raw, fat+4*c)[0] & 0x0fffffff
         assert len(contents) == ((size+511)//512)*512
         files[name] = contents[:size]
-    assert files == {b'HELLO   TXT': b'passed', b'LARGE   BIN': SAMPLE,
-                     b'COPY    BIN': SAMPLE, b'OUT     TXT': b'passed'}
+    assert files == (expected or {b'HELLO   TXT': b'passed', b'LARGE   BIN': SAMPLE,
+                     b'COPY    BIN': SAMPLE, b'OUT     TXT': b'passed'})
 
 
 def run(kind, tmp):

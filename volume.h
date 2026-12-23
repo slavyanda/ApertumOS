@@ -15,16 +15,24 @@ typedef struct {
 _Static_assert(sizeof(Record) == 512, "record");
 _Static_assert(sizeof(State) < (SLOT - 1) * 512, "slot bounds");
 static State saved, staging;
-static U checksum(const void *data, U n) {
-  const B *p = data;
-  U c = ~0u;
-  while (n--) {
-    c ^= *p++;
-    for (int i = 0; i < 8; i++)
-      c = (c >> 1) ^ (0xedb88320u & -(c & 1));
+// Chained CRC-32 (IEEE) for streaming files and the two-part AFS4 index.
+static U crcMore(U previous, const void *data, U n) {
+  static U table[256];
+  if (!table[1]) for (U j = 0; j < 256; j++) {
+    U c = j;
+    for (U k=0; k<8; ++k) c = (c>>1) ^ (0xedb88320u & -(c&1));
+    table[j] = c;
   }
+  const B *p = data;
+  U c = ~previous;
+  while (n--) c = table[(c ^ *p++) & 255] ^ (c >> 8);
   return ~c;
 }
+static U checksum(const void *data, U n) { return crcMore(0,data,n); }
+#ifdef APERTUM_AFS4
+#include "layout4.h"
+static int afs4;
+#endif
 static int same(const void *a, const void *b, U n) {
   const B *x = a, *y = b;
   while (n--)
@@ -135,6 +143,13 @@ static int transfer(U lba, void *p, U sectors, int write) {
   }
   return 1;
 #else
+  if (afs4) {
+    // Only the metadata and host import areas use legacy logical offsets.
+    if (lba < BASE || lba >= BASE+A4_POOL || sectors > BASE+A4_POOL-lba ||
+        (write && (!mounted || lba < BASE+A4_META ||
+                   lba >= BASE+A4_INBOX || sectors > BASE+A4_INBOX-lba))) return 0;
+    return blockIO(systemDrive, A4_BASE + (lba-BASE), sectors, p, write);
+  }
   U end = BASE + 5120 + COUNT * 512;
   if (write && (!mounted || lba < BASE + 4096 || lba >= end || sectors > end-lba))
     return 0;
@@ -146,7 +161,9 @@ static int probe(void) {
   return 1;
 #else
   if (!systemDrive) ideDiscover();
-  return chooseVolume();
+  if (!chooseVolume()) return 0;
+  afs4 = systemDrive->afs4;
+  return 1;
 #endif
 }
 static U blocks(U count) {

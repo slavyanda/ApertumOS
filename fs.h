@@ -1,5 +1,5 @@
-// AFS3: mirrored metadata plus two 128 KiB extents per inode.
-// Write data to the inactive extent first. Commit the new index last.
+// Both layouts commit the index header last. AFS3 uses fixed banks.
+// AFS4 stores each generation's allocation map after its inode array.
 enum {
   ROOT = COUNT,
   INBOX = COUNT - 2,
@@ -9,6 +9,7 @@ enum {
   PKG,
   APP,
   BIN,
+  A4_STREAM,
   META = BASE + 4096,
   STORE = BASE + 5120,
   DROP = BASE + 2304
@@ -29,6 +30,9 @@ static Index fs, lastFs, testFs;
 static int trashView;
 static int cwd = ROOT, selection, focusList[COUNT], items;
 static B changed[COUNT];
+#ifdef APERTUM_AFS4
+#include "afs4.h"
+#endif
 // Recycled roots keep their parent. Their descendants stay linked and hidden.
 static int under(int i, int root) {
   while (i != ROOT) {
@@ -48,7 +52,7 @@ static int hidden(int i) {
 }
 static int idByName(int dir, char *s) {
   for (int i = 0; i < COUNT; i++)
-    if (nodes[i].type && !nodes[i].flags && nodes[i].parent == dir &&
+    if (nodes[i].type && !nodes[i].flags && nodes[i].parent == (U)dir &&
         eq(nodes[i].name, s))
       return i;
   return -1;
@@ -86,6 +90,9 @@ static int create(int dir, char *name, int type) {
 }
 static void erase(int i) {
   nodes[i] = (Node){0};
+#ifdef APERTUM_AFS4
+  a4Now[i] = (A4Range){0};
+#endif
   memset(files[i], 0, CAP);
   changed[i] = 0;
 }
@@ -94,7 +101,7 @@ static void listDir() {
   for (int i = 0; i < COUNT; i++)
     if (nodes[i].type &&
         (trashView ? nodes[i].flags
-                   : (!nodes[i].flags && nodes[i].parent == cwd)))
+                   : (!nodes[i].flags && nodes[i].parent == (U)cwd)))
       focusList[items++] = i;
   selection = clamp(selection, 0, max(0, items - 1));
   page = selection / 8;
@@ -144,10 +151,21 @@ static U indexCrc(Index *s) {
 static int readIndex(int which) {
   if (!transfer(META + 512 * which, &testFs, 421, 0))
     return -1;
-  if (!testFs.magic && !testFs.gen && !testFs.crc)
-    return 0;
-  if (testFs.magic != 0x33534641 || indexCrc(&testFs) != testFs.crc ||
-      testFs.theme > 2 || testFs.speed < 1 || testFs.speed > 2 ||
+  U maxType = BIN;
+#ifdef APERTUM_AFS4
+  if (afs4) {
+    if (testFs.magic != A4_MAGIC ||
+        !transfer(META+A4_STRIDE*which+A4_MAP, a4Probe, A4_MAP_SECTORS, 0) ||
+        crcMore(indexCrc(&testFs), a4Probe, sizeof a4Probe) != testFs.crc ||
+        !a4Valid(testFs.node, a4Probe, systemDrive->sectors)) return -1;
+    maxType = A4_STREAM;
+  } else
+#endif
+  {
+    if (!testFs.magic && !testFs.gen && !testFs.crc) return 0;
+    if (testFs.magic != 0x33534641 || indexCrc(&testFs) != testFs.crc) return -1;
+  }
+  if (testFs.theme > 2 || testFs.speed < 1 || testFs.speed > 2 ||
       testFs.ru > 1 || testFs.current >= COUNT)
     return -1;
   Node *t = testFs.node;
@@ -159,9 +177,9 @@ static int readIndex(int which) {
   for (int i = 0; i < COUNT; i++)
     if (t[i].type) {
       Node a = t[i];
-      if (a.type > BIN || a.name[255] || a.flags > 1 ||
+      if (a.type > maxType || a.name[255] || a.flags > 1 ||
           (a.flags && (!i || i >= INBOX || a.type == APP)) || !legal(a.name) ||
-          a.size >= CAP || a.bank > 1 || a.parent > ROOT)
+          (a.type != A4_STREAM && a.size >= CAP) || a.bank > 1 || a.parent > ROOT)
         return -1;
       int p = a.parent;
       for (int j = 0; p != ROOT; j++) {
@@ -174,9 +192,16 @@ static int readIndex(int which) {
           return -1;
         continue;
       }
-      if (a.size &&
-          !transfer(extent(i, a.bank), files[i], (a.size + 511) / 512, 0))
-        return -1;
+      if (a.type == A4_STREAM) continue;
+      if (a.size) {
+        U sectors = (a.size+511)/512;
+#ifdef APERTUM_AFS4
+        if (afs4) {
+          if (!blockIO(systemDrive,a4Probe[i].first,sectors,files[i],0)) return -1;
+        } else
+#endif
+        if (!transfer(extent(i, a.bank), files[i], sectors, 0)) return -1;
+      }
       files[i][a.size] = 0;
       if (checksum(files[i], a.size) != a.crc)
         return -1;
@@ -211,7 +236,21 @@ static int syncVolume() {
       Node *t = nodes + i;
       if (t->type == TXT)
         t->size = length(files[i]);
+      if (t->type == A4_STREAM || t->size >= CAP) { ioError=1; return 0; }
       t->crc = checksum(files[i], t->size);
+#ifdef APERTUM_AFS4
+      if (afs4) {
+        U count = (t->size+511)/512;
+        memset(files[i]+t->size,0,count*512-t->size);
+        if (!a4Reserve(i,t->size) ||
+            (count && !blockIO(systemDrive,a4Now[i].first,count,files[i],1))) {
+          ioError=1;
+          return 0;
+        }
+        dirty=1;
+        continue;
+      }
+#endif
       t->bank = 1 - lastFs.node[i].bank;
       if (t->size &&
           !transfer(extent(i, t->bank), files[i], (t->size + 511) / 512, 1)) {
@@ -228,11 +267,25 @@ static int syncVolume() {
   fs.gen = generation + 1;
   fs.crc = indexCrc(&fs);
   int next = slot == 0 ? 1 : 0;
+#ifdef APERTUM_AFS4
+  if (afs4) {
+    fs.magic = A4_MAGIC;
+    fs.crc = crcMore(indexCrc(&fs),a4Now,sizeof a4Now);
+    if (!a4Valid(fs.node,a4Now,systemDrive->sectors) ||
+        !transfer(META+A4_STRIDE*next+A4_MAP,a4Now,A4_MAP_SECTORS,1)) {
+      ioError=1;
+      return 0;
+    }
+  }
+#endif
   if (!transfer(META + 512 * next + 1, fs.node, 420, 1) ||
       !transfer(META + 512 * next, &fs, 1, 1)) {
     ioError = 1;
     return 0;
   }
+#ifdef APERTUM_AFS4
+  if (afs4) memcpy(a4Last,a4Now,sizeof a4Last);
+#endif
   generation = fs.gen;
   slot = next;
   memcpy(&lastFs, &fs, sizeof fs);
@@ -255,6 +308,12 @@ static void loadVolume() {
       return;
     }
     memcpy(&fs, &testFs, sizeof fs);
+#ifdef APERTUM_AFS4
+    if (afs4) {
+      memcpy(a4Last,a4Probe,sizeof a4Last);
+      memcpy(a4Now,a4Probe,sizeof a4Now);
+    }
+#endif
     memcpy(&lastFs, &fs, sizeof fs);
     mounted = 1;
     recovered = a < 0 || b < 0;
@@ -280,8 +339,8 @@ static void loadVolume() {
       copy(nodes[i].name, names[i]);
       changed[i] = 1;
     }
-    nodes[INBOX] = (Node){"inbox", ROOT, DIR};
-    nodes[APPS] = (Node){"apps", ROOT, DIR};
+    nodes[INBOX] = (Node){"inbox", ROOT, DIR, 0, 0, 0, 0};
+    nodes[APPS] = (Node){"apps", ROOT, DIR, 0, 0, 0, 0};
     slot = -1;
     generation = 0;
   }
@@ -384,13 +443,39 @@ static void fullPath(int d) {
 static void fsCmd(char *cmd, char *a, char *b, char *rest) {
   int i = resolve(a);
   char *name;
+#ifdef APERTUM_AFS4
+  if (eq(cmd,"stat") || eq(cmd,"verify")) {
+    if (!afs4 || !mounted || i<0 || i>=COUNT || nodes[i].type==DIR) goto fail;
+    L bytes=a4Now[i].bytes;
+    a4Log("Bytes  ",bytes);
+    a4Log("LBA    ",a4Now[i].first);
+    if (eq(cmd,"verify"))
+      logline(a4Stream(i,-1,bytes,0) ? "CRC OK" : "CRC or read error");
+    return;
+  }
+  if (eq(cmd,"mkfile")) {
+    L mib=0;
+    for (; *b; ++b) {
+      if (*b<'0' || *b>'9' || mib>(1ULL<<37)/10) goto fail;
+      mib=mib*10+(*b-'0');
+    }
+    int d=destination(a,&name);
+    if (!afs4 || !mounted || !mib || !directory(d) || d==INBOX || d==APPS) goto fail;
+    int j=create(d,name,A4_STREAM);
+    if (j<0) goto fail;
+    if (!a4Stream(-1,j,mib<<20,*rest)) { erase(j); goto fail; }
+    listDir();
+    logline(syncVolume() ? "OK" : "Write failed");
+    return;
+  }
+#endif
   if (eq(cmd, "pwd")) {
     fullPath(cwd);
     return;
   }
   if (eq(cmd, "ls") && directory(i)) {
     for (int j = 0; j < COUNT; j++)
-      if (nodes[j].type && !nodes[j].flags && nodes[j].parent == i) {
+      if (nodes[j].type && !nodes[j].flags && nodes[j].parent == (U)i) {
         char row[260];
         copy(row, nodes[j].type == DIR ? "[D] " : "    ");
         copy(row + 4, nodes[j].name);
@@ -452,8 +537,15 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
       int j = create(d, name, nodes[i].type);
       if (j < 0)
         goto fail;
-      nodes[j].size = nodes[i].size;
-      memcpy(files[j], files[i], CAP);
+#ifdef APERTUM_AFS4
+      if (nodes[i].type == A4_STREAM) {
+        if (!a4Stream(i,j,a4Now[i].bytes,0)) { erase(j); goto fail; }
+      } else
+#endif
+      {
+        nodes[j].size = nodes[i].size;
+        memcpy(files[j], files[i], CAP);
+      }
     } else {
       if (i == 0)
         goto fail;

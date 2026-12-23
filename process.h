@@ -77,6 +77,10 @@ static void imports() {
   U table[128];
   enum { WIDE_DROP = STORE + COUNT * 512 };
   _Static_assert(WIDE_DROP + 16 * 257 < SECTORS - 34, "import bounds");
+  U wide = WIDE_DROP;
+#ifdef APERTUM_AFS4
+  if (afs4) wide = BASE+A4_INBOX;
+#endif
   static B data[257 * 512];
   if (!mounted || !transfer(DROP, table, 1, 0) ||
       (table[0] != 0x31504f44 && table[0] != 0x32504f44) ||
@@ -85,7 +89,7 @@ static void imports() {
     return;
   for (U i = 0; i < table[2]; i++) {
     U size = table[3 + i];
-    U lba = size > 32768 ? WIDE_DROP + i * 257 : DROP + 1 + i * 64;
+    U lba = size > 32768 ? wide + i * 257 : DROP + 1 + i * 64;
     if (size < 64 || size > sizeof data ||
         (size > 32768 && table[0] != 0x32504f44) ||
         !transfer(lba, data, (size + 511) / 512, 0))
@@ -185,6 +189,9 @@ static int installPkg(int j) {
     else {
       memcpy(files[dest], backup, CAP);
       nodes[dest] = old;
+#ifdef APERTUM_AFS4
+      if (afs4) a4Now[dest]=a4Last[dest];
+#endif
       changed[dest] = 0;
     }
     return 0;
@@ -197,8 +204,14 @@ static int removePkg(int j) {
     return 0;
   Node old = nodes[j];
   nodes[j] = (Node){0};
+#ifdef APERTUM_AFS4
+  if (afs4) a4Now[j]=(A4Range){0};
+#endif
   if (!syncVolume()) {
     nodes[j] = old;
+#ifdef APERTUM_AFS4
+    if (afs4) a4Now[j]=a4Last[j];
+#endif
     return 0;
   }
   for (int a = BUILTIN; a < N; a++)

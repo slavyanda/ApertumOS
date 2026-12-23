@@ -98,6 +98,8 @@ static void activateEntry() {
     enterDir(i);
   else if (nodes[i].type == TXT)
     openText(i);
+  else if (nodes[i].type == A4_STREAM)
+    notice = "Большой файл. В терминале доступны stat, verify и cp";
   else if (nodes[i].type == BIN) {
     if (!showImage(i))
       notice = "Формат не поддерживается";
@@ -247,6 +249,10 @@ static void explorer(int x, int y) {
     txt(x, y + 266, muted, "Размер");
     if (node->type == DIR)
       txt(x + 100, y + 266, white, "Папка");
+#ifdef APERTUM_AFS4
+    else if (node->type == A4_STREAM)
+      txt(txt(x+100,y+266,white,decimal64(a4Now[formIndex].bytes)),y+266,muted," байт");
+#endif
     else
       txt(txt(x + 100, y + 266, white, num(node->size)), y + 266, muted,
           " байт");
@@ -317,6 +323,15 @@ static void explorer(int x, int y) {
     if(row==selection || hit(x,v,570,34)) card(x,v,570,34,row==selection?mint:light);
     if(t->type==DIR){card(x+10,v+9,12,8,0xf2a524);card(x+10,v+12,24,15,0xffcb50);}else card(x+13,v+7,17,21,0x68aaf3);
     txt(x+46,v+8,row==selection?ink:white,clipName(t->name,38));
+#ifdef APERTUM_AFS4
+    if (t->type == A4_STREAM) {
+      L size=a4Now[j].bytes;
+      int shift=size < (1ULL<<20) ? 10 : size < (1ULL<<30) ? 20 : 30;
+      txt(x+416,v+8,row==selection?ink:white,decimal64(size>>shift));
+      txt(x+506,v+8,row==selection?ink:white,shift==10?"KiB":shift==20?"MiB":"GiB");
+      continue;
+    }
+#endif
     txt(x + 416, v + 8, row == selection ? ink : white,
         t->type == DIR   ? "Папка"
         : t->type == PKG ? "Пакет"

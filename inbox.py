@@ -1,6 +1,6 @@
 from pathlib import Path
 import zlib,struct,secrets,re
-from disk import AFS3, DATA, SECTORS
+from disk import AFS3, DATA, SECTORS, A4_BASE, check_afs4, is_afs4
 def image_copy(path):
     # Conversion takes place on the host. Never modify the source.
     from io import BytesIO
@@ -18,7 +18,10 @@ def image_copy(path):
 def stage(raw,paths):
     if not paths:return
     if len(paths)>16:raise ValueError("Maximum 16 files")
-    base=(DATA+2304)*512
+    native = is_afs4(raw)
+    if native:
+        check_afs4(raw)
+    base=((A4_BASE if native else DATA)+2304)*512
     large=False
     table=bytearray(512)
     struct.pack_into('<III',table,0,0x31504f44,secrets.randbelow(0xfffffffe)+1,len(paths))
@@ -42,7 +45,7 @@ def stage(raw,paths):
             if len(key.encode())>255 or not re.fullmatch(r'[ -~А-Яа-яЁё]+',key) or key.strip()!=key:
                 raise ValueError("Invalid UTF-8 name or name too long")
             header=64 if len(key.encode())<=39 else 272
-            if len(data)>131071:raise ValueError("File too large for AFS3")
+            if len(data)>131071:raise ValueError("File too large for the inbox")
             kind=5
             if path.suffix.lower()=='.txt':
                 s=data.decode('utf-8-sig').replace('\r\n','\n')
@@ -52,11 +55,11 @@ def stage(raw,paths):
             data=struct.pack('<4I',0x314c4946 if header==64 else 0x324c4946,len(data),zlib.crc32(data),kind)+key.encode().ljust(header-16,b'\0')+data
         if key in seen:raise ValueError("Duplicate name")
         seen.add(key)
-        # Small payloads keep the compact layout. Large payloads use the
-        # reserved tail after the last AFS3 data bank.
+        # AFS4 reserves the wide inbox between its metadata and file pool.
         if len(data)>32768:
-            if len(raw) != SECTORS * 512:raise ValueError("Requires AFS3")
-            offset = AFS3.data_offset(AFS3.count, 0) + i * 257 * 512
+            if not native and len(raw) != SECTORS * 512:raise ValueError("Requires AFS3 or AFS4")
+            wide = (A4_BASE+5120)*512 if native else AFS3.data_offset(AFS3.count, 0)
+            offset = wide + i * 257 * 512
             large=True
         else:
             offset=base+512+i*32768

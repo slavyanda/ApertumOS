@@ -1,88 +1,110 @@
-"""Package an already tested Native 03 build. Retest unpacked media in QEMU."""
+"""Pack Native 04. Create the Disk edition only through the unpacked installer."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import chdir
 from hashlib import sha256
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-from disk import DATA, ESP, MARK, SECTORS
-
-
-MEDIA = (
-    ('Disk', 'reference.raw',
-     'Диск с сохранением AFS3. Подключите копию IMG как RAW-диск AHCI, NVMe или USB Mass Storage. '
-     'Для записи IMG используйте только пустой тестовый носитель. Запись стирает разметку и данные.'),
-    ('Live', 'ApertumOS-0.7.7.1-Live-x86_64.iso',
-     'Подключите ISO как оптический диск UEFI x64 с GOP.'),
-    ('USB', 'ApertumOS-Native03-USB.img',
-     'Запись IMG стирает всё на выбранной флешке. Используйте отдельную пустую флешку.'),
-)
+import ssd_test as ssd
 
 
 def package(out):
     if out.exists():
         raise FileExistsError(out)
+    if not __debug__:
+        raise RuntimeError('Test assertions must be enabled')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    notice = f"""ApertumOS Native 03. Тестовая сборка для x86-64 с UEFI и GOP.
-После загрузки ядро работает без служб прошивки. Disk сохраняет данные на диске.
-В Live и USB локальные файлы теряются при выключении. Проверено в QEMU с OVMF. На физическом ПК
-эта версия пока не испытывалась. Для USB используйте прямые порты xHCI.
-Откройте терминал F4. Введите disks для просмотра дисков, usb для справки
-по обмену с FAT32, shutdown с подтверждением Enter для выключения через ACPI.
+    notice = f"""ApertumOS Native 04. Тестовая сборка для x86-64 с UEFI и GOP.
+После загрузки ядро работает без служб прошивки. Проверено в QEMU с OVMF.
+На физическом ПК эта версия пока не испытывалась. Secure Boot выключен.
+Для USB используйте прямые порты xHCI. Для первого запуска выделите 1536 МиБ ОЗУ.
+
+В Live файлы хранятся в памяти до выключения. Для установки выберите I
+при загрузке или введите install в терминале F4. Для установки нужен
+отдельный полностью нулевой диск SATA AHCI или NVMe от 128 МиБ с логическим
+сектором 512 байт. Сверьте серийный номер, нажмите Enter. После проверки
+введите INSTALL и подтвердите клавишей Enter. Будет размечен весь диск.
+После сообщения об успехе выключите машину, отключите установочный носитель
+и загрузите SSD через UEFI. Система использует один том Apertum.
+В терминале F4 доступны disks, volume, stat, verify, usb и shutdown.
 
 Исходный код
 https://github.com/slavyanda/ApertumOS/tree/{commit}
 Сборка, оборудование, тесты и ограничения
-https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-03.md
+https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-04.md
 """
     efi = Path('BOOTX64.EFI').read_bytes()
     checks = []
+    licenses = {file: Path(file).read_bytes() for file in (
+        'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'BearSSL-LICENSE.txt', 'FONT-LICENSE.txt')}
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         stage = work / 'release'
         stage.mkdir()
-        for kind, filename, usage in MEDIA:
-            raw = Path(filename).read_bytes()
-            if kind == 'Disk':
-                # Never distribute the user's data or a disk from a previous test.
-                start, end = DATA*512, (SECTORS-33)*512
-                clean = start + len(MARK)
-                if (len(raw) != SECTORS*512 or raw[start:clean] != MARK or
-                        raw.count(b'\0', clean, end) != end-clean or
-                        raw[(ESP+99)*512:(ESP+99)*512+2] != b'MZ'):
-                    raise ValueError('Expected the fresh reference.raw from --setup')
-            elif not efi or raw.count(efi) != 1:
-                raise ValueError(f'{filename} does not match BOOTX64.EFI')
-            stem = 'ApertumOS-Native03-' + kind
-            name = stem + ('.img' if kind == 'Disk' else Path(filename).suffix)
+        shutil.copyfile('payload.bin', work/'payload.bin')
+
+        def archive(kind, source, target, usage):
+            raw = source.read_bytes()
+            if kind != 'Disk' and (not efi or raw.count(efi) != 1):
+                raise ValueError(f'{source} does not match BOOTX64.EFI')
+            stem = 'ApertumOS-Native04-' + kind
+            name = stem + ('.img' if kind == 'Disk' else source.suffix)
             dest = stage / (stem + '.zip')
-            entries = {name: raw, 'README.txt': (notice + '\n' + usage + '\n').encode('utf-8-sig')}
-            for file in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'BearSSL-LICENSE.txt', 'FONT-LICENSE.txt'):
-                entries[file] = Path(file).read_bytes()
-            with ZipFile(dest, 'x') as archive:
+            entries = {name: raw, 'README.txt': (notice + '\n' + usage + '\n').encode('utf-8-sig'),
+                       **licenses}
+            with ZipFile(dest, 'x') as z:
                 for file, data in entries.items():
                     info = ZipInfo(file)
                     info.external_attr = 0o100644 << 16
-                    archive.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
-            with ZipFile(dest) as archive:
-                recovered = archive.read(name)
-                if archive.testzip() is not None or recovered != raw:
+                    z.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+            with ZipFile(dest) as z:
+                if z.testzip() is not None:
                     raise ValueError(f'Corrupt archive {dest}')
-                (work / filename).write_bytes(recovered)
+                with z.open(name) as src, target.open('xb') as dst:
+                    shutil.copyfileobj(src, dst)
+            checksum = sha256(raw)
+            if ssd.digest(target) != checksum.digest():
+                raise ValueError(f'Unexpected image in {dest}')
             checks.extend([f'{sha256(dest.read_bytes()).hexdigest()}  {dest.name}',
-                           f'{sha256(raw).hexdigest()}  {name}'])
+                           f'{checksum.hexdigest()}  {name}'])
+
+        archive('Live', Path(ssd.LIVE), work/ssd.LIVE,
+                'Подключите ISO как оптический диск UEFI x64.')
+        archive('USB', Path(ssd.USB), work/ssd.USB,
+                'Запись IMG стирает всё на выбранной флешке. Используйте отдельную пустую флешку.')
+
+        def sata():
+            folder = work/'sata'
+            folder.mkdir()
+            disk = folder/'empty.raw'
+            # Package only this newly created image, before its first boot.
+            with disk.open('xb') as f:
+                f.truncate(512*ssd.MIB)
+            ssd.install(folder, 'ahci', disk)
+            ssd.validate(disk, initial=True)
+            unpacked = folder/'test.raw'
+            archive('Disk', disk, unpacked,
+                    'Система уже установлена. Для виртуальной машины подключите копию IMG как '
+                    'RAW-диск SATA AHCI или NVMe. Образ имеет фиксированную длину 512 МиБ. '
+                    'Для установки на другой размер используйте Live или USB.')
+            ssd.exercise(folder, 'ahci', unpacked)
+            print('PASS packaged Live ISO and Disk', flush=True)
+
+        def nvme():
+            folder = work/'nvme'
+            folder.mkdir()
+            ssd.run(folder, 'nvme')
+
+        with chdir(work), ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(fn) for fn in (sata, nvme)]
+            for job in jobs:
+                job.result()
         (stage / 'SHA256SUMS').write_text('\n'.join(checks) + '\n', encoding='ascii')
         print(*checks, sep='\n', flush=True)
-        def check(target):
-            script = 'mouse_test.py' if target.startswith('xhci-') else 'storage_test.py'
-            subprocess.run([sys.executable, str(Path(script).resolve()), target], cwd=work, check=True)
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            list(pool.map(check, ('ahci', 'nvme', 'usb', 'fat', 'xhci-usb', 'xhci-tablet', 'xhci-mouse')))
         shutil.copytree(stage, out)
 
 

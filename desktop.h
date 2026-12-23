@@ -382,6 +382,9 @@ static int browserReceive(const B *, U, int);
 #include "shell.h"
 #include "netcmd.h"
 #include "browser.h"
+#ifdef APERTUM_INSTALLER
+#include "ssd_install.h"
+#endif
 void command() {
   scrollRows = 0;
   if (!*line)
@@ -396,6 +399,10 @@ void command() {
     cursor = line[0] = 0;
     return;
   }
+#ifdef APERTUM_INSTALLER
+  if (eq(line,"install")) ssdOpen();
+  else
+#endif
   if (eq(line, "usb") || starts((B *)line,"usb ")) usbFiles(line);
   else if (eq(line, "disks")) {
     if (liveMode) logline("System: Live RAM");
@@ -405,8 +412,9 @@ void command() {
       Drive *d = drives+i;
       if (!d->request && d != systemDrive) continue;
       logline(d->name);
-      logCount("MiB: ", d->sectors / 2048 > 2147483647 ? 2147483647 : d->sectors / 2048);
-      logline(d->failed ? "I/O stopped" : d == systemDrive ? "Active AFS3" : "Detected");
+      if (d->serial[0]) logline(d->serial);
+      a4Log("MiB  ",d->sectors/2048);
+      logline(d->failed ? "I/O stopped" : d == systemDrive ? (afs4 ? "Active AFS4" : "Active AFS3") : "Detected");
       logCount("Sectors read: ", d->reads);
       logCount("Sectors written: ", d->writes);
       logCount("Flushes: ", d->flushes);
@@ -440,7 +448,8 @@ void command() {
   } else if (eq(line, "sync"))
     logline(syncVolume() ? (liveMode ? "Saved to RAM" : "Saved to disk") : "Disk error");
   else if (eq(line, "volume")) {
-    logline(ioError ? "DISK ERROR" : (liveMode ? "Live / AFS3 / RAM only" : "Apertum Data / AFS3 / 256 MiB"));
+    if (afs4 && mounted && !ioError) a4Space();
+    else logline(ioError ? "DISK ERROR" : (liveMode ? "Live / AFS3 / RAM only" : "Apertum Data / AFS3 / 256 MiB"));
     int used = 0, deleted = 0;
     for (int i = 0; i < COUNT; i++) {
       used += !!nodes[i].type;
@@ -459,6 +468,10 @@ void command() {
     logline("ls  cat  new  files  settings  timer  clear");
     logline("info input mem video whoami  lock reboot shutdown gui help");
     logline("tasks  exit  logout  wait (Ctrl+C to cancel)");
+#ifdef APERTUM_INSTALLER
+    logline("install    Install to a blank SATA or NVMe drive");
+#endif
+    if (afs4) logline("stat NAME | verify NAME | mkfile NAME MiB [byte]");
     logline("mkdir cd pwd touch write append cp mv rm rmdir open");
     logline("pkg search | install | list | info | verify | remove");
     logline("run ID   ps   kill PID   nice PID 1..4");
@@ -491,7 +504,7 @@ void command() {
     logCount("Interrupt transfers: ", xh.completions);
     logCount("Controller / transfer errors: ", xh.errors);
   } else if (eq(line, "mem")) {
-    logline("Native 03 / 4 KiB pages / identity map");
+    logline("Native 04 / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
     logCount("Free pages: ", frameFree);
     logCount("Page table pages: ", tablePages);
@@ -518,7 +531,7 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Native 03 / x86_64 / GOP");
+    logline("Apertum Native 04 / x86_64 / GOP");
     logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
@@ -578,11 +591,11 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell Native 03   |   help");
+  logline("Apertum shell Native 04   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
-         : recovered ? "Восстановлен индекс AFS2"
-                     : liveMode ? "Live   Файлы временные" : "Native 03 готова к работе");
+         : recovered ? "Восстановлен индекс AFS"
+                     : liveMode ? "Live   Файлы временные" : "Native 04 готова к работе");
   openapp(FILES);
 }
 int step(char *s, int i) { return i + 1 + ((B)s[i] >= 192); }
@@ -754,6 +767,9 @@ void key(int k) {
               (k >= 30 && k <= 41) || (k >= 43 && k <= 53))
                ? s[k]
                : 0;
+#ifdef APERTUM_INSTALLER
+  if (ssdStage) { ssdKey(k,c); return; }
+#endif
   if (k == 41)
     c = shift ? '~' : 96;
   if (!lock && !dialog) {
@@ -980,6 +996,16 @@ void editor(int x, int y, int cols, int rows) {
 void draw(int h, int m, int s, int moving) {
   if(autoTheme && palette!=(h<7||h>=19)){setPalette(h<7||h>=19);moving=0;}
   static int cached = -1, lowerCount;
+#ifdef APERTUM_INSTALLER
+  if (ssdStage) {
+    cached=-1;
+    recording=regionCount=0;
+    ssdDraw();
+    presentDisplay(0,0,W,H);
+    pointerFrame();
+    return;
+  }
+#endif
   static Window old;
   int topWindow = drag >= 0 ? drag : sizing;
   if (lock || menu || dialog || popup || topWindow != front())

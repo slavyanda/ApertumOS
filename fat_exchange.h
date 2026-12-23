@@ -1,5 +1,5 @@
 // Explicit file exchange with one USB data volume. No path traversal, format,
-// deletion, rename or replacement. The AFS3 system disk and EFI partitions
+// deletion, rename or replacement. The system disk and EFI partitions
 // are never exchange targets. Addresses on media are in 512-byte sectors.
 enum { FAT_EOC = 0x0ffffff8, FAT_MASK = 0x0fffffff };
 typedef struct {
@@ -127,22 +127,47 @@ static int fatFind(FatDisk *v, const B *name, FatFile *file) {
 }
 
 static B fatBuffer[CAP];
-static int fatReadFile(FatDisk *v, FatFile *f) {
-  if (!f->found || f->size >= CAP) return 0;
+// A chain must end at exactly the declared file length. Transfer at most
+// CAP per iteration, even for an unbroken run of contiguous FAT clusters.
+static int fatReadFile(FatDisk *v, FatFile *f, int dst) {
+  if (!f->found || (dst<0 && f->size>=CAP)) return 0;
   if (!f->size) return !f->first;
-  U cluster = f->first, count = (f->size+511)/512, offset = 0;
-  while (count) {
-    U next = fatNext(v,cluster), n = count < v->per ? count : v->per;
-    while (n < count && next == cluster+n/v->per) {
-      next = fatNext(v,next);
-      n += count-n < v->per ? count-n : v->per;
+  U cluster=f->first, left=f->size;
+#ifdef APERTUM_AFS4
+  U crc=0;
+  if (dst>=0 && !a4Reserve(dst,left)) return 0;
+#endif
+  while (left) {
+    U chunk=left<CAP ? left : CAP, count=(chunk+511)/512, offset=0;
+    while (count) {
+      U next=fatNext(v,cluster), n=count<v->per ? count : v->per;
+      while (n<count && next==cluster+n/v->per) {
+        next=fatNext(v,next);
+        n+=count-n<v->per ? count-n : v->per;
+      }
+      if (!next || (next>=FAT_EOC) != (count==n && left==chunk) ||
+          !blockIO(v->disk,fatSector(v,cluster),n,fatBuffer+offset,0)) return 0;
+      offset+=512*n;
+      count-=n;
+      cluster=next;
     }
-    if (!next || (next >= FAT_EOC) != (count == n) ||
-        !blockIO(v->disk, fatSector(v,cluster), n, fatBuffer+offset, 0)) return 0;
-    offset += 512*n;
-    count -= n;
-    cluster = next;
+#ifdef APERTUM_AFS4
+    if (dst>=0) {
+      crc=crcMore(crc,fatBuffer,chunk);
+      memset(fatBuffer+chunk,0,offset-chunk);
+      L sector=a4Now[dst].first+(f->size-left)/512;
+      if (!blockIO(systemDrive,sector,offset/512,fatBuffer,1)) return 0;
+    }
+#endif
+    left-=chunk;
   }
+#ifdef APERTUM_AFS4
+  if (dst>=0) {
+    nodes[dst].size=f->size;
+    nodes[dst].crc=crc;
+    changed[dst]=0;
+  }
+#endif
   return 1;
 }
 
@@ -167,12 +192,11 @@ static int fatHints(FatDisk *v) {
 
 // Reserve free cluster numbers in RAM, write payload first, then both FATs,
 // then publish the short directory entry. Never overwrite an existing file.
-static int fatWriteFile(FatDisk *v, FatFile *f, const B *name, B *src, U size) {
-  if (f->found || !f->sector || size >= CAP) return 0;
-  U chain[CAP/512], entries[128], used = 0;
-  U need = ((size+511)/512 + v->per-1)/v->per;
+static int fatPublish(FatDisk *v, FatFile *f, const B *name, int id, U size,
+                      U *chain, U need) {
+  U entries[128], used=0;
   if (!fatPair(v,0,entries) || (entries[1] & FAT_MASK) < FAT_EOC) return 0;
-  for (U page=0; used < need && page<v->span && page<4096; page++) {
+  for (U page=0; used < need && page<v->span && page<=((v->clusters+1)/128); page++) {
     if (!fatPair(v,page,entries)) return 0;
     for (U j=0; j<128 && used<need; j++) {
       U c = page*128+j;
@@ -180,15 +204,31 @@ static int fatWriteFile(FatDisk *v, FatFile *f, const B *name, B *src, U size) {
     }
   }
   if (need != used || (need && !fatHints(v))) return 0;
-  memset(fatBuffer,0,sizeof fatBuffer);
-  memcpy(fatBuffer,src,size);
+  U offset=0;
+#ifdef APERTUM_AFS4
+  U crc=0;
+#endif
   for (U i=0; i<need;) {
     U n = 1;
-    while (i+n < need && chain[i+n] == chain[i]+n) n++;
-    if (!blockIO(v->disk, fatSector(v,chain[i]), n*v->per, fatBuffer+512*i*v->per, 1))
-      return 0;
-    i += n;
+    while (i+n<need && chain[i+n]==chain[i]+n && (n+1)*v->per<=CAP/512) n++;
+    U bytes=n*v->per*512;
+    U chunk=size-offset < bytes ? size-offset : bytes;
+#ifdef APERTUM_AFS4
+    if (nodes[id].type==A4_STREAM) {
+      if (!blockIO(systemDrive,a4Now[id].first+offset/512,(chunk+511)/512,fatBuffer,0))
+        return 0;
+      crc=crcMore(crc,fatBuffer,chunk);
+    } else
+#endif
+    memcpy(fatBuffer,files[id]+offset,chunk);
+    memset(fatBuffer+chunk,0,bytes-chunk);
+    if (!blockIO(v->disk,fatSector(v,chain[i]),n*v->per,fatBuffer,1)) return 0;
+    offset+=chunk;
+    i+=n;
   }
+#ifdef APERTUM_AFS4
+  if (nodes[id].type==A4_STREAM && crc!=nodes[id].crc) return 0;
+#endif
   v->cached = 0;
   for (U i=0; i<need;) {
     U index=chain[i]/128;
@@ -216,6 +256,25 @@ static int fatWriteFile(FatDisk *v, FatFile *f, const B *name, B *src, U size) {
   }
   memcpy(p+28,&size,4);
   return blockIO(v->disk,f->sector,1,dir,1);
+}
+
+static int fatWriteFile(FatDisk *v, FatFile *f, const B *name, int id) {
+  if (f->found || !f->sector) return 0;
+  U size=nodes[id].type==TXT ? (U)length(files[id]) : nodes[id].size;
+  U need=(((L)size+511)/512+v->per-1)/v->per;
+  if (need>v->clusters) return 0;
+#ifdef APERTUM_AFS4
+  if (nodes[id].type==A4_STREAM) {
+    if (!mounted || !afs4 || a4Now[id].bytes!=size || !need) return 0;
+    U *chain=newPages((need+1023)/1024,1,PAGE_LIMIT);
+    if (!chain) return 0;
+    int ok=fatPublish(v,f,name,id,size,chain,need);
+    dropPages(chain);
+    return ok;
+  }
+#endif
+  U chain[CAP/512];
+  return size<CAP && fatPublish(v,f,name,id,size,chain,need);
 }
 
 static int fatText(U size) {
@@ -248,22 +307,41 @@ static void usbFiles(char *cmd) {
   if (list) return;
   char *path = cmd+8;
   if (get) {
-    if (!mounted || cwd == INBOX || cwd == APPS || !directory(cwd) ||
-        !fatReadFile(&v,&f)) { logline("USB read failed or file too large"); return; }
-    int id = create(cwd,path,fatText(f.size) ? TXT : BIN);
-    if (id < 0) { logline("File exists or directory full"); return; }
-    memcpy(files[id],fatBuffer,f.size);
-    nodes[id].size=f.size;
+    if (!mounted || cwd == INBOX || cwd == APPS || !directory(cwd)) {
+      logline("Select a writable folder");
+      return;
+    }
+#ifdef APERTUM_AFS4
+    if (afs4 && f.size>=CAP) {
+      int id=create(cwd,path,A4_STREAM);
+      if (id<0) { logline("File exists or directory full"); return; }
+      if (!fatReadFile(&v,&f,id)) {
+        erase(id);
+        logline("Read failed or no contiguous space");
+        return;
+      }
+    } else
+#endif
+    {
+      if (!fatReadFile(&v,&f,-1)) { logline("USB read failed or file too large"); return; }
+      int id = create(cwd,path,fatText(f.size) ? TXT : BIN);
+      if (id < 0) { logline("File exists or directory full"); return; }
+      memcpy(files[id],fatBuffer,f.size);
+      nodes[id].size=f.size;
+    }
     listDir();
     logline(syncVolume() ? "Imported" : "Local save failed");
   } else {
     int id = resolve(path);
     if (f.found) { logline("USB file already exists"); return; }
-    if (id < 0 || id >= COUNT || (nodes[id].type != TXT && nodes[id].type != BIN)) {
+    if (id < 0 || id >= COUNT || (nodes[id].type != TXT && nodes[id].type != BIN
+#ifdef APERTUM_AFS4
+        && nodes[id].type != A4_STREAM
+#endif
+        )) {
       logline("Select a local text or binary file");
       return;
     }
-    U size = nodes[id].type == TXT ? (U)length(files[id]) : nodes[id].size;
-    logline(fatWriteFile(&v,&f,name,(B *)files[id],size) ? "Exported" : "USB write failed");
+    logline(fatWriteFile(&v,&f,name,id) ? "Exported" : "USB write failed");
   }
 }

@@ -1,4 +1,5 @@
 #define APERTUM_VM
+#define APERTUM_AFS4
 #include "font.h"
 int _fltused = 0;
 typedef unsigned char B;
@@ -181,6 +182,9 @@ static void kernel() {
   if (xh.running) xPorts();
   storagePCI();
   init();
+#ifdef APERTUM_INSTALLER
+  if (ssdRequested) ssdOpen();
+#endif
   viPending.x = mx;
   viPending.y = my;
   viInit();
@@ -222,6 +226,9 @@ static void kernel() {
       dirty |= pointerScroll(sample.wheel);
     }
     if (xPoll(psButtons | viButtons)) commit = dirty = 1;
+#ifdef APERTUM_INSTALLER
+    dirty |= ssdTick();
+#endif
     if (systemDrive && systemDrive->failed) {
       mounted = 0;
       ioError = 1;
@@ -258,6 +265,9 @@ static void kernel() {
       dirty = 0;
     } else if (moved && !lock)
       pointerFrame();
+#ifdef APERTUM_INSTALLER
+    if (ssdStage==SSD_SCAN || ssdStage==SSD_WRITE) continue;
+#endif
     if (ticks > 3)
       asm volatile("hlt");
     else

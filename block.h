@@ -9,7 +9,8 @@ typedef struct {
   DiskRequest request;
   L sectors;
   U limit, reads, writes, flushes;
-  int failed;
+  int failed, afs4;
+  char serial[21];
 } Drive;
 
 static Drive drives[DRIVE_LIMIT], *systemDrive;

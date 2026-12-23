@@ -6,6 +6,9 @@ static void pointerAt(int x, int y, int buttons) {
   int b = buttons & 1, click = b && !(held & 1);
   int right = (buttons & 2) && !(held & 2);
   held = buttons;
+#ifdef APERTUM_INSTALLER
+  if (ssdStage) { if (click) ssdClick(); return; }
+#endif
   if (drawing) {
     if (!lock && !dialog && !menu && !popup && front() == PAINT) {
       stroke();
@@ -190,6 +193,12 @@ static void mouse(int x, int y, int buttons) {
 // Route wheel input only to the focused window under the pointer. No fake
 // keystrokes: scrolling must not confirm dialogs, edit a name or reach A1.
 static int pointerScroll(int rows) {
+#ifdef APERTUM_INSTALLER
+  if (ssdStage) {
+    if (ssdStage==SSD_LIST && rows) ssdKey(rows>0 ? 72 : 80,0);
+    return rows!=0;
+  }
+#endif
   if (!rows || held || lock || dialog || menu || popup)
     return 0;
   int a = front();

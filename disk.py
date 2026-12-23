@@ -30,6 +30,50 @@ AFS2 = AfsLayout(0x32534641, 256, struct.Struct('<40s6I'), 64, 33 * 512, 4352, 1
 AFS3 = AfsLayout(0x33534641, 768, struct.Struct('<256s6I'), 512, 421 * 512, 5120, 256)
 
 
+A4_BASE = 133120
+A4_START = A4_BASE + 10240
+A4_MARK = b'APERTUM-VOLUME44'
+A4_SIZE = AFS3.index_size + AFS3.count * 16
+
+
+def is_afs4(raw):
+    """Distinguish the SSD layout even on a 256 MiB device."""
+    return raw[1184:1192] == struct.pack('<Q', A4_BASE)
+
+
+def check_afs4(raw):
+    sectors, tail = divmod(len(raw), 512)
+    if tail or not 262144 <= sectors <= 1 << 48:
+        raise ValueError('Unexpected device size')
+    entries = raw[1024:1024+16384]
+    guid = raw[568:584]
+    for this, other, start in ((1, sectors-1, 2), (sectors-1, 1, sectors-33)):
+        off = this*512
+        h = bytearray(raw[off:off+92])
+        crc, = struct.unpack_from('<I', h, 16)
+        struct.pack_into('<I', h, 16, 0)
+        if (struct.unpack('<8sIIIIQQQQ16sQIII', h) !=
+                (b'EFI PART', 65536, 92, 0, 0, this, other, 34, sectors-34, guid, start,
+                 128, 128, zlib.crc32(entries)) or zlib.crc32(h) != crc or
+                raw[start*512:start*512+16384] != entries):
+            raise ValueError('Invalid GPT or mismatched mirror')
+    if (entries[:16] != UUID('c12a7328-f81f-11d2-ba4b-00a0c93ec93b').bytes_le or
+            entries[128:144] != kind or any(entries[256:]) or
+            struct.unpack_from('<QQQ', entries, 32) != (ESP, A4_BASE-1, 0) or
+            struct.unpack_from('<QQQ', entries, 160) != (A4_BASE, sectors-34, 0)):
+        raise ValueError('Unexpected partitions')
+    data = raw[A4_BASE*512:(A4_BASE+1)*512]
+    if (struct.unpack_from('<16sQQ6I16s', data) !=
+            (A4_MARK, A4_BASE, sectors-33, 4, 512, 4096, 512, 10240, 768, guid) or
+            zlib.crc32(data[:508]) != struct.unpack_from('<I', data, 508)[0]):
+        raise ValueError('Invalid AFS4 superblock')
+    return (sectors-33) & ~7
+
+
+def a4_index(slot):
+    return (A4_BASE + 4096 + slot*512)*512
+
+
 def format_disk():
     raw=bytearray(SECTORS*512)
     struct.pack_into('<B3sB3sII',raw,446,0,b'\0\x02\0',238,b'\xff'*3,1,SECTORS-1)

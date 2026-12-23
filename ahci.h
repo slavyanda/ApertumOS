@@ -57,6 +57,18 @@ static int ahciIO(void *context, U op, L lba, U count, B *data) {
   return 1;
 }
 
+static L ahciIdentify(AhciPort *a,char *serial) {
+  if (!ahciRun(a,0xec,0,1)) return 0;
+  unsigned short *id=(unsigned short *)(a->area+PAGE_BYTES);
+  if (!(id[83]&1024) || (id[106]&0xd000)==0x5000) return 0;
+  for (U j=0;j<20;j++) {
+    B c=((B *)id)[20+(j^1)];
+    serial[j]=c>=32 && c<127 ? c : '?';
+  }
+  L sectors=qword((B *)(id+100));
+  return sectors <= (1ULL<<48) ? sectors : 0;
+}
+
 static void ahciStart(U dev, L bar) {
   if (!mapDevice(bar, 0x1100)) return;
   volatile U *h = (volatile U *)bar;
@@ -88,11 +100,10 @@ static void ahciStart(U dev, L bar) {
     p[4] = ~0u;
     p[6] |= 16;
     p[6] |= 1;
-    if (!ahciRun(a, 0xec, 0, 1)) continue;
-    unsigned short *id = (unsigned short *)(area + PAGE_BYTES);
-    if (!(id[83] & 1024) || (id[106] & 0xd000) == 0x5000) continue;
-    L sectors = qword((B *)(id + 100));
-    if (sectors && sectors <= 1ULL << 48)
-      driveAdd("AHCI", a, ahciIO, sectors, AHCI_SECTORS);
+    char serial[21]={0};
+    L sectors=ahciIdentify(a,serial);
+    if (!sectors) continue;
+    Drive *d=driveAdd("AHCI",a,ahciIO,sectors,AHCI_SECTORS);
+    if (d) memcpy(d->serial,serial,20);
   }
 }

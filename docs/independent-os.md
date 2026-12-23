@@ -1,6 +1,6 @@
 # ApertumOS. От Horizon к самостоятельной системе
 
-> Это исходная ревизия и план первого этапа Input 01. [Native 02](native-02.md) добавляет собственные таблицы страниц, распределитель памяти и xHCI для прямых портов. [Native 03](native-03.md) добавляет драйверы AHCI, NVMe, USB Mass Storage и обмен с FAT32. Карта ниже фиксирует состояние до этих изменений.
+> Это исходная ревизия и план первого этапа Input 01. [Native 02](native-02.md) добавляет собственные таблицы страниц, распределитель памяти и xHCI для прямых портов. [Native 03](native-03.md) добавляет драйверы AHCI, NVMe, USB Mass Storage и обмен с FAT32. [Native 04](native-04.md) добавляет установку на SATA и NVMe, AFS4, потоки больших файлов и расширение копии RAW. Карта ниже фиксирует состояние до этих изменений.
 
 Исходная точка ревизии — `b657a80`, 38 доступных коммитов, 127 отслеживаемых файлов. Цель первой ветки — передать ядру управление указателем на двух типах устройств в VM и довести ввод PC до проверяемого рабочего состояния. Снимок Input 01 доступен в `dist/input-01/`.
 
@@ -130,7 +130,7 @@ set -e
 export FONT=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
 python -m pip install ziglang==0.15.2 Pillow==13.0.0 pycdlib==1.23.0
 tmp=$(mktemp -d)
-for name in test_storage test_fat test_pages test_ramdisk test_xhci test_ps2 test_virtio test_video test_webtext; do
+for name in test_afs4 test_storage test_fat test_pages test_ramdisk test_xhci test_ps2 test_virtio test_video test_webtext; do
   clang -std=gnu17 -Wall -Wextra -fsanitize=address,undefined "$name.c" -o "$tmp/$name"
   "$tmp/$name"
 done
@@ -150,6 +150,7 @@ python pc/make.py --test
 python mouse_test.py all
 python mouse_test.py xhci-ide
 python storage_test.py all
+python ssd_test.py all
 ln -s "$repo/ApertumOS-0.7.7.1-Setup-x86_64.iso" "$repo/reference.raw" "$tmp"
 (cd "$tmp" && python "$repo/test_setup.py")
 ```
