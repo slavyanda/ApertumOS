@@ -157,7 +157,8 @@ enum {
   VIEW,
   GAMES,
   BUILTIN,
-  N = BUILTIN + 4
+  APP_END = BUILTIN + 4,
+  N = APP_END + 2
 };
 char *title[N] = {"Обзор",     "Файлы",      "Блокнот",     "Терминал",
                   "Настройки", "Секундомер", "Калькулятор", "Paint",
@@ -188,9 +189,12 @@ int front() {
   return -1;
 }
 int desktopMode, uptime, started[N];
-static int desk, owner[N], visible[N], autoTheme;
+static int desk, owner[N], visible[N], autoTheme, manualPalette;
 static int recent[2]={-1,-1};
+static int promote(int id);
+static void releaseCopy(int id);
 void openapp(int a) {
+  a=promote(a);
   if(a<BUILTIN && a!=recent[0]) {recent[1]=recent[0];recent[0]=a;}
   owner[a]=desk;
   desktopMode = 0;
@@ -335,6 +339,7 @@ void logline(char *s) {
 static void closeApp(int a);
 #include "volume.h"
 
+#define APERTUM_DESKTOP
 #include "fs.h"
 
 #include "process.h"
@@ -658,7 +663,13 @@ static void terminalKey(int k, char c, int ctrl) {
     }
   }
 }
+#include "instances.h"
+#include "navigation.h"
+#include "word_delete.h"
 void key(int k) {
+#ifdef APERTUM_VM
+  if (k==211 || k==157 || (k<128 && k!=29 && k!=83)) deleting=0;
+#endif
   static int shift, ctrl, alt, super;
   if (k == 29 || k == 157) {
     ctrl = k == 29;
@@ -688,6 +699,7 @@ void key(int k) {
   if (k == 41)
     c = shift ? '~' : 96;
   if (!lock && !dialog) {
+    if (front()>=APP_END) promote(front());
     if (popup && k == 1) {
       popup = 0;
       return;
@@ -711,6 +723,24 @@ void key(int k) {
   }
   if (!lock && dialog) {
     handleDialog(k);
+    return;
+  }
+  if (!lock && ctrl && !alt && !super && k==83) {
+    startDeleting();
+    return;
+  }
+  if (!lock && !ctrl && !alt && !super && k==71) {
+    toggleMenu();
+    return;
+  }
+  if (!lock && ctrl && !alt && k==71) {
+    if (menu) queryPos=0;
+    else if (front()==TERM) cursor=0;
+    else if (front()==NOTE) pos=0;
+    else if (front()==FILES && (form==1 || form==2)) namePos=0;
+#ifdef APERTUM_VM
+    else if (front()==BROWSER) browser.cursor=0;
+#endif
     return;
   }
   if (!lock && menu && !alt && !ctrl && !super && (k<59 || k==65 || k>=69)) {
@@ -776,10 +806,7 @@ void key(int k) {
     openapp(k - 59);
     return;
   }
-  if (k == 88) {
-    toggleMenu();
-    return;
-  }
+
   if (k == 68) {
     lock = passlen ? 3 : 1;
     menu = 0;
@@ -936,6 +963,11 @@ void draw(int h, int m, int s, int moving) {
     goto panels;
   }
   cached = -1;
+  for (int id=APP_END;id<N;id++) {
+    ExtraView *v=&extra[id-APP_END];
+    if (win[id].active && v->app==TIMER && v->running && previous>=0)
+      v->elapsed+=(s+60-previous)%60;
+  }
   if (running && previous >= 0)
     elapsed += (s + 60 - previous) % 60;
   if (previous >= 0)
@@ -998,14 +1030,15 @@ void draw(int h, int m, int s, int moving) {
     glass(16,H-50,36,36,18,mint,256);
     text(24,H-49,ink,"A",2);
     card(66,H-50,153,36,light);
-    txt(83,H-41,muted,"Поиск    F12");
-    for (int i = 0; i < N; i++) {
+    txt(83,H-41,muted,"Поиск   Home");
+    for (int i = 0; i < APP_END; i++) {
       if (i >= BUILTIN && !win[i].active)
         continue;
       int u = 229 + 42 * i;
       if (win[i].shown || hit(u - 3, dockY, 42, 64))
         card(u, menuY + 704, 40, 48, light);
       icon(i, u + 5, menuY + 710 - hoverLift[i]);
+      if (extraFor(i)>=0) box(u+5,menuY+748,4,3,mint);
       if (win[i].active)
         box(u + 11, menuY + 748, 20, 3, win[i].shown ? mint : muted);
       if (hit(u - 3, dockY, 42, 64)) {
@@ -1025,6 +1058,7 @@ void draw(int h, int m, int s, int moving) {
     drawShell();
     if (popup == 3)
       networkPanel(0);
+    if (popup == DOCK_ACTIONS) dockMenu(0);
     if (dialog)
       drawDialog();
   }

@@ -17,12 +17,12 @@ from inbox import stage
 
 from storage_test import LIVE, Monitor, desktop, line, verify_word, make_image, fat_check
 
-USB = 'ApertumOS-Native04-USB.img'
+USB = 'ApertumOS-Native05-USB.img'
 MIB = 1 << 20
 WIDE = bytes(range(256))*300
 SAMPLE = bytes(range(256))*8192+b'final partial sector'
 COLORS = {'list': '68aaf3', 'scan': '67d5e8', 'confirm': 'ffcb50',
-          'done': '38d996', 'busy': 'f26879'}
+          'done': '38d996', 'busy': 'f26879', 'format': 'b92945'}
 
 
 def wait(q, state):
@@ -43,14 +43,14 @@ def digest(path):
 
 
 @contextmanager
-def guest(tmp, kind, disk, live=False, extra=None, flash=None):
+def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False):
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF'))
     cmd = ['qemu-system-x86_64', '-machine', 'q35,i8042=off', '-cpu', 'max', '-m', '1536',
            '-vga', 'std', '-display', 'none', '-net', 'none',
            '-drive', f'if=pflash,readonly=on,format=raw,file={ovmf}/OVMF_CODE_4M.fd',
            '-drive', f'if=pflash,snapshot=on,format=raw,file={ovmf}/OVMF_VARS_4M.fd',
            '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
-           '-device', 'usb-mouse,bus=xhci.0']
+           '-device', ('usb-tablet' if tablet else 'usb-mouse')+',bus=xhci.0']
     for key in ('BIOS', 'QDIR'):
         if os.getenv(key):
             cmd += ['-L', os.environ[key]]
@@ -61,7 +61,7 @@ def guest(tmp, kind, disk, live=False, extra=None, flash=None):
         cmd += ['-cdrom', LIVE, '-boot', 'order=d']
     if extra:
         cmd += ['-drive', f'file={extra},format=raw,if=none,id=other',
-                '-device', 'ide-hd,drive=other,bus=ide.0,serial=KEEP']
+                '-device', 'nvme,drive=other,serial=KEEP']
     if flash:
         cmd += ['-drive', f'file={flash},format=raw,if=none,id=flash']
     dev = ('nvme,drive=disk,serial=NVME04' if kind == 'nvme'
@@ -104,6 +104,7 @@ def install(tmp, kind, disk, extra=None):
         wait(q, 'list')
         if extra:
             q.keys('down')
+            q.wait('second disk selected', lambda p: p((302,380)) == (18,101,197))
         q.keys('ret')
         wait(q, 'scan')
         if kind == 'cancel':
@@ -160,7 +161,7 @@ def validate(disk, initial=False, wide=False):
             return raw[off:off+length]
         if initial:
             assert generation == 2 and len(items) == 6
-            assert contents('welcome.txt').startswith(b'ApertumOS Native 04')
+            assert contents('welcome.txt').startswith(b'ApertumOS Native 05')
             return
         assert contents('proof') == b'passed' and items['proof'][0] > 256*MIB
         off, size = items['big']

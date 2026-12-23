@@ -2,14 +2,14 @@ static const BootChoice vmBootChoices[] = {
 #ifdef APERTUM_LIVE
   {'1', BOOT_USB, "Live desktop", "Try ApertumOS without saving changes"},
 #else
-  {'1', BOOT_DRIVE, "Native 04", "Start ApertumOS with automatic video settings"},
+  {'1', BOOT_DRIVE, "Native 05", "Start ApertumOS with automatic video settings"},
 #endif
   {'2', BOOT_DISPLAY, "1024 x 768", "Start ApertumOS at 1024 x 768 if available"},
   {'3', BOOT_DISPLAY, "1280 x 720", "Start ApertumOS at 1280 x 720 if available"},
   {'4', BOOT_SHIELD, "Safe graphics", "Use the firmware framebuffer only"},
   {'5', BOOT_DIAG, "Diagnostics", "Show the current UEFI video mode"},
 #ifdef APERTUM_INSTALLER
-  {'I', BOOT_INSTALL, "Install to SSD", "Check a blank SATA or NVMe disk"},
+  {'I', BOOT_INSTALL, "Install to SSD", "Check or format a SATA or NVMe disk"},
 #endif
 #ifdef APERTUM_SETUP
   {'I', BOOT_INSTALL, "Install", "Install Horizon to an eligible blank IDE drive"},
@@ -51,7 +51,7 @@ static void vmBootMenu(void *table, Fn *bs) {
   copy(mode + length(mode), " x ");
   copy(mode + length(mode), num(H));
   for (;;) {
-    bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 04  /  UEFI BOOT PICKER",
+    bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 05  /  UEFI BOOT PICKER",
                status, seconds, full);
     full = 0;
     if (cursor.visible) pointerFrame();
@@ -106,7 +106,7 @@ static void vmBootMenu(void *table, Fn *bs) {
   }
 done:
   bs[14](timer);
-  bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 04  /  UEFI BOOT PICKER",
+  bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 05  /  UEFI BOOT PICKER",
              safeBoot ? "Starting ApertumOS in safe graphics mode" : "Starting ApertumOS...",
              0, 0);
   displayValid = 0;

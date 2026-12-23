@@ -74,6 +74,11 @@ int main(void) {
   corruptRead=ESP_START+SSD_DATA+3;
   assert(!ssdFormat(d,100) && !dword(front+512));
   corruptRead=~0ULL;
+  memset(front,0x55,sizeof front);
+  memset(tail,0x55,sizeof tail);
+  assert(ssdClearLayout(d));
+  assert(!front[0] && !front[sizeof front-1] && !tail[sizeof tail-1]);
+  assert(tail[0]==0x55);
   assert(ssdFormat(d,200));
   assert(dword(front+458)==0xffffffff && !memcmp(front+512,"EFI PART",8));
   assert(!memcmp(address(ESP_START+SSD_DATA+3,SSD_CODE),payload,SSD_BYTES));

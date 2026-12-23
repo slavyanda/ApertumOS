@@ -226,6 +226,7 @@ static void kernel() {
       dirty |= pointerScroll(sample.wheel);
     }
     if (xPoll(psButtons | viButtons)) commit = dirty = 1;
+    if (repeatDelete()) commit = dirty = 1;
 #ifdef APERTUM_INSTALLER
     dirty |= ssdTick();
 #endif

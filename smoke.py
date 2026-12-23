@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as d:
   time.sleep(.65)
  try:
   time.sleep(8)
-  for tag,keys in [('home',[]),('menu',['f12']),('search',['a','f','q']),('toggle',['f7']),('tasks',['ret','f3','f8']),('confirm',['delete']),('cancel',['esc']),('closed',['delete','ret']),('empty',['delete','ret']),('english',['esc','f12','c','a','l']),('calc',['ret'])]:
+  for tag,keys in [('home',[]),('menu',['home']),('search',['a','f','q']),('toggle',['f7']),('tasks',['ret','f3','f8']),('confirm',['delete']),('cancel',['esc']),('closed',['delete','ret']),('empty',['delete','ret']),('english',['esc','home','c','a','l']),('calc',['ret'])]:
    for k in keys:send('sendkey '+k)
    send('screendump '+d+'/screen.ppm')
    im=Image.open(d+'/screen.ppm')

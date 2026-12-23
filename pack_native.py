@@ -1,4 +1,4 @@
-"""Pack Native 04. Create the Disk edition only through the unpacked installer."""
+"""Pack Native 05. Create the Disk edition only through the unpacked installer."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir
@@ -18,24 +18,35 @@ def package(out):
     if not __debug__:
         raise RuntimeError('Test assertions must be enabled')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    notice = f"""ApertumOS Native 04. Тестовая сборка для x86-64 с UEFI и GOP.
+    notice = f"""ApertumOS Native 05. Тестовая сборка для x86-64 с UEFI и GOP.
 После загрузки ядро работает без служб прошивки. Проверено в QEMU с OVMF.
 На физическом ПК эта версия пока не испытывалась. Secure Boot выключен.
 Для USB используйте прямые порты xHCI. Для первого запуска выделите 1536 МиБ ОЗУ.
 
 В Live файлы хранятся в памяти до выключения. Для установки выберите I
-при загрузке или введите install в терминале F4. Для установки нужен
-отдельный полностью нулевой диск SATA AHCI или NVMe от 128 МиБ с логическим
-сектором 512 байт. Сверьте серийный номер, нажмите Enter. После проверки
-введите INSTALL и подтвердите клавишей Enter. Будет размечен весь диск.
+при загрузке или введите install в терминале F4. Нужен отдельный диск
+SATA AHCI или NVMe от 128 МиБ с логическим сектором 512 байт.
+ВНИМАНИЕ! Установка займёт весь выбранный диск. Заранее сохраните данные
+и отключите лишние диски. Сверьте тип, размер и серийный номер устройства.
+Enter проверяет диск без записи. Если все секторы нулевые, введите INSTALL
+и нажмите Enter. Если есть данные, нажмите F только для их удаления.
+Быстрое форматирование удаляет все разделы и файлы и сразу устанавливает ОС.
+Для подтверждения наберите FORMAT, пробел и показанный номер диска,
+затем нажмите Enter. До подтверждения Esc отменяет операцию. Быстрое
+форматирование не гарантирует безвозвратного стирания данных.
 После сообщения об успехе выключите машину, отключите установочный носитель
 и загрузите SSD через UEFI. Система использует один том Apertum.
 В терминале F4 доступны disks, volume, stat, verify, usb и shutdown.
 
+Home открывает поиск файлов и приложений. F7 переключает язык.
+Для выделения нескольких строк в Файлах проведите по ним с зажатой ЛКМ.
+ПКМ по значку внизу открывает меню окон. Кнопки в заголовке переключают
+программы. Ctrl+Delete удаляет слово справа, при удержании ускоряется.
+
 Исходный код
 https://github.com/slavyanda/ApertumOS/tree/{commit}
 Сборка, оборудование, тесты и ограничения
-https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-04.md
+https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-05.md
 """
     efi = Path('BOOTX64.EFI').read_bytes()
     checks = []
@@ -51,7 +62,7 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-04.md
             raw = source.read_bytes()
             if kind != 'Disk' and (not efi or raw.count(efi) != 1):
                 raise ValueError(f'{source} does not match BOOTX64.EFI')
-            stem = 'ApertumOS-Native04-' + kind
+            stem = 'ApertumOS-Native05-' + kind
             name = stem + ('.img' if kind == 'Disk' else source.suffix)
             dest = stage / (stem + '.zip')
             entries = {name: raw, 'README.txt': (notice + '\n' + usage + '\n').encode('utf-8-sig'),

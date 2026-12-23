@@ -1,4 +1,4 @@
-// Bare-metal formatter for a preflighted zero-filled device. Write the
+// Bare-metal formatter for a checked or explicitly reformatted device. Write the
 // bootloader and data volume first. Publish partition tables only at the end.
 extern const B payload[];
 enum { SSD_FAT=1024, SSD_DATA=32+2*SSD_FAT, SSD_CODE=(SSD_BYTES+511)/512 };
@@ -82,7 +82,7 @@ static int ssdEsp(Drive *d,U serial) {
 static int ssdData(Drive *d,B *guid) {
   static Index initial;
   static A4Range map[COUNT];
-  B welcome[512]="ApertumOS Native 04 / AFS4\n\nF2  Files     F3  Editor     F4  Terminal\n"
+  B welcome[512]="ApertumOS Native 05 / AFS4\n\nF2  Files     F3  Editor     F4  Terminal\n"
     "F5  Settings  F7  RU / EN   F10 Lock\n\n"
     "Use volume to see disk space. Use usb ls to browse a FAT32 drive.";
   A4Super super={"APERTUM-VOLUME44",A4_BASE,d->sectors-33,4,512,A4_META,
@@ -115,6 +115,18 @@ static void ssdPart(B *entry,const B *kind,L seed,L first,L last,char *name) {
   ssd64(entry+32,first);
   ssd64(entry+40,last);
   for (U i=0;name[i];i++) entry[56+i*2]=name[i];
+}
+// Quick format clears the boot and reserved areas including both inboxes.
+// The file pool remains unallocated. This is not a secure erase.
+static int ssdClearLayout(Drive *d) {
+  static B zeros[1024*512];
+  if (d->sectors<SSD_MIN || d->sectors>(1ULL<<48)) return 0;
+  if (!ssdWrite(d,d->sectors-33,33,zeros)) return 0;
+  for (U at=0;at<A4_START;at+=1024) {
+    U count=A4_START-at<1024 ? A4_START-at : 1024;
+    if (!ssdWrite(d,at,count,zeros)) return 0;
+  }
+  return 1;
 }
 static int ssdFormat(Drive *d,L seed) {
   if (d->sectors<SSD_MIN || d->sectors>(1ULL<<48)) return 0;

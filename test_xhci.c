@@ -93,14 +93,18 @@ static void keyboard(void) {
   assert(xKeyboard(&k, shiftA));
   assert(!xKeyboard(&k, shiftA) && !xKeyboard(&k, rollover));
   assert(length == 2 && logKeys[0] == 42 && logKeys[1] == 30);
-  assert(xKeyboard(&k, (B[8]){32,0,4})); // right Shift still held
+  assert(!xKeyboard(&k, (B[8]){32,0,4}) && k.keys[0] == 32); // right Shift still held
   assert(length == 2);
   assert(xKeyboard(&k, (B[8]){1,0,6}));
   assert(length == 6 && logKeys[2] == (30|128) && logKeys[3] == 29 &&
          logKeys[4] == (42|128) && logKeys[5] == 46);
   xRelease(&k);
   assert(length == 8 && logKeys[6] == (46|128) && logKeys[7] == (29|128));
-  assert(xScan(61) == 62 && xScan(82) == 72 && !xScan(255));
+  assert(!xKeyboard(&k, (B[8]){1}) && logKeys[8]==29);
+  assert(xKeyboard(&k, (B[8]){1,0,76}) && logKeys[9]==83);
+  assert(!xKeyboard(&k, (B[8]){0}) && length==12 &&
+         logKeys[10]==(83|128) && logKeys[11]==(29|128));
+  assert(xScan(74)==71 && xScan(61) == 62 && xScan(82) == 72 && !xScan(255));
 }
 
 static void completions(void) {

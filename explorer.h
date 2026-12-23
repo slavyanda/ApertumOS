@@ -1,18 +1,35 @@
 static int form, formIndex;
 static char typed[256];
 static int nameRu, namePos;
+static void activateEntry(void);
+#include "file_selection.h"
+static int batch[8], batchCount;
 static void prompt(int action) {
   notice = "";
   if (trashView ? action != 4 : (cwd == APPS || (action == 1 && cwd == INBOX)))
     return;
   if (action != 1 && !items)
     return;
+  batchCount=0;
+  if (action>=3 && fileCount()>1) {
+    for (int row=fileFirst();row<=fileLast() && row<items;row++) {
+      int id=focusList[row];
+      if (id<=0 || id>=INBOX || nodes[id].type==APP || batchCount==8) {
+        notice="Исключите системные записи из выделения";
+        return;
+      }
+      batch[batchCount++]=id;
+    }
+  }
   formIndex = action == 1 ? -1 : focusList[selection];
   if (action != 1 && (formIndex <= 0 || formIndex >= INBOX))
     return;
   form = action;
   typed[0] = 0;
-  if (action != 1)
+  if (batchCount>1) {
+    copy(typed,"Выбрано элементов  ");
+    copy(typed+length(typed),num(batchCount));
+  } else if (action != 1)
     copy(typed, nodes[formIndex].name);
   namePos = length(typed);
 }
@@ -32,7 +49,14 @@ static void formKey(int k, char c) {
   }
   if (k != 28)
     return;
-  if (form == 1) {
+  if (form>=3 && batchCount>1) {
+    for (int i=0;i<batchCount;i++) {
+      int entry=batch[i];
+      if (form==4) purge(entry);
+      else if (nodes[entry].parent==(U)cwd) recycle(entry);
+    }
+    notice=form==4 ? "Удалено навсегда" : "Перемещено в корзину";
+  } else if (form == 1) {
     if (create(cwd, typed, DIR) < 0) {
       notice = "Проверьте имя и свободное место";
       return;
@@ -88,6 +112,14 @@ static void activateEntry() {
     return;
   int i = focusList[selection];
   notice = "";
+  if (trashView && fileCount()>1) {
+    int ok=1;
+    for (int row=fileFirst();row<=fileLast() && row<items;row++)
+      if (!restore(focusList[row])) ok=0;
+    notice=ok ? "Восстановлено" : "Часть элементов осталась в корзине";
+    listDir();
+    return;
+  }
   if (trashView) {
     notice = restore(i) ? "Восстановлено"
                         : "Имя занято или родительская папка в корзине";
@@ -216,13 +248,7 @@ static void fileClick(int x, int y) {
   else if (hit(x + 500, y, 70, 34))
     fileKey(81, 0);
   else
-    for (int i = 0; i < 8 && page * 8 + i < items; i++)
-      if (hit(x, y + 52 + i * 36, 570, 34)) {
-        selection = page * 8 + i;
-        if (!trashView)
-          activateEntry();
-        return;
-      }
+    filePress(x,y);
 }
 static void explorer(int x, int y) {
   if (form == 5) {
@@ -309,7 +335,7 @@ static void explorer(int x, int y) {
   button(x + 74, y, 84, trashView ? "Вернуть" : "+ Файл", 1);
   button(x + 160, y, 88, trashView ? "Удалить" : "+ Папка", 0);
   button(x + 256, y, 96, trashView ? "Назад" : "Корзина", trashView);
-  txt(x + 362, y + 8, mint,
+  if (fileCount()==1) txt(x + 362, y + 8, mint,
       trashView     ? num(items)
       : cwd == ROOT ? "/"
                     : clipName(nodes[cwd].name, 6));
@@ -320,27 +346,29 @@ static void explorer(int x, int y) {
   for (int i = 0; i < 8 && page * 8 + i < items; i++) {
     int row = page * 8 + i, j = focusList[row], v = y + 52 + i * 36;
     Node *t = nodes + j;
-    if(row==selection || hit(x,v,570,34)) card(x,v,570,34,row==selection?mint:light);
+    int marked=row>=fileFirst() && row<=fileLast();
+    if(marked || hit(x,v,570,34)) card(x,v,570,34,marked?mint:light);
     if(t->type==DIR){card(x+10,v+9,12,8,0xf2a524);card(x+10,v+12,24,15,0xffcb50);}else card(x+13,v+7,17,21,0x68aaf3);
-    txt(x+46,v+8,row==selection?ink:white,clipName(t->name,38));
+    txt(x+46,v+8,marked?ink:white,clipName(t->name,38));
 #ifdef APERTUM_AFS4
     if (t->type == A4_STREAM) {
       L size=a4Now[j].bytes;
       int shift=size < (1ULL<<20) ? 10 : size < (1ULL<<30) ? 20 : 30;
-      txt(x+416,v+8,row==selection?ink:white,decimal64(size>>shift));
-      txt(x+506,v+8,row==selection?ink:white,shift==10?"KiB":shift==20?"MiB":"GiB");
+      txt(x+416,v+8,marked?ink:white,decimal64(size>>shift));
+      txt(x+506,v+8,marked?ink:white,shift==10?"KiB":shift==20?"MiB":"GiB");
       continue;
     }
 #endif
-    txt(x + 416, v + 8, row == selection ? ink : white,
+    txt(x + 416, v + 8, marked ? ink : white,
         t->type == DIR   ? "Папка"
         : t->type == PKG ? "Пакет"
         : t->type == BIN ? "Байты"
         : t->type == APP ? "A1"
                          : "Текст");
     if (t->type != DIR)
-      txt(x + 506, v + 8, row == selection ? ink : white, num(t->size));
+      txt(x + 506, v + 8, marked ? ink : white, num(t->size));
   }
+  drawFileRange(x,y);
 }
 
 static char *places[]={"Главная","Документы","Загрузки","Изображения","Проекты","Программы","Корзина"};

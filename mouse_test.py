@@ -16,6 +16,8 @@ from PIL import Image
 
 
 class Monitor:
+    key_delay = .19
+
     def __init__(self, sock, directory):
         self.socket = sock
         self.stream = sock.makefile('rb')
@@ -89,7 +91,7 @@ class Monitor:
             if name == ' ':
                 name = 'spc'
             self.hmp(f'sendkey {name} 65')
-            time.sleep(.19)
+            time.sleep(self.key_delay)
 
     def click(self, button='left'):
         self.button(button, True)
@@ -259,7 +261,7 @@ def run(device):
         if device == 'xhci-ide':
             cmd += ['-cpu', 'max', '-drive', 'file=reference.raw,format=raw,if=ide,index=0,snapshot=on']
         elif device == 'xhci-usb':
-            cmd += ['-drive', 'file=ApertumOS-Native04-USB.img,format=raw,if=none,snapshot=on,id=usb',
+            cmd += ['-drive', 'file=ApertumOS-Native05-USB.img,format=raw,if=none,snapshot=on,id=usb',
                     '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0']
         else:
             cmd += ['-cdrom', 'ApertumOS-0.7.7.1-Live-x86_64.iso']

@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as d:
   time.sleep(.36)
  try:
   time.sleep(8)
-  for tag,keys in [('searchfile',['f12','f7','w','e','l']),('opened',['ret']),('snap',['meta_l-left','f5','meta_l-right','d']),('desk',['ctrl-alt-right','f6']),('returned',['ctrl-alt-left']),('first',['f10']+list('testpass')+['ret']),('locked',list('testpass')+['ret']),('wrong',list('badpassx')+['ret']),('unlocked',list('testpass')+['ret'])]:
+  for tag,keys in [('searchfile',['home','f7','w','e','l']),('opened',['ret']),('snap',['meta_l-left','f5','meta_l-right','d']),('desk',['ctrl-alt-right','f6']),('returned',['ctrl-alt-left']),('first',['f10']+list('testpass')+['ret']),('locked',list('testpass')+['ret']),('wrong',list('badpassx')+['ret']),('unlocked',list('testpass')+['ret'])]:
    for k in keys:send('sendkey '+k)
    time.sleep(2 if tag in ('first','locked','wrong','unlocked') else .5)
    send('screendump '+d+'/screen.ppm')

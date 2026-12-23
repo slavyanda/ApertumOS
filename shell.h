@@ -78,11 +78,14 @@ static void settings(int x,int y) {
   text(u,v,white,categories[settingsPage],2);
   if(settingsPage==0){
     settingRow(u,v+48,"Об устройстве","Apertum OS  /  x86-64",-1);
-    settingRow(u,v+114,"Экран","Разрешение при запуске UEFI",-1);
-    txt(txt(u+12,v+146,white,num(W)),v+146,white," x ");
-    txt(u+60,v+146,white,num(H));
-    settingRow(u,v+180,"Память при запуске","        МиБ",-1);
-    txt(u+12,v+212,white,num(ram/256));
+    settingRow(u,v+114,"Экран","",-1);
+    int end=txt(u+12,v+144,muted,num(W));
+    end=txt(end,v+144,muted," x ");
+    end=txt(end,v+144,muted,num(H));
+    txt(end,v+144,muted,"   /   При запуске UEFI");
+    settingRow(u,v+180,"Память при запуске","",-1);
+    end=txt(u+12,v+210,muted,num(ram/256));
+    txt(end,v+210,muted," МиБ");
   }
   if(settingsPage==1){
     txt(u,v+40,muted,"Цвет окон");
@@ -117,7 +120,11 @@ static void settingsClick(int x,int y) {
   int u=x+164,v=y+4;
   if(settingsPage==1){
     for(int i=0;i<3;i++)if(hit(u+138*i,v+64,132,34)){autoTheme=0;setPalette(i);}
-    if(hit(u,v+108,414,58))autoTheme^=1;
+    if(hit(u,v+108,414,58)) {
+      if (!autoTheme) manualPalette=palette;
+      autoTheme^=1;
+      if (!autoTheme) setPalette(manualPalette);
+    }
     for(int i=0;i<5;i++)if(hit(u+(i%3)*138,v+202+(i/3)*40,132,34))setWall(i);
     if(hit(u,v+292,200,34))still^=1;
     if(hit(u+208,v+292,204,34))solid^=1;

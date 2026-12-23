@@ -3,6 +3,7 @@ int dialog, selected, waiting;
 static void closeApp(int a) {
   if (a < 0 || a >= N)
     return;
+  if (a>=APP_END) { releaseCopy(a); return; }
   if (a >= BUILTIN) {
     memset(proc + a, 0, sizeof(Process));
     title[a] = "A1";
@@ -14,6 +15,7 @@ static void closeApp(int a) {
   if (a == PAINT)
     drawing = 0;
   if (a == FILES) {
+    clearRange();
     form = 0;
     pkgView = -1;
   }
@@ -32,6 +34,7 @@ static void closeApp(int a) {
     indexh = -1;
     logline("Apertum shell 0.7.8   |   help   |   usb");
   }
+  releaseCopy(a);
 }
 void modal(int mode) {
   dialog = mode;
@@ -47,7 +50,7 @@ void modal(int mode) {
     selected = front();
 }
 void endSession() {
-  for (int i = 0; i < N; i++)
+  for (int i = N-1; i >= 0; i--)
     closeApp(i);
   memset(canvas, 0, PIXELS);
   undoReady = dirtyArt = 0;
@@ -138,7 +141,7 @@ void dialogClick() {
     int row = 0;
     for (int i = 0; i < N; i++)
       if (win[i].active) {
-        if (hit(midX + 195, midY + 244 + row * 22, 634, 22)) {
+        if (hit(midX + 195, midY + 244 + row * 19, 634, 19)) {
           selected = i;
           handleDialog(mx >= midX + 702 ? 83 : 28);
           return;
@@ -179,24 +182,24 @@ void drawDialog() {
     txt(midX + 610, midY + 220, muted, "Время");
     for (int i = 0; i < N; i++)
       if (win[i].active) {
-        int y = 244 + 22 * count++, seconds = uptime - started[i];
+        int y = 244 + 19 * count++, seconds = uptime - started[i];
         char stamp[] = "00:00:00";
         time2(stamp, seconds / 3600 % 100);
         time2(stamp + 3, seconds / 60 % 60);
         time2(stamp + 6, seconds % 60);
         U fg = i == selected ? ink : white;
-        card(midX + 195, midY + y, 498, 21, i == selected ? mint : light);
+        card(midX + 195, midY + y, 498, 18, i == selected ? mint : light);
         txt(midX + 204, midY + y + 1, fg, title[i]);
-        txt(midX + 422, midY + y + 1, fg, i < BUILTIN ? "-" : num(proc[i].pid));
+        txt(midX + 422, midY + y + 1, fg, i < BUILTIN || i>=APP_END ? "-" : num(proc[i].pid));
         txt(midX + 494, midY + y + 1, fg,
-            i >= BUILTIN && proc[i].halted                ? "Ошибка"
+            i >= BUILTIN && i<APP_END && proc[i].halted                ? "Ошибка"
             : owner[i]!=desk ? (owner[i]==0?"Стол 1":owner[i]==1?"Стол 2":"Стол 3")
             : !win[i].shown                               ? "Свёрнуто"
-            : i >= BUILTIN && proc[i].wake > runtimeClock ? "Ожидание"
+            : i >= BUILTIN && i<APP_END && proc[i].wake > runtimeClock ? "Ожидание"
             : front() == i                                ? "В фокусе"
                                                           : "На экране");
         txt(midX + 610, midY + y + 1, fg, stamp);
-        card(midX + 702, midY + y, 126, 21, light);
+        card(midX + 702, midY + y, 126, 18, light);
         txt(midX + 714, midY + y + 1, white, "Завершить");
       }
     if (!count) txt(midX + 195, midY + 295, white, "Нет открытых окон");

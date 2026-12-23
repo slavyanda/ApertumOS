@@ -1,23 +1,29 @@
-void window(int a) {
-  Window t = win[a];
+void window(int id) {
+  int a=appFor(id);
+  if (id>=APP_END) {
+    exchangeView(id);
+    if (a==FILES) refreshFolder();
+  }
+  Window t = win[id];
   int x = t.full ? 0 : t.x, y = t.full ? 40 : t.y, w = t.full ? W : t.w,
       h = t.full ? workHeight : t.h;
-  if (!still && !t.full && drag != a && sizing != a)
+  if (!still && !t.full && drag != id && sizing != id)
     y += t.lift * t.lift / 10;
-  surface(x, y, w, h, panel, a == front());
-  glass(x + 2, y + 2, w - 4, 44, 16, a == front() ? light : ink,
+  surface(x, y, w, h, panel, id == front());
+  glass(x + 2, y + 2, w - 4, 44, 16, id == front() ? light : ink,
         solid ? 256 : 198);
   if (!t.full)
     for (int j = 0; j < 3; j++)
       for (int i = 0; i <= j; i++)
         box(x + w - 10 - 4 * i, y + h - 10 - 4 * (j - i), 2, 2,
             hit(x + w - 22, y + h - 22, 22, 22) ? mint : muted);
-  if(a==front()) {
+  if(id==front()) {
     glass(x+2,y+2,min(190,w-130),42,10,mint,48);
     box(x+12,y+43,min(166,w-150),2,mint);
   }
   icon(a, x + 8, y + 6);
-  txt(x + 56, y + 14, white, title[a]);
+  txt(x + 56, y + 14, white, clipName(title[a],15));
+  titleStrip(x,y,w,0);
   for (int j = 0; j < 3; j++) {
     int u = x + w - 126 + 42 * j;
     int hover = hit(u, y, 42, 46);
@@ -49,7 +55,7 @@ void window(int a) {
   if (a == PAINT)
     paint(x, y, 0);
   if (a == VIEW)
-    viewer(x, y, 0);
+    viewer(x, y, 0, w, h);
   if (a == GAMES)
     games(x, y, 0);
   if (a == BROWSER)
@@ -60,7 +66,7 @@ void window(int a) {
     if (details) {
       char *keys[]={"Версия","Архитектура","Свободно при старте","Экран"};
       for(int i=0;i<4;i++) txt(x,y+109+37*i,muted,keys[i]);
-      txt(x+248,y+109,white,"Horizon 0.7.4 Preview");
+      txt(x+248,y+109,white,"Native 05");
       txt(x+248,y+146,white,"x86-64");
       txt(txt(x+248,y+183,white,num(ram/256)),y+183,white," МиБ");
       int pw=txt(x+248,y+220,white,num(W));
@@ -126,6 +132,7 @@ void window(int a) {
     button(x + 160, y + 130, 145, "Сброс", 0);
     txt(x, y + 204, muted, "Секундомер работает и в свёрнутом окне.");
   }
+  if (id>=APP_END) exchangeView(id);
 }
 // The software cursor lives only in VRAM. Both RAM surfaces stay clean.
 static void pointerFrame(void) {

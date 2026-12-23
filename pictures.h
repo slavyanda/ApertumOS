@@ -261,9 +261,7 @@ static void paint(int x, int y, int click) {
       num(radius * 2 + 1));
   txt(x + 330, y + 311, muted, "464 x 248");
 }
-static void viewer(int x, int y, int click) {
-  int width = win[VIEW].full ? W : win[VIEW].w,
-      height = win[VIEW].full ? workHeight : win[VIEW].h;
+static void viewer(int x, int y, int click, int width, int height) {
   int vw = width - 74, vh = height - 164;
   int ox = x - (width - 640) / 2, oy = y - (height - 420) / 2;
   Bitmap b;

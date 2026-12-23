@@ -136,7 +136,10 @@ static int xKeyIn(const B *report, U end, B usage) {
   return 0;
 }
 
+// Deliver releases and modifier changes even when no redraw is needed.
+// Only a new key press can edit data or change the visible desktop.
 static int xKeyboard(XDevice *d, const B *report) {
+  int redraw=0;
   static const B modifiers[] = {29,42,56,91};
   for (int i = 2; i < 8; ++i)
     if (report[i] && report[i] <= 3) return 0; // rollover: retain state
@@ -153,10 +156,13 @@ static int xKeyboard(XDevice *d, const B *report) {
   }
   for (U i = 2; i < 8; ++i) {
     int code = xScan(report[i]);
-    if (code && !xKeyIn(old, 8, report[i]) && !xKeyIn(report, i, report[i])) key(code);
+    if (code && !xKeyIn(old, 8, report[i]) && !xKeyIn(report, i, report[i])) {
+      key(code);
+      redraw=1;
+    }
   }
   memcpy(old, report, 8);
-  return 1;
+  return redraw;
 }
 
 static int xButtons(void) {

@@ -6,9 +6,17 @@ static void pointerAt(int x, int y, int buttons) {
   int b = buttons & 1, click = b && !(held & 1);
   int right = (buttons & 2) && !(held & 2);
   held = buttons;
+#ifdef APERTUM_VM
+  if (click || right) deleting=0;
+#endif
 #ifdef APERTUM_INSTALLER
   if (ssdStage) { if (click) ssdClick(); return; }
 #endif
+  if (filePressed) {
+    if (dialog || right) clearRange();
+    else fileMotion(b);
+    return;
+  }
   if (drawing) {
     if (!lock && !dialog && !menu && !popup && front() == PAINT) {
       stroke();
@@ -25,6 +33,15 @@ static void pointerAt(int x, int y, int buttons) {
     if (lock)
       return;
   }
+  if (right && !dialog && !b) {
+    popup=0;
+    for (int i=0;i<APP_END;i++)
+      if ((i<BUILTIN || win[i].active) && hit(226+i*DOCK_CELL,dockY,DOCK_CELL,64)) {
+        dockContext(i);
+        return;
+      }
+  }
+  if (!dialog && click && popup==DOCK_ACTIONS) { dockMenu(1); return; }
   if (right && !dialog && !b && my >= 40 && my < dockY) {
     for (int i = 0; i < N; i++) {
       Window t = win[i];
@@ -93,7 +110,7 @@ static void pointerAt(int x, int y, int buttons) {
     toggleMenu();
     return;
   }
-  for (int i = 0; i < N; i++)
+  for (int i = 0; i < APP_END; i++)
     if ((i < BUILTIN || win[i].active) &&
         hit(226 + DOCK_CELL * i, dockY, DOCK_CELL, 64)) {
       menu = 0;
@@ -114,6 +131,8 @@ static void pointerAt(int x, int y, int buttons) {
         h = t->full ? workHeight : t->h;
     if (!hit(u, v, w, h))
       continue;
+    a=promote(a);
+    t=win+a;
     int focused=front()==a;
     openapp(a);
     // Title bar actions work on the first click even behind another window.
@@ -125,6 +144,7 @@ static void pointerAt(int x, int y, int buttons) {
       return;
     }
     if (my < v + 46) {
+      if (titleStrip(u,v,w,1)) return;
       if (mx >= u + w - 42)
         closeApp(a);
       else if (mx >= u + w - 84)
@@ -161,7 +181,7 @@ static void pointerAt(int x, int y, int buttons) {
     if (a == PAINT)
       paint(u, v, 1);
     if (a == VIEW)
-      viewer(u, v, 1);
+      viewer(u, v, 1, w, h);
     if (a == GAMES)
       games(u, v, 1);
     if (a == HOME) {
@@ -201,7 +221,7 @@ static int pointerScroll(int rows) {
 #endif
   if (!rows || held || lock || dialog || menu || popup)
     return 0;
-  int a = front();
+  int a = promote(front());
   if (a < 0)
     return 0;
   Window t = win[a];

@@ -1,9 +1,10 @@
 enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED, END_TASK };
-enum { TASK_ROW = 21 };
+enum { TASK_ROW = 18 };
 int dialog, selected, waiting;
 static void closeApp(int a) {
   if (a < 0 || a >= N)
     return;
+  if (a>=APP_END) { releaseCopy(a); return; }
   if (a >= BUILTIN) {
     memset(proc + a, 0, sizeof(Process));
     title[a] = "A1";
@@ -17,6 +18,7 @@ static void closeApp(int a) {
   if (a == BROWSER)
     browserClose();
   if (a == FILES) {
+    clearRange();
     form = 0;
     pkgView = -1;
   }
@@ -33,8 +35,9 @@ static void closeApp(int a) {
     memset(draft,0,sizeof draft);
     scrollRows = draftPos = cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell Native 04   |   help");
+    logline("Apertum shell Native 05   |   help");
   }
+  releaseCopy(a);
 }
 void modal(int mode) {
   dialog = mode;
@@ -50,7 +53,7 @@ void modal(int mode) {
     selected = front();
 }
 void endSession() {
-  for (int i = 0; i < N; i++)
+  for (int i = N-1; i >= 0; i--)
     closeApp(i);
   memset(canvas, 0, PIXELS);
   undoReady = dirtyArt = 0;
@@ -190,12 +193,12 @@ void drawDialog() {
         U fg = i == selected ? ink : white;
         card(midX + 195, midY + y, 498, TASK_ROW - 1, i == selected ? mint : light);
         txt(midX + 204, midY + y + 1, fg, title[i]);
-        txt(midX + 422, midY + y + 1, fg, i < BUILTIN ? "-" : num(proc[i].pid));
+        txt(midX + 422, midY + y + 1, fg, i < BUILTIN || i>=APP_END ? "-" : num(proc[i].pid));
         txt(midX + 494, midY + y + 1, fg,
-            i >= BUILTIN && proc[i].halted                ? "Ошибка"
+            i >= BUILTIN && i<APP_END && proc[i].halted                ? "Ошибка"
             : owner[i]!=desk ? (owner[i]==0?"Стол 1":owner[i]==1?"Стол 2":"Стол 3")
             : !win[i].shown                               ? "Свёрнуто"
-            : i >= BUILTIN && proc[i].wake > runtimeClock ? "Ожидание"
+            : i >= BUILTIN && i<APP_END && proc[i].wake > runtimeClock ? "Ожидание"
             : front() == i                                ? "В фокусе"
                                                           : "На экране");
         txt(midX + 610, midY + y + 1, fg, stamp);

@@ -96,7 +96,13 @@ static void erase(int i) {
   memset(files[i], 0, CAP);
   changed[i] = 0;
 }
+#ifdef APERTUM_DESKTOP
+static void clearRange(void);
+#endif
 static void listDir() {
+#ifdef APERTUM_DESKTOP
+  clearRange();
+#endif
   items = 0;
   for (int i = 0; i < COUNT; i++)
     if (nodes[i].type &&
@@ -223,7 +229,11 @@ static int syncVolume() {
   if (!mounted)
     return 0;
   fs.theme = theme;
+#ifdef APERTUM_DESKTOP
+  fs.palette = autoTheme ? manualPalette : palette;
+#else
   fs.palette = palette;
+#endif
   fs.background = background;
   fs.solid = solid;
   fs.still = still;

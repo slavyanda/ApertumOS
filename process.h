@@ -214,7 +214,7 @@ static int removePkg(int j) {
 #endif
     return 0;
   }
-  for (int a = BUILTIN; a < N; a++)
+  for (int a = BUILTIN; a < APP_END; a++)
     if (win[a].active && eq(((Package *)proc[a].code)->id, old.name))
       closeApp(a);
   erase(j);
@@ -224,7 +224,7 @@ static int removePkg(int j) {
 static int spawn(int j) {
   if (!okPkg(j) || nodes[j].type != APP)
     return 0;
-  for (int a = BUILTIN; a < N; a++)
+  for (int a = BUILTIN; a < APP_END; a++)
     if (!win[a].active) {
       Process *p = proc + a;
       memset(p, 0, sizeof *p);
@@ -256,7 +256,7 @@ static void unsignedStr(char *s, U n) {
 static L runtimeClock;
 static int schedule() {
   int dirty = 0;
-  for (int a = BUILTIN; a < N; a++) {
+  for (int a = BUILTIN; a < APP_END; a++) {
     Process *p = proc + a;
     if (!win[a].active || p->halted || p->wake > runtimeClock)
       continue;
@@ -414,7 +414,7 @@ static int inboxItem(char *name) {
   return idByName(INBOX, fn);
 }
 static void ps() {
-  for (int a = BUILTIN; a < N; a++)
+  for (int a = BUILTIN; a < APP_END; a++)
     if (win[a].active) {
       Process *p = proc + a;
       char row[61];
@@ -492,7 +492,7 @@ static void shell(char *line) {
     return;
   }
   if (eq(cmd, "kill") || eq(cmd, "nice")) {
-    for (int j = BUILTIN; j < N; j++)
+    for (int j = BUILTIN; j < APP_END; j++)
       if (win[j].active && proc[j].pid == decimal(a)) {
         if (eq(cmd, "kill"))
           closeApp(j);

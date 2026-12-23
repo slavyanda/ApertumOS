@@ -81,7 +81,7 @@ static void launchId(int id) {
 }
 static void launcherKey(int k,char c) {
   int n=results(launchList);
-  if(k==1||k==88){menu=0;return;}
+  if(k==1){menu=0;return;}
   if(k==65){english^=1;return;}
   if(k==28){if(n)launchId(launchList[choice]);return;}
   if(k==72||k==80||k==15||k==75||k==77){
@@ -89,9 +89,9 @@ static void launcherKey(int k,char c) {
     if(n)choice=(choice+d+3*n)%n;
     return;
   }
-  if(!queryPos && k>=2 && k<=11){openapp(k-2);return;}
+  if(!*query && k>=2 && k<=11){openapp(k-2);return;}
   if(c>='A'&&c<='Z')c+='a'-'A';
-  if(k==14||c){edit(query,&queryPos,sizeof query,k,c,!english);choice=0;}
+  if(k==14||k==83||k==79||c){edit(query,&queryPos,sizeof query,k,c,!english);choice=0;}
 }
 static void launcher(int click){
   int x=12,y=H-658,n=results(launchList),base=choice/12*12;
@@ -99,8 +99,11 @@ static void launcher(int click){
   if(!click){
     surface(x,y,444,580,ink,1);
     card(x+18,y+18,322,40,panel);
-    int end=txt(x+31,y+29,queryPos?white:muted,queryPos?query:"Программы, файлы, действия");
-    if(queryPos){box(end+2,y+29,2,18,mint); txt(x+318,y+29,white,"x");}
+    int start=tailStart(query,queryPos,29), col=0;
+    for(int p=start;p<queryPos;p=step(query,p)) col++;
+    txt(x+31,y+29,*query?white:muted,*query?clipName(query+start,30):"Программы, файлы, действия");
+    box(x+30+9*col,y+29,2,18,mint);
+    if(*query) txt(x+318,y+29,white,"x");
     button(x+350,y+21,76,english?"EN F7":"RU F7",0);
     txt(x+24,y+75,white,n?(*query?"Результаты":"Приложения"):"Ничего не найдено");
     if(n>12)button(x+278,y+67,148,"Далее",0);

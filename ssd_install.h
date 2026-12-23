@@ -1,9 +1,19 @@
 #include "ssd_format.h"
-enum { SSD_LIST=1, SSD_SCAN, SSD_CONFIRM, SSD_WRITE, SSD_DONE, SSD_BUSY, SSD_ERROR };
+enum { SSD_LIST=1, SSD_SCAN, SSD_CONFIRM, SSD_WRITE, SSD_DONE, SSD_BUSY, SSD_ERROR, SSD_FORMAT };
 static int ssdRequested, ssdStage, ssdCount, ssdChoice, ssdPercent;
 static Drive *ssdTargets[DRIVE_LIMIT], ssdOriginal;
 static L ssdRead;
-static char ssdAnswer[8];
+static char ssdAnswer[16], ssdExpected[16];
+static int ssdErase, ssdWriting;
+static void ssdSelect(int erase) {
+  ssdOriginal=*ssdTargets[ssdChoice];
+  ssdRead=ssdPercent=ssdWriting=0;
+  ssdErase=erase;
+  ssdAnswer[0]=0;
+  copy(ssdExpected,erase ? "FORMAT " : "INSTALL");
+  if (erase) copy(ssdExpected+7,num(ssdChoice+1));
+  ssdStage=erase ? SSD_FORMAT : SSD_SCAN;
+}
 
 static int ssdEligible(Drive *d) {
   return d && d!=systemDrive && !d->failed && !driveOverflow &&
@@ -24,21 +34,19 @@ static void ssdKey(int k,char c) {
   } else if (ssdStage==SSD_LIST && ssdCount) {
     if (k==72 && ssdChoice) --ssdChoice;
     if (k==80 && ssdChoice+1<ssdCount) ++ssdChoice;
-    if (k==28) {
-      ssdOriginal=*ssdTargets[ssdChoice];
-      ssdRead=ssdPercent=0;
-      ssdAnswer[0]=0;
-      ssdStage=SSD_SCAN;
-    }
-  } else if (ssdStage==SSD_CONFIRM) {
+    if (k==28) ssdSelect(0);
+    if (k==33) ssdSelect(1);
+  } else if (ssdStage==SSD_BUSY && k==33) {
+    ssdSelect(1);
+  } else if (ssdStage==SSD_CONFIRM || ssdStage==SSD_FORMAT) {
     int n=length(ssdAnswer);
     if (c>='a' && c<='z') c-=32;
     if (k==14 && n) ssdAnswer[n-1]=0;
-    if (c>='A' && c<='Z' && n<7) {
+    if (((c>='A' && c<='Z') || (c>='0' && c<='9') || c==' ') && n<15) {
       ssdAnswer[n]=c;
       ssdAnswer[n+1]=0;
     }
-    if (k==28 && eq(ssdAnswer,"INSTALL")) ssdStage=SSD_WRITE;
+    if (k==28 && eq(ssdAnswer,ssdExpected)) ssdStage=SSD_WRITE;
   } else if (k==28 && ssdStage==SSD_DONE) machinePower(1);
   else if (k==28 && (ssdStage==SSD_BUSY || ssdStage==SSD_ERROR)) ssdOpen();
 }
@@ -70,8 +78,13 @@ static int ssdTick(void) {
       return 1;
     }
     L seed=__builtin_readcyclecounter() ^ ((L)checksum(d->serial,20)<<32);
-    ssdStage=ssdRead==d->sectors && eq(ssdAnswer,"INSTALL") &&
-             ssdFormat(d,seed) ? SSD_DONE : SSD_ERROR;
+    if ((!ssdErase && ssdRead!=d->sectors) || !eq(ssdAnswer,ssdExpected)) {
+      ssdStage=SSD_ERROR;
+      return 1;
+    }
+    ssdWriting=1;
+    ssdStage=(!ssdErase || ssdClearLayout(d)) && ssdFormat(d,seed) ?
+             SSD_DONE : SSD_ERROR;
     return 1;
   }
   L left=d->sectors-ssdRead;
@@ -94,6 +107,8 @@ static void ssdClick(void) {
       int id=ssdChoice/4*4+i;
       if (id<ssdCount && hit(x+32,y+160+52*i,696,44)) { ssdChoice=id; return; }
     }
+  if (ssdCount && (ssdStage==SSD_LIST || ssdStage==SSD_BUSY) &&
+      hit(x+244,y+434,236,34)) { ssdKey(33,0); return; }
   if (hit(x+32,y+434,190,34)) ssdKey(1,0);
   if (hit(x+504,y+434,224,34)) ssdKey(28,0);
 }
@@ -109,13 +124,13 @@ static void ssdLine(int x,int y,int i,int selected) {
 }
 static void ssdDraw(void) {
   int x=ssdX(),y=ssdY();
-  static U colors[]={0,0x68aaf3,0x67d5e8,0xffcb50,0xe68c47,0x38d996,0xf26879,0xdb4757};
+  static U colors[]={0,0x68aaf3,0x67d5e8,0xffcb50,0xe68c47,0x38d996,0xf26879,0xdb4757,0xb92945};
   U color=colors[ssdStage];
   char *action=0;
   box(0,0,W,H,0x0b1628);
   card(x,y,760,500,ink);
   box(x+32,y+32,8,54,color);
-  txt(x+58,y+32,mint,"APERTUM OS    /    NATIVE 04");
+  txt(x+58,y+32,mint,"APERTUM OS    /    NATIVE 05");
   txt(x+58,y+64,white,"Установка на SSD    /    UEFI x86_64    /    AFS4");
   if (ssdStage==SSD_LIST) {
     txt(x+32,y+116,white,"Выберите диск стрелками вверх и вниз. Проверьте серийный номер.");
@@ -129,7 +144,7 @@ static void ssdDraw(void) {
       }
       action="Enter   Проверить";
     }
-    txt(x+32,y+382,muted,"Подходит только полностью нулевой диск. Проверка без записи.");
+    txt(x+32,y+382,muted,"Enter проверяет без записи. Форматирование удалит все разделы.");
   } else {
     ssdLine(x+32,y+122,ssdChoice,0);
     if (ssdStage==SSD_SCAN) {
@@ -138,13 +153,23 @@ static void ssdDraw(void) {
       box(x+32,y+264,696*ssdPercent/100,12,color);
       int end=txt(x+32,y+302,white,num(ssdPercent));
       txt(end,y+302,white,"%");
+    } else if (ssdStage==SSD_FORMAT) {
+      txt(x+32,y+196,palette ? 0xff9faa : 0xb92945,"Все разделы и файлы на выбранном диске будут потеряны.");
+      txt(x+32,y+228,white,"Быстрое форматирование и установка AFS4. Отменить запись нельзя.");
+      txt(x+32,y+260,white,"Сверьте номер и серийный номер диска. Esc отменяет операцию.");
+      int end=txt(x+32,y+300,white,"Введите ");
+      end=txt(end,y+300,mint,ssdExpected);
+      txt(end,y+300,white," и нажмите Enter.");
+      card(x+32,y+332,220,44,light);
+      txt(x+48,y+344,white,ssdAnswer);
+      if (eq(ssdAnswer,ssdExpected)) action="Enter   Стереть диск";
     } else if (ssdStage==SSD_CONFIRM) {
       txt(x+32,y+198,white,"Весь диск будет размечен. Отмена после начала записи невозможна.");
       txt(x+32,y+236,white,"GPT    /    EFI FAT32 64 МиБ    /    AFS4 на оставшемся месте");
       txt(x+32,y+290,white,"Для установки введите INSTALL и нажмите Enter.");
       card(x+32,y+332,220,44,light);
       txt(x+48,y+344,white,ssdAnswer);
-      if (eq(ssdAnswer,"INSTALL")) action="Enter   Установить";
+      if (eq(ssdAnswer,ssdExpected)) action="Enter   Установить";
     } else if (ssdStage==SSD_WRITE) {
       txt(x+32,y+208,white,"Запись и сверка данных. Оставьте питание включённым.");
     } else if (ssdStage==SSD_DONE) {
@@ -153,14 +178,16 @@ static void ssdDraw(void) {
       txt(x+32,y+290,white,"При включении выберите этот SSD в меню UEFI.");
       action="Enter   Выключить";
     } else {
-      txt(x+32,y+208,white,ssdStage==SSD_BUSY ? "Обнаружены данные. Установка заблокирована." :
+      txt(x+32,y+208,white,ssdStage==SSD_BUSY ? "Найдены данные. Для замены всех разделов выберите форматирование." :
           "Ошибка устройства или проверки. Установка прервана.");
-      txt(x+32,y+254,white,ssdStage==SSD_BUSY || ssdPercent<100 ?
+      txt(x+32,y+254,white,!ssdWriting ?
           "На диск ничего не записано." : "На диске может быть незавершённая установка.");
       action="Enter   К дискам";
     }
   }
   if (ssdStage!=SSD_WRITE) button(x+32,y+434,190,
     ssdStage==SSD_LIST || ssdStage==SSD_DONE ? "Esc   В Live" : "Esc   Назад",0);
+  if (ssdCount && (ssdStage==SSD_LIST || ssdStage==SSD_BUSY))
+    button(x+244,y+434,236,"F   Форматировать",0);
   if (action) button(x+504,y+434,224,action,1);
 }
