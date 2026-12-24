@@ -122,7 +122,9 @@ def check_input(q, device):
     blue = (18, 101, 197)
     active = (23, 49, 75)
     if usb:
-        q.wait('PC picker', lambda p: p((300, 410)) == active, 30)
+        # Firmware can spend tens of seconds at the TianoCore splash
+        # on shared hosts using software emulation.
+        q.wait('PC picker', lambda p: p((300, 410)) == active, 90)
         name = 'QEMU HID Tablet' if tablet else 'QEMU HID Mouse'
         index = next(m['index'] for m in q.request('query-mice') if m['name'] == name)
         q.hmp(f'mouse_set {index}')

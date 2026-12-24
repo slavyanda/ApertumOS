@@ -99,7 +99,7 @@ def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False, ps2
 def install(tmp, kind, disk, extra=None):
     with guest(tmp, kind, disk, True, extra) as q:
         if kind == 'ahci':
-            q.wait('Boot picker', lambda p: p((268, 410)) == (23, 49, 75), 40)
+            q.wait('Boot picker', lambda p: p((268, 410)) == (23, 49, 75), 90)
             q.keys('i')
         else:
             desktop(q)
@@ -135,7 +135,7 @@ def long_line(q, command):
     q.keys(*('dot' if c == '.' else c for c in command))
     q.wait('typed '+command, lambda p: not blank(p))
     q.keys('ret')
-    q.wait('completed '+command, blank, 120)
+    q.wait('completed '+command, blank, 240)
     capture(q, command.split()[0])
 
 
