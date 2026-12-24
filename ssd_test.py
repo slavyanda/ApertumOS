@@ -28,7 +28,8 @@ COLORS = {'list': '68aaf3', 'scan': '67d5e8', 'confirm': 'ffcb50',
 def wait(q, state):
     # A full-device scan redraws its progress on the software framebuffer.
     # Allow for unaccelerated TCG on shared hosts, particularly on NVMe.
-    q.wait(state, lambda p: p((295, 188)) == tuple(bytes.fromhex(COLORS[state])), 240)
+    timeout = 900 if state in ('confirm', 'busy') else 240
+    q.wait(state, lambda p: p((295, 188)) == tuple(bytes.fromhex(COLORS[state])), timeout)
     print('Reached', state, flush=True)
     capture(q, state)
 
