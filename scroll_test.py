@@ -6,6 +6,7 @@ import tempfile
 
 from PIL import Image
 
+from account_test import output
 from desktop_test import BLUE, click
 from export import latest
 from inbox import stage
@@ -115,14 +116,32 @@ def check(q):
     expect_thumb(q, x, 541, 'editor End')
     print('PASS long note, input after scroll, picker, wheel and keyboard')
 
+    # Leave the pointer outside the comparison area in both samples.
+    q.move(275, 675, True)
     q.keys('f4')
     line(q, 'help')
     line(q, 'help')
     expect_thumb(q, x, 489, 'terminal scrollback')
+    # Help expands as commands are added and long rows wrap. Capture
+    # the actual last page and compare all ten lines after navigating.
+    region=(480,241,1150,501)
+    output(q,'usb ls | usb get NAME.TXT | usb put NAME.TXT')
+    capture(q, 'terminal-latest')
+    latest=frame(q,region)
     drag(q, x, 474, 1030, 90, 250)
     capture(q, 'terminal-start')
-    q.keys('pgdn', 'pgdn', 'pgdn')
+    assert frame(q,region)!=latest
+    q.keys('pgdn')
+    q.wait('first Page Down moves the thumb',lambda p:p((x,250))!=THUMB)
+    # 80 saved rows, 10 visible, 9 rows of progress per key.
+    for _ in range(7):
+        if frame(q,region)==latest:
+            break
+        q.keys('pgdn')
     expect_thumb(q, x, 489, 'terminal latest')
+    output(q,'usb ls | usb get NAME.TXT | usb put NAME.TXT')
+    capture(q, 'terminal-end')
+    assert frame(q,region)==latest
     line(q, 'shutdown')
     q.keys('ret')
     print('PASS terminal history drag and Page Down')
