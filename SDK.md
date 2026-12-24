@@ -1,5 +1,7 @@
 # Apertum A1 SDK
 
+Для изолированных x86-64 приложений и служб на C откройте [SDK Native 14](docs/protocols-14.md). Здесь описан формат программ A1.
+
 Для сборки пакета достаточно Python 3 и sdk.py. Разберите [counter.json](counter.json) и [dice.json](dice.json). Короткий пример для файла hello.json приведён ниже.
 
 ~~~json
