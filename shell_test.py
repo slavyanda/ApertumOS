@@ -1,4 +1,4 @@
-"""Drive the Native 10 shell through xHCI. Use the Live ISO and an empty scratch disk."""
+"""Drive the Native 11 shell through xHCI. Use the Live ISO and an empty scratch disk."""
 from pathlib import Path
 import tempfile
 import time

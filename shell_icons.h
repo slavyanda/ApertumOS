@@ -195,3 +195,15 @@ void icon(int a,int x,int y) {
       *p=s>>24==16 ? s&0xffffff : mix(*p,s&0xffffff,(s>>24)*16);
     }
 }
+
+// On 1024-pixel displays a full taskbar can have 19 independent buttons.
+// Sample a smaller symbol inside the button so adjacent hitboxes never overlap.
+static inline void compactIcon(int a,int x,int y) {
+  if ((U)a>=ICON_COUNT) return;
+  if (!symbolReady[a]) symbolBuild(a);
+  for (int j=max(-y,0);j<min(26,H-y);++j)
+    for (int i=max(-x,0);i<min(26,W-x);++i) {
+      U c=symbolCache[a][(j*2+1)*ICON_SIZE/52][(i*2+1)*ICON_SIZE/52];
+      if (c) buf[y+j][x+i]=mix(buf[y+j][x+i],c&0xffffff,(c>>24)*16);
+    }
+}

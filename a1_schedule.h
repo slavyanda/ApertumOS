@@ -37,10 +37,17 @@ static void a1Disconnect(Process *p) {
   }
 }
 
+#ifdef APERTUM_NATIVE
+static void nativeRelease(int);
+#endif
 static inline void releaseProcess(int a) {
   if (a < BUILTIN || a >= APP_END) return;
 #ifdef APERTUM_USER_MODE
-  userReset(a - BUILTIN);
+#ifdef APERTUM_NATIVE
+  if (a >= A1_END) nativeRelease(a);
+  else
+#endif
+    userReset(a - BUILTIN);
 #endif
   a1Disconnect(&proc[a]);
   memset(&proc[a], 0, sizeof proc[a]);
@@ -93,6 +100,39 @@ static int a1ValidReply(const Process *p, const A1Exchange *q, U budget) {
   return 1;
 }
 
+#ifdef APERTUM_NATIVE
+static int nativeRecipient(int a);
+#endif
+// Shared FIFO for both runtimes. Only kernel-selected sender IDs enter it.
+// Closing a slot atomically discards both directions before PID reuse.
+static U messageSend(Process *from, U target, U word) {
+  if (!target || !from->pid || from->halted) return 0;
+  for (int a = BUILTIN; a < APP_END; a++) {
+    Process *to = proc + a;
+    if (!win[a].active || to->halted || to->pid != target) continue;
+#ifdef APERTUM_NATIVE
+    if (a >= A1_END) {
+      if (!nativeRecipient(a)) return 0;
+    } else
+#endif
+    if (!a1HasIPC((const Package *)to->code)) return 0;
+    A1Mailbox *m = &to->inbox;
+    if (m->count >= A1_QUEUE_SIZE) return 0;
+    m->items[m->count++] = (A1Message){from->pid, word};
+    return 1;
+  }
+  return 0;
+}
+
+static A1Message messageReceive(Process *p) {
+  A1Mailbox *m = &p->inbox;
+  if (!m->count) return (A1Message){0};
+  A1Message msg = m->items[0];
+  for (U j = 1; j < m->count; j++) m->items[j - 1] = m->items[j];
+  m->items[--m->count] = (A1Message){0};
+  return msg;
+}
+
 // Dispatch only after complete reply validation. Re-read the instruction
 // from the immutable kernel copy, even for the output register numbers.
 static void a1Call(Process *p) {
@@ -101,27 +141,9 @@ static void a1Call(Process *p) {
   if (i.op == A1_PID) {
     p->reg[i.d] = p->pid;
   } else if (i.op == A1_SEND) {
-    U target = p->reg[i.r], word = p->reg[i.x];
-    p->reg[i.d] = 0;
-    for (int a = BUILTIN; a < APP_END; a++) {
-      Process *to = proc + a;
-      if (!win[a].active || to->halted || !target || to->pid != target ||
-          !a1HasIPC((const Package *)to->code))
-        continue;
-      A1Mailbox *m = &to->inbox;
-      if (m->count == A1_QUEUE_SIZE) return;
-      m->items[m->count++] = (A1Message){p->pid, word};
-      p->reg[i.d] = 1;
-      return;
-    }
+    p->reg[i.d] = messageSend(p, p->reg[i.r], p->reg[i.x]);
   } else {
-    A1Mailbox *m = &p->inbox;
-    A1Message msg = {0};
-    if (m->count) {
-      msg = m->items[0];
-      for (U j = 1; j < m->count; j++) m->items[j - 1] = m->items[j];
-      m->items[--m->count] = (A1Message){0};
-    }
+    A1Message msg = messageReceive(p);
     p->reg[i.d] = msg.sender;
     p->reg[i.r] = msg.word;
   }
@@ -130,6 +152,9 @@ static void a1Call(Process *p) {
 static int schedule(void) {
   int dirty = 0;
   for (int a = BUILTIN; a < APP_END; a++) {
+#ifdef APERTUM_NATIVE
+    if (a >= A1_END) break;
+#endif
     Process *p = proc + a;
     if (!win[a].active || p->halted || p->paused || p->wake > runtimeClock)
       continue;

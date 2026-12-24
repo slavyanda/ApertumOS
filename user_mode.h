@@ -1,5 +1,5 @@
-// One CPU, synchronous A1 slices. The only application text is our built-in
-// position-independent interpreter. Packages and all mutable pages are NX.
+// A single transition runs on the boot processor. Only embedded text pages
+// are executable. A1 packages, arguments, heap and stack are NX.
 #include "a1_engine.h"
 
 asm(".section .rdata,\"dr\"\n"
@@ -42,6 +42,8 @@ static volatile L userSavedStack __attribute__((used));
 static volatile U userFaultBits __attribute__((used));
 static volatile U userBudget __attribute__((used));
 
+#include "native_context.h"
+
 // RCX = root, RDX = entry, R8 = initial RSP, R9 = exchange page.
 // TS blocks use of the kernel's x87/SIMD state. The interpreter is compiled
 // with general registers only. Preserve Win64 nonvolatiles across every exit.
@@ -52,6 +54,7 @@ static int userEnter(L root, L entry, L stack, L exchange) {
     "pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
     "movq %cr0,%rax\n pushq %rax\n movq %rsp,userSavedStack(%rip)\n"
     "orq $8,%rax\n movq %rax,%cr0\n movq %rcx,%cr3\n"
+    "cmpq $0,nativeActive(%rip)\n jne nativeRestore\n"
     "pushq $0x23\n pushq %r8\n pushq $0x202\n pushq $0x1b\n pushq %rdx\n"
     "movw $0x23,%ax\n movw %ax,%ds\n movw %ax,%es\n"
     "movq %r9,%rcx\n leaq 8192(%rcx),%rdx\n leaq 69632(%rdx),%r8\n"
@@ -100,8 +103,8 @@ __attribute__((naked))
 static void userTimer(void) {
   asm volatile("cmpw $0x1b,8(%rsp)\n jne tick_irq\n"
                "decl userBudget(%rip)\n jne tick_irq\n"
-               "incq ticks(%rip)\n movb $32,%al\n outb %al,$32\n"
-               "pushq $0\n pushq $32\n jmp userLeave");
+               "incq ticks(%rip)\n pushq %rax\n movb $32,%al\n outb %al,$32\n popq %rax\n"
+               "pushq $0\n pushq $32\n jmp nativeSuspend");
 }
 
 // Take ownership of all paths from CPL3 to CPL0. No firmware-provided
@@ -145,6 +148,7 @@ static void userInit(void) {
   setGate(17, userAlignment, 0x8e00);
   setGate(32, userTimer, 0x8e00);
   setGate(128, userReturn, 0xee00);
+  setGate(129, nativeGate, 0xee00);
   asm volatile("pushq %0\n popfq" :: "r"(flags) : "memory", "cc");
 }
 

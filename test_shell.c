@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #define APERTUM_VM 1
-enum { HOME, FILES, NOTE, TERM, SET, TIMER, CALC, PAINT, VIEW, GAMES, BROWSER, APP_END=15 };
+enum { HOME, FILES, NOTE, TERM, SET, TIMER, CALC, PAINT, VIEW, GAMES, BROWSER, APP_END=19 };
 static int W,workHeight;
 static int min(int a,int b) { return a<b?a:b; }
 static int max(int a,int b) { return a>b?a:b; }
@@ -18,7 +18,7 @@ static void layout(void) {
   for (int i=0;i<APP_END;i++) win[i].active=0;
   for (int n=0;n<=APP_END;n++) {
     Taskbar t=taskbarLayout();
-    assert(t.count>=6 && t.count<=APP_END && t.cell>=36);
+    assert(t.count>=6 && t.count<=APP_END && t.cell>=30);
     assert(t.left>=0 && t.apps==t.left+96+t.search);
     assert(t.apps+t.count*t.cell<=W-260);
     assert(barApp(&t,t.apps-1)<0 && barApp(&t,t.apps+t.count*t.cell)<0);

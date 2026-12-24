@@ -82,7 +82,8 @@ void window(int id) {
     explorer(x, y);
     if (pkgView < 0 && !form) fileStatus(x,y+336,0);
   }
-  if (a >= BUILTIN)
+  if (a >= A1_END && a < APP_END) nativeWindow(a,x,y);
+  else if (a >= BUILTIN)
     processWindow(a, x, y);
   if (a == NOTE)
     noteWindow(x, y, w, h, 0);

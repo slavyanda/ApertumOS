@@ -3,7 +3,7 @@
 // A captured thumb owns all samples up to release, even beyond the window.
 // Never retain a Window pointer, as the table can grow or reorder its slots.
 enum { BAR_NONE, BAR_FILES, BAR_TEXT, BAR_PICKER, BAR_TERM, BAR_WEB,
-       BAR_TASKS, BAR_START, BAR_VIEW };
+       BAR_TASKS, BAR_START, BAR_VIEW, BAR_NATIVE };
 typedef struct {
   int kind, owner;
   ScrollBar bar;
@@ -37,6 +37,11 @@ static ScrollTarget windowScroll(int id,int a,int x,int y,int w,int h) {
     return (ScrollTarget){BAR_TERM,id,scrollBar(right,y+66,rows*26,total,rows,total-rows-scrollRows)};
   }
 #ifdef APERTUM_VM
+  if (a>=A1_END && a<APP_END) {
+    ApView *v=&nativePorts[a-A1_END].view;
+    return (ScrollTarget){BAR_NATIVE,id,scrollBar(right,y+118+(h-420)/2,
+             AP_VISIBLE*24,v->lines,AP_VISIBLE,v->first)};
+  }
   if (a==BROWSER) {
     int limit=browserViewport(w,h), rows=browserRows(h);
     return (ScrollTarget){BAR_WEB,id,scrollBar(right,y+138,h-172,limit+rows,rows,browser.top)};
@@ -91,6 +96,7 @@ static void scrollTo(ScrollTarget t,int first) {
     case BAR_PICKER: note.first=first; noteMove(delta); break;
     case BAR_TERM: scrollRows=t.bar.limit-first; break;
 #ifdef APERTUM_VM
+    case BAR_NATIVE: nativeInput(t.owner,AP_SCROLL | (U)first); break;
     case BAR_WEB: {
       Window v=win[t.owner];
       browserSetTop(first,v.full ? W : v.w,v.full ? workHeight : v.h);

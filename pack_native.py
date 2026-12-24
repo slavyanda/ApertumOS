@@ -14,7 +14,7 @@ from pc.build.fat32 import make_image
 import ssd_test as ssd
 
 
-VERSION = '10'
+VERSION = '11'
 PREFIX = 'ApertumOS-Native' + VERSION + '-'
 EFI = 'EFI/BOOT/BOOTX64.EFI'
 
@@ -27,7 +27,10 @@ PROFILE_GUIDE = """В Win+R введите users для создания адм�
 Отмеченный профилями индекс AFS не поддерживается прежними версиями ОС.
 Win+L блокирует сеанс. Для смены пользователя выберите выход и нажмите Tab.
 В Win+R введите services.msc для управления службами. В терминале F4 введите
-isolation для проверки защиты A1. Приложения A1 требуют процессор с NX."""
+isolation для проверки защиты. Для программ A1 и C нужен процессор с NX.
+В Win+R откройте journal или monitor. В журнале Enter сохраняет строку.
+В терминале F4 введите read journal.txt для просмотра записей, runtime для
+диагностики приложений или svc status web для проверки службы браузера."""
 
 
 def fat32_guide(commit, efi):

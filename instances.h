@@ -100,7 +100,13 @@ static int promote(int id) {
 }
 
 static void releaseCopy(int a) {
-  if (a>=APP_END) { removeView(a); return; }
+  if (a>=APP_END) {
+#ifdef APERTUM_NATIVE
+    if (win[a].app==CALC && win[a].view) calcDispose(&((UtilityView *)win[a].view)->calc);
+#endif
+    removeView(a);
+    return;
+  }
   if (a>=BUILTIN) return;
   int id=extraFor(a);
   if (id<0) return;
@@ -120,6 +126,14 @@ static int openNoteHere(void) {
 }
 
 static void newWindow(int a) {
+#ifdef APERTUM_NATIVE
+  if (a>=A1_END && a<APP_END) {
+    NativePort *p=&nativePorts[a-A1_END];
+    if (proc[a].halted || (p->kind==NATIVE_VIEWER && !nativeFileLive(p)) ||
+        !nativeLaunch(p->kind,p->inode)) notify("Не удалось открыть второе окно");
+    return;
+  }
+#endif
   if (a>=BUILTIN) {
     if (!spawn(installed(((Package *)proc[a].code)->id)))
       notify("Нет свободного процесса");

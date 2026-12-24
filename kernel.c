@@ -146,6 +146,8 @@ int clamp(int, int, int);
 #include "timer.h"
 #define APERTUM_USER_MODE
 #include "user_mode.h"
+#define APERTUM_NATIVE
+#include "native_space.h"
 #include "block.h"
 #include "disk_pci.h"
 #include "xhci.h"

@@ -17,11 +17,19 @@ static void browserStatus(const char *message) {
   browser.status[n] = 0;
 }
 
+#ifdef APERTUM_NATIVE
+static int serviceWebPage(char *, const B *, U, int);
+static int serviceWebReady(void);
+#endif
 static int browserReceive(const B *page, U size, int html) {
   browser.anchor = browser.top = browser.home = browser.cols = 0;
   browser.page[0] = 0;
   if (size > WEB_LIMIT) return 0;
+#ifdef APERTUM_NATIVE
+  if (!size || !serviceWebPage(browser.page,page,size,html)) return 0;
+#else
   webExtract(browser.page, page, size, html, 0);
+#endif
   return browser.page[0] != 0;
 }
 
@@ -72,7 +80,9 @@ static void browserHome(void) {
   if (browserLoading()) netEnd("Cancelled");
   copy(browser.url, WEB_HOME);
   browser.cursor = sizeof WEB_HOME - 1;
-  browserReceive((const B *)help, sizeof help - 1, 0);
+  // Built-in help is always available, including offline without NX.
+  browser.anchor = browser.top = browser.cols = 0;
+  webExtract(browser.page, (const B *)help, sizeof help-1, 0, 0);
   browser.home = 1;
   browserStatus("Справка доступна без сети");
 }
@@ -86,6 +96,9 @@ static void browserGo(void) {
   }
   if (browserLoading()) netEnd("Cancelled");
   browserReceive(0, 0, 0);
+#ifdef APERTUM_NATIVE
+  if (!serviceWebReady()) { browserStatus("Web service disabled"); return; }
+#endif
   netStart(browser.url, NET_PAGE);
 }
 

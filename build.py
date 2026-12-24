@@ -40,13 +40,16 @@ with open('font.h','w') as f:
 def run(*a): subprocess.run([z,*a],check=True)
 subprocess.run([sys.executable,'build_user.py'],check=True)
 flags=[f'-DA1_USER_HASH={sha256(Path("a1_user.bin").read_bytes()).hexdigest()}']
+programs=['web','journal','monitor','calc']
+subprocess.run([sys.executable,'build_native.py',*programs],check=True)
+flags.append('-DNATIVE_HASH='+sha256(b''.join(Path(p+'.apn').read_bytes() for p in programs)).hexdigest())
 if live:
  run('cc','-target','x86_64-windows-gnu','-c','payload.s','-o','payload.obj')
  flags.append('-DAPERTUM_LIVE')
  if setup: flags.extend(['-DAPERTUM_SETUP','-DCHUNKS='+str(len(chunks))])
  else: flags.extend(['-DAPERTUM_INSTALLER','-DSSD_BYTES='+str(len(payload))])
 run('cc',*flags,'-target','x86_64-windows-gnu','-Icompat','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
-run('lld-link','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib',*(['payload.obj'] if live else []))
+run('lld-link','/timestamp:0','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib',*(['payload.obj'] if live else []))
 app=Path('BOOTX64.EFI').read_bytes()
 # FAT16, 2 FATs, 32 root sectors
 b=bytearray(8192*512)
@@ -82,9 +85,9 @@ if live:
  else:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
-             'README.TXT': b'ApertumOS Native 10 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
+             'README.TXT': b'ApertumOS Native 11 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
              'LICENSE.TXT': Path('LICENSE').read_bytes(),
              'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
              'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
              'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
-  Path('ApertumOS-Native10-USB.img').write_bytes(make_image(entries))
+  Path('ApertumOS-Native11-USB.img').write_bytes(make_image(entries))

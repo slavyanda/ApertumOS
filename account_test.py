@@ -19,7 +19,7 @@ LIGHT = (228, 237, 247)
 glyphs = []
 
 
-def output(q, expected, above=0, left=480, bottom=476):
+def output(q, expected, above=0, left=480, bottom=476, threshold=130):
     # Compare interior glyph pixels of an actual terminal response with
     # the font used to compile this build. No debug channel from the guest.
     if not glyphs:
@@ -31,7 +31,7 @@ def output(q, expected, above=0, left=480, bottom=476):
               for i, char in enumerate(expected) for j, value in enumerate(glyphs[ord(char)])
               if j%10 in range(1, 9) and (value > 160 or value == 0)]
     def match(p):
-        return all((p((left+x, bottom+y-26*above))[0] < 130) == dark for x, y, dark in points)
+        return all((p((left+x, bottom+y-26*above))[0] < threshold) == dark for x, y, dark in points)
     q.wait('read terminal output '+expected, match, 30)
 
 

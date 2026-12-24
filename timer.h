@@ -5,7 +5,7 @@ typedef struct __attribute__((packed)) {
   U high, res;
 } Gate;
 static Gate gates[256];
-static volatile L ticks;
+static volatile L ticks __attribute__((used));
 __attribute__((naked)) void tick_irq(void) {
   asm volatile("pushq %rax\n incq ticks(%rip)\n movb $32,%al\n outb %al,$32\n "
                "popq %rax\n iretq");

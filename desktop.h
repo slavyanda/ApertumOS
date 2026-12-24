@@ -152,15 +152,16 @@ enum {
   GAMES,
   BROWSER,
   BUILTIN,
-  APP_END = BUILTIN + 4
+  A1_END = BUILTIN + 4, APP_END = A1_END + 4
 };
 char *title[APP_END] = {"Обзор",     "Файлы",      "Блокнот",     "Терминал",
                   "Настройки", "Секундомер", "Калькулятор", "Paint",
                   "Галерея",   "Игры",       "Браузер",     "A1",
-                  "A1",        "A1",         "A1"};
+                  "A1",        "A1",         "A1", "Native", "Native", "Native", "Native"};
 U accent[APP_END] = {0x78efdc, 0xffc674, 0xaab8ff, 0x80dafb, 0xf2a4d5,
                0xbde78b, 0xffad81, 0x83ead4, 0xa9caff, 0xd1afff,
-                0x94d8ff, 0x78efdc, 0xffcb98, 0xffadc8, 0xacebff};
+                0x94d8ff, 0x78efdc, 0xffcb98, 0xffadc8, 0xacebff,
+                0x0d90ad, 0x8c65c7, 0x2aae88, 0x408ae4};
 #include "window_memory.h"
 #include "window_table.h"
 int mx = 850, my = 510, held, drag = -1, dx, dy, menu, speed = 1;
@@ -297,6 +298,8 @@ static void accountLogout(void);
 #include "control.h"
 void edit(char *, int *, int, int, char, int);
 static const int quick[]={FILES,NOTE,SET,CALC,PAINT,VIEW};
+#include "native/api.h"
+static int nativeLaunch(U,int);
 #include "launcher.h"
 #include "webtext.h"
 static void browserStatus(const char *);
@@ -310,6 +313,7 @@ static int svcNetEnabled(void);
 static int svcAdmin(void) { return currentUid==0; }
 #include "netcmd.h"
 #include "browser.h"
+#include "native_apps.h"
 #include "services.h"
 #include "session.h"
 #include "accounts.h"
@@ -326,7 +330,7 @@ void command() {
   hist = min(hist + 1, 12);
   indexh = -1;
   logline(line);
-  if (accountCommand(line) || serviceCommand(line) || networkCommand(line)) {
+  if (nativeCommand(line) || accountCommand(line) || serviceCommand(line) || networkCommand(line)) {
     cursor = line[0] = 0;
     return;
   }
@@ -394,6 +398,7 @@ void command() {
     logline(num(generation));
   } else if (eq(line, "help")) {
     logline("users init NAME | users add NAME | users | passwd");
+    logline("journal | read FILE | monitor | runtime");
     logline("svc | svc list | svc status NAME | svc log | isolation");
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");
@@ -722,6 +727,7 @@ void key(int k) {
     return;
   }
   if (!lock && !dialog && !menu && !alt && !super && k==71) {
+    if (front()>=A1_END && front()<APP_END) { nativeKey(front(),k,c); return; }
     if (front()==FILES && !form && pkgView<0 && ctrl) { fileNavigate(0,shift); return; }
 #ifdef APERTUM_VM
     if (front()==BROWSER) {
@@ -755,8 +761,8 @@ void key(int k) {
   }
   int a = front();
 
-  if (ctrl && !alt && !super && a>=0 && a<BUILTIN) {
-    if (k==15) { cycleTab(a,shift); return; }
+  if (ctrl && !alt && !super && a>=0 && a<APP_END) {
+    if (a<BUILTIN && k==15) { cycleTab(a,shift); return; }
     if (k==17) { closeApp(a); return; }
   }
   if(ctrl && (alt || super) && (k==75 || k==77)){
@@ -884,7 +890,8 @@ void key(int k) {
     running ^= 1;
   if (a == FILES)
     fileKey(k, c);
-  if (a >= BUILTIN && a < APP_END)
+  if (a>=A1_END && a<APP_END) nativeKey(a,k,c);
+  else if (a >= BUILTIN && a < A1_END)
     processKey(&proc[a], c ? (B)c : 256 + k);
   if (a == SET && c >= '1' && c <= '4') settingsPage=c-'1';
 }

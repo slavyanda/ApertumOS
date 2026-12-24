@@ -119,6 +119,10 @@ static void runItem(void) {
     if (name[i]>='A' && name[i]<='Z') name[i]+='a'-'A';
   if (n>4 && eq(name+n-4,".exe")) name[n-4]=0;
 #ifdef APERTUM_VM
+  if (eq(name,"journal") || eq(name,"monitor") || eq(name,"top")) {
+    if (!nativeLaunch(eq(name,"journal") ? NATIVE_JOURNAL : NATIVE_MONITOR,-1)) runError=1;
+    return;
+  }
   if (eq(name,"users") || eq(name,"netplwiz")) { accountsOpen(); return; }
   if (eq(name,"services.msc") || eq(name,"svc")) { serviceCommand("svc"); return; }
 #endif
@@ -419,7 +423,8 @@ static void drawTaskbar(char *time) {
     int over=hit(u,y,bar.cell,56), focus=front();
     int current=focus>=0 && appFor(focus)==a;
     if (current || over) card(u+2,y+4,bar.cell-4,48,panel);
-    icon(a,cx-17,y+10-hoverLift[a]);
+    if (bar.cell>=36) icon(a,cx-17,y+10-hoverLift[a]);
+    else compactIcon(a,cx-13,y+14-hoverLift[a]);
     if (win[a].active) {
       int len=current?18:7;
       glass(cx-len/2,y+47,len,3,1,current?mint:muted,256);

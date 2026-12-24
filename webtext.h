@@ -63,7 +63,7 @@ static U webTag(const B *p, U n, char *separator) {
   const B *tag = p + start;
   U len = end - start;
   if (!closing) {
-    const char *hidden[] = {"script", "style", "title"};
+    static const char hidden[][7] = {"script", "style", "title"};
     for (U j = 0; j < sizeof hidden / sizeof *hidden; j++) {
       if (!webTagName(tag, len, hidden[j]))
         continue;
@@ -74,7 +74,7 @@ static U webTag(const B *p, U n, char *separator) {
       return n;
     }
   }
-  const char *blocks[] = {"br", "p", "div", "li", "tr", "h1", "h2", "h3",
+  static const char blocks[][8] = {"br", "p", "div", "li", "tr", "h1", "h2", "h3",
                           "h4", "h5", "h6", "pre", "section"};
   for (U j = 0; j < sizeof blocks / sizeof *blocks; j++)
     if (webTagName(tag, len, blocks[j])) {
@@ -85,7 +85,7 @@ static U webTag(const B *p, U n, char *separator) {
 }
 
 static void webExtract(char *out, const B *p, U n, int html, int wrap) {
-  static const char *entities[] = {"amp;", "lt;", "gt;", "quot;", "apos;",
+  static const char entities[][6] = {"amp;", "lt;", "gt;", "quot;", "apos;",
                                    "#39;", "nbsp;"};
   const char decoded[] = "&<>\"'' ";
   char separator = 0;

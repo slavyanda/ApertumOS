@@ -40,10 +40,10 @@ static int startBefore(char *s,char *t) {
   }
 }
 
-enum { ACTION=BUILTIN+COUNT, START_TASKS=ACTION, START_POWER, START_TRASH, START_LOCK };
+enum { ACTION=BUILTIN+COUNT, START_TASKS=ACTION, START_POWER, START_TRASH, START_LOCK, START_JOURNAL, START_MONITOR };
 static char *actions[]={"Диспетчер задач","Питание","Корзина","Блокировка"};
 typedef struct { int id; char *label; } StartItem;
-static StartItem launchList[COUNT+BUILTIN+4];
+static StartItem launchList[COUNT+BUILTIN+6];
 static int startGrid(void) { return !startAll && !*query; }
 
 static int startResults(void) {
@@ -68,6 +68,12 @@ static int startResults(void) {
 #endif
     launchList[n++]=(StartItem){START_TRASH,actions[2]};
   } else {
+#ifdef APERTUM_NATIVE
+    if (containsText("личный журнал journal",query))
+      launchList[n++]=(StartItem){START_JOURNAL,"Личный журнал"};
+    if (containsText("монитор процессов monitor top",query))
+      launchList[n++]=(StartItem){START_MONITOR,"Монитор процессов"};
+#endif
     for(int j=0;j<COUNT;j++) {
       if(nodes[j].parent!=APPS || nodes[j].type!=APP || hidden(j)) continue;
       char *name=okPkg(j) ? ((Package *)files[j])->name : nodes[j].name;
@@ -101,6 +107,13 @@ static int startResults(void) {
 static void launchId(int id) {
   menu=0;
   if(id<BUILTIN) { openLocal(id); return; }
+#ifdef APERTUM_NATIVE
+  if(id==START_JOURNAL || id==START_MONITOR) {
+    if (!nativeLaunch(id==START_JOURNAL?NATIVE_JOURNAL:NATIVE_MONITOR,-1))
+      notify("Нет свободного процесса или отключена защита памяти");
+    return;
+  }
+#endif
   if(id==START_TASKS) { modal(TASKS); return; }
   if(id==START_POWER) { modal(POWER); return; }
   if(id==START_LOCK) { powerChoice(0); return; }
@@ -169,13 +182,15 @@ static void launcherKey(int k,char c) {
 static int startIcon(int id) {
   if(id<BUILTIN) return id;
   if(id==START_TRASH) return ICON_TRASH;
-  if(id==START_TASKS) return ICON_COMPUTER;
+  if(id==START_JOURNAL) return NOTE;
+  if(id==START_TASKS || id==START_MONITOR) return ICON_COMPUTER;
   if(id>=ACTION) return SET;
   int type=nodes[id-BUILTIN].type;
   return type==APP || type==PKG ? BUILTIN : type==TXT ? NOTE : FILES;
 }
 static char *startDetail(int id) {
   if(id<BUILTIN) return "Приложение";
+  if(id==START_JOURNAL || id==START_MONITOR) return "Приложение x86-64";
   if(id>=ACTION) return "Система";
   Node *t=nodes+id-BUILTIN;
   if(t->type==APP) return "Пакет A1";

@@ -1,7 +1,11 @@
 #include "service_manager.h"
 
 enum { SERVICE_PANEL=20 };
-enum { SVC_NET, SVC_HTTP, SVC_APPS, SVC_AUTOSAVE, SYSTEM_SERVICES };
+enum { SVC_NET, SVC_HTTP, SVC_APPS, SVC_AUTOSAVE,
+#ifdef APERTUM_NATIVE
+       SVC_WEB,
+#endif
+       SYSTEM_SERVICES };
 static SvcManager svcManager;
 
 static int svcNetEnabled(void) { return svcManager.entries[SVC_NET].info.state==SVC_RUNNING; }
@@ -47,7 +51,12 @@ static int svcHttp(int phase) {
 
 static int svcApps(int phase) {
   if (phase!=SVC_CLOSE && !userReady()) return SVC_MISSING;
-  return phase==SVC_POLL ? schedule() : 0;
+  if (phase!=SVC_POLL) return 0;
+  int repaint=schedule();
+#ifdef APERTUM_NATIVE
+  repaint|=nativeSchedule();
+#endif
+  return repaint;
 }
 
 static int svcAutosave(int phase) {
@@ -70,11 +79,38 @@ static int svcAutosave(int phase) {
   return 0;
 }
 
+#ifdef APERTUM_NATIVE
+#include "native_web.h"
+static U webJobs, webFailures;
+static int webPendingFault;
+static int svcWeb(int phase) {
+  if (phase==SVC_CLOSE) { webPendingFault=0; return 0; }
+  if (!userReady()) return SVC_MISSING;
+  if (phase==SVC_POLL && webPendingFault) return SVC_ERROR;
+  return 0;
+}
+static int serviceWebReady(void) {
+  return currentUid>=0 && !webPendingFault && svcManager.entries[SVC_WEB].info.state==SVC_RUNNING;
+}
+static int serviceWebPage(char *out,const B *src,U n,int html) {
+  if (!serviceWebReady()) return 0;
+  ++webJobs;
+  if (nativeWeb(out,src,n,html)) return 1;
+  ++webFailures;
+  webPendingFault=1; // Report on the next poll, outside the network callback.
+  return 0;
+}
+#endif
+
 static void servicesInit(void) {
   if (!svcRegister(&svcManager,SVC_NET,"net",0,1,svcNetwork) ||
       !svcRegister(&svcManager,SVC_HTTP,"http",1u<<SVC_NET,0,svcHttp) ||
       !svcRegister(&svcManager,SVC_APPS,"apps",0,1,svcApps) ||
-      !svcRegister(&svcManager,SVC_AUTOSAVE,"autosave",0,200,svcAutosave)) {
+      !svcRegister(&svcManager,SVC_AUTOSAVE,"autosave",0,200,svcAutosave)
+#ifdef APERTUM_NATIVE
+      || !svcRegister(&svcManager,SVC_WEB,"web",0,1,svcWeb)
+#endif
+      ) {
     logline("Service registration failed");
     return;
   }
@@ -115,6 +151,12 @@ static void svcPrint(U id,U operation,int verbose) {
   a4Log("Starts          ",p.starts);
   a4Log("Polls           ",p.polls);
   a4Log("Failures        ",p.failures);
+#ifdef APERTUM_NATIVE
+  if (id==SVC_WEB) {
+    a4Log("CPL3 requests   ",webJobs);
+    a4Log("Worker faults   ",webFailures);
+  }
+#endif
   if (p.state==SVC_BACKOFF) a4Log("Retry in ticks  ",p.due>runtimeClock ? p.due-runtimeClock : 0);
 }
 
@@ -160,23 +202,23 @@ static int serviceCommand(char *inputLine) {
 }
 
 static void servicePanel(int click) {
-  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Планировщик A1", "Автосохранение" };
+  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц" };
   static char *state[]={ "Остановлена","Ждёт зависимость","Работает","Повтор запуска","Сбой","Недоступна" };
-  int x=(W-780)/2,y=(dockY-440)/2;
+  int x=(W-780)/2,y=(dockY-440)/2,extra=64*(SYSTEM_SERVICES-4);
   int admin=svcAdmin();
   if (click) {
-    if (!hit(x,y,780,440) || hit(x+654,y+18,104,34)) popup=0;
+    if (!hit(x,y,780,440+extra) || hit(x+654,y+18,104,34)) popup=0;
     if (!admin || !popup) return;
   } else {
-    surface(x,y,780,440,panel,1);
+    surface(x,y,780,440+extra,panel,1);
     uiText(x+30,y+25,white,"Системные службы");
     uiText(x+294,y+25,muted,admin?"Администратор":"Только просмотр");
     button(x+654,y+18,104,"Закрыть",0);
     uiText(x+44,y+67,muted,"Служба");
     uiText(x+294,y+67,muted,"Состояние");
     if (admin) uiText(x+505,y+67,muted,"Управление");
-    uiText(x+30,y+364,white,"Служба http зависит от net. Остановка сети прервёт текущую загрузку.");
-    uiText(x+30,y+397,muted,"Журнал в терминале   svc log                  Закрыть   Esc");
+    uiText(x+30,y+364+extra,white,"Служба http зависит от net. Остановка сети прервёт текущую загрузку.");
+    uiText(x+30,y+397+extra,muted,"Журнал в терминале   svc log                  Закрыть   Esc");
   }
   for (U i=0;i<svcManager.count;i++) {
     int v=y+94+64*i;

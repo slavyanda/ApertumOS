@@ -202,6 +202,9 @@ static int spawn(int j) {
     return 0;
   for (int a = BUILTIN; a < APP_END; a++)
     if (!win[a].active) {
+#ifdef APERTUM_NATIVE
+      if (a>=A1_END) return 0;
+#endif
       Process *p = proc + a;
       releaseProcess(a);
 #ifdef APERTUM_USER_MODE

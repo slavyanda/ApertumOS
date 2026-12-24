@@ -14,12 +14,16 @@ import time
 # QEMU guestfwd starts one copy for each connection, using stdio exclusively.
 if __name__ == '__main__' and sys.argv[1:] == ['--http']:
     request = sys.stdin.buffer.readline(256)
-    assert request == b'GET / HTTP/1.1\r\n'
+    assert request in (b'GET / HTTP/1.1\r\n', b'GET /page HTTP/1.1\r\n')
     assert sys.stdin.buffer.readline(256) == b'Host: lab\r\n'
     while sys.stdin.buffer.readline(256) not in (b'\r\n', b''):
         pass
-    sys.stdout.buffer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 8\r\n'
-                            b'Connection: close\r\n\r\nlocal-ok')
+    page = request.startswith(b'GET /page ')
+    body = (b'<title>private</title><h1>Isolated &amp; readable</h1>'
+            b'<script>hidden</script><p>worker-complete</p>' if page else b'local-ok')
+    kind = b'text/html' if page else b'text/plain'
+    sys.stdout.buffer.write(b'HTTP/1.1 200 OK\r\nContent-Type: '+kind+b'\r\nContent-Length: '+
+                            str(len(body)).encode()+b'\r\nConnection: close\r\n\r\n'+body)
     sys.exit(0)
 
 from account_test import output
@@ -112,8 +116,8 @@ def check(q, events):
     capture(q, 'network')
     line(q, 'svc stop net')
     line(q, 'svc list')
-    output(q, 'net  stopped', 3)
-    output(q, 'http  waiting', 2)
+    output(q, 'net  stopped', 4)
+    output(q, 'http  waiting', 3)
     count = len(events)
     line(q, 'net renew')
     output(q, 'Network disabled')
@@ -144,6 +148,23 @@ def check(q, events):
     output(q, 'local-ok', 1)
     assert 'dns' in events[count:] and 'get' in events[count:]
     print('PASS local DNS, HTTP over TCP, revoke and restore', flush=True)
+    for state, expected in [('running',1),('stopped',1),('running',2)]:
+        line(q, 'svc '+('stop' if state=='stopped' else 'start')+' web')
+        before = events.count('dns')
+        q.keys(*'browser http','shift-semicolon','slash','slash',*'lab','slash',*'page','ret')
+        if state=='running':
+            output(q,'Page loaded',bottom=288)
+            output(q,'Isolated & readable',bottom=320)
+            output(q,'worker-complete',bottom=341)
+            capture(q,'web')
+        else:
+            output(q,'Web service disabled',bottom=288)
+            assert events.count('dns') == before
+        q.keys('f4')
+        line(q,'svc status web')
+        output(q,'CPL3 requests   '+str(expected),1)
+        output(q,'Worker faults   0')
+    print('PASS HTML worker, service stop without a kernel fallback and restart', flush=True)
     q.request('quit')
 
 

@@ -1,3 +1,6 @@
+#ifdef APERTUM_NATIVE
+#include "native_calculator.h"
+#else
 // Calculator: decimal input and results rounded to six fractional digits.
 typedef long long Fixed;
 #define UNIT 1000000LL
@@ -141,11 +144,22 @@ static void calcInput(char c) {
   calc.replace = 1;
   calc.places = -1;
 }
+#endif
 static void calculator(int x, int y, int click) {
   static char *labels[] = {"C", "<", "+/-", "/", "7", "8", "9", "*", "4", "5",
                            "6", "-", "1",   "2", "3", "+", "%", "0", ".", "="};
   char *keys = "c<~/789*456-123+%0.=";
   if (!click) {
+#ifdef APERTUM_NATIVE
+    CalcFrame *v=&calc.display;
+    char *out=v->value;
+    card(x,y,370,82,ink);
+    if (*v->op) txt(txt(x+16,y+8,muted,v->left)+10,y+8,mint,v->op);
+    if (v->error)
+      txt(x+15,y+40,0xffac99,
+          v->error==3 ? "Процесс недоступен" :
+          v->error==1 ? "Деление на ноль" : "Число слишком велико");
+#else
     char out[32];
     if (calc.negative && !calc.value) {
       out[0] = 45;
@@ -161,15 +175,23 @@ static void calculator(int x, int y, int click) {
     if (calc.error)
       txt(x + 15, y + 40, 0xffac99,
           calc.error == 1 ? "Деление на ноль" : "Число слишком велико");
+#endif
     else
       text(x + 350 - length(out) * 18, y + 31, white, out, 2);
     txt(x + 393, y + 6, mint, "ИСТОРИЯ");
-    if (!*calc.tape[0])
+#ifdef APERTUM_NATIVE
+    char (*tape)[48]=v->tape;
+    char (*answers)[24]=v->answers;
+#else
+    char (*tape)[48]=calc.tape;
+    char (*answers)[32]=calc.answers;
+#endif
+    if (!*tape[0])
       txt(x + 393, y + 46, muted, "Нет вычислений");
-    for (int i = 0; i < 5 && *calc.tape[i]; i++) {
+    for (int i = 0; i < 5 && *tape[i]; i++) {
       int v = y + 40 + i * 54;
-      txt(x + 393, v, muted, clipName(calc.tape[i], 20));
-      txt(x + 393, v + 20, white, calc.answers[i]);
+      txt(x + 393, v, muted, clipName(tape[i], 20));
+      txt(x + 393, v + 20, white, answers[i]);
     }
     txt(x + 393, y + 316, muted, "C   Очистить");
   }
