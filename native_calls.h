@@ -62,6 +62,7 @@ static U nativePermission(U op) {
     case AP_FIND: case AP_RESULTS: case AP_OPEN_RESULT: return AP_RIGHT_FIND;
     case AP_PRESENT: return AP_RIGHT_OUTPUT;
     case AP_WAIT: return AP_RIGHT_KEYS;
+    case AP_HEAP_INFO: case AP_HEAP_ALLOC: case AP_HEAP_FREE: case AP_HEAP_SEAL: case AP_HEAP_RESET:
     case AP_DESCRIBE: case AP_YIELD: return AP_RIGHT_INFO;
     case AP_OPEN: case AP_READ: case AP_CLOSE: return AP_RIGHT_READ;
     case AP_APPEND: return AP_RIGHT_APPEND;
@@ -228,6 +229,7 @@ static void nativeSnapshot(ApSnapshot *list) {
 
 // The process ID comes from the live slot. File operations check both the
 // session and descriptor on every call, including after a rename or purge.
+static U nativeHeap(NativePort *,ApCall *);
 static U unitClientCall(NativePort *,Process *,ApCall *);
 static U nativeState(NativePort *,Process *,ApCall *);
 static U searchRequest(NativePort *,Process *,ApCall *);
@@ -239,6 +241,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   U right=nativePermission(q->op);
   if (!right) return AP_BAD;
   if (!(p->caps&right)) return AP_DENIED;
+  if (q->op>=AP_HEAP_INFO && q->op<=AP_HEAP_RESET) return nativeHeap(p,q);
   if (right==AP_RIGHT_CLIENT) return unitClientCall(p,process,q);
   if (right==AP_RIGHT_DOCUMENT) return documentCall(p,q);
   if (right==AP_RIGHT_CHANNEL) return channelCall(p,process,q);

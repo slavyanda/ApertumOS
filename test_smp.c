@@ -144,6 +144,56 @@ static void nativeParallelCheck(void) {
   number(NATIVE_BATCH); report(" AP calls "); number(nativeApSlices-initial); report("\n");
 }
 
+static void heapParallel(void) {
+  static NativeTask tasks[NATIVE_BATCH];
+  int traps[NATIVE_BATCH];
+  U all=(1u<<NATIVE_BATCH)-1u,start=frameFree;
+  ApMemory regions[NATIVE_BATCH];
+  CHECK(!vmPages && !vmResident && !frameHeld && !vmHeaps);
+  for (U j=0;j<NATIVE_BATCH;j++) {
+    NativeTask *t=tasks+j;
+    CHECK(nativeStart(t,NATIVE_IMAGE(probe)));
+    *(U *)t->space->package=j;
+    CHECK(vmAllocate(t->space,j,514,regions+j)==AP_OK);
+    CHECK(regions[j].page==AHM_FIRST && regions[j].pages==514);
+    U *q=(U *)t->space->data;
+    q[11]=regions[j].page;
+    q[12]=regions[j].pages;
+  }
+  CHECK(frameHeld==NATIVE_BATCH*514 && !vmResident);
+  nativeRunGroup(tasks,all,traps,10);
+  U leaves[NATIVE_BATCH];
+  for (U j=0;j<NATIVE_BATCH;j++) {
+    UserSpace *s=tasks[j].space;
+    U *q=(U *)s->data;
+    CHECK(traps[j]==NATIVE_CALL && q[13]==0x5400000d+2*j);
+    CHECK(vmHeap(s)->tables==2 && vmHeap(s)->resident==2);
+    leaves[j]=(U)(vmTable(s,1)[1]>>12);
+    for (U k=0;k<j;k++) CHECK(leaves[k]!=leaves[j]);
+    CHECK((vmTable(s,1)[1]&(nxBit|7))==(nxBit|7));
+  }
+  CHECK(vmResident==NATIVE_BATCH*2 && frameHeld==NATIVE_BATCH*512);
+  for (U j=0;j<NATIVE_BATCH;j++) {
+    if (j==1 || j==2 || j==5) continue;
+    UserSpace *s=tasks[j].space;
+    ApCall q={.op=j==3?AP_HEAP_FREE:j==4?AP_HEAP_RESET:AP_HEAP_SEAL,.arg={regions[j].token}};
+    CHECK(vmCall(s,j,&q)==AP_OK);
+    if (j==3) CHECK(!s->pd[1] && !s->pd[2]);
+    else if (j==4) CHECK(!vmTable(s,1)[1] && vmOwned(s)==3);
+    else CHECK(!(vmTable(s,1)[1]&2));
+  }
+  nativeRunGroup(tasks,all,traps,10);
+  for (U j=0;j<NATIVE_BATCH;j++) {
+    U *q=(U *)tasks[j].space->data;
+    if (j<=6 && j!=4) CHECK(traps[j]==14);
+    else CHECK(traps[j]==NATIVE_CALL && q[14]==(j==4?0:0x5400000d+2*j));
+    nativeDrop(tasks+j);
+  }
+  CHECK(!vmPages && !vmResident && !frameHeld && !vmHeaps && frameFree==start);
+  CHECK(memoryCheck());
+  report("PASS private heap 12 tasks, two PTs each, guards, NX, seal, reset and release\n");
+}
+
 static void parallel(void) {
   userParallelInit();
   CHECK(userApCount==smpOnline-1);
@@ -219,6 +269,7 @@ static void parallel(void) {
   CHECK(memoryCheck());
   report("PASS private CR3, AP TSS, guards, timer deadline, cleanup\n");
   nativeParallelCheck();
+  heapParallel();
 }
 
 static void kernel(void) {

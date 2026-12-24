@@ -1,5 +1,9 @@
 #include "native_calls.h"
 #include "apx_state.h"
+_Static_assert(VM_UIDS>=PROFILE_COUNT,"one heap quota for every user");
+static U nativeHeap(NativePort *p,ApCall *q) {
+  return vmCall(p->space,p->uid,q);
+}
 
 static U nativeState(NativePort *p,Process *process,ApCall *q) {
   if (p->kind!=NATIVE_APX_STATE) return AP_DENIED;
@@ -85,7 +89,7 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     p->kind=kind;
     p->uid=currentUid;
     p->caps=nativeRights(kind);
-    if (p->caps&AP_RIGHT_GRAPHICS) p->space=t->space;
+    p->space=t->space;
     if ((p->caps&AP_RIGHT_DOCUMENT) && !documentBind(p,inode,t->space)) {
       nativeRelease(a);
       return 0;
@@ -93,7 +97,6 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     p->inode=inode;
     p->missing=inode<0;
     if (kind==NATIVE_REPORT) {
-      p->space=t->space;
       U n=initial?length((char *)initial):CAP;
       if (n>=CAP || !nativeSnapshotSize(p,n+1)) { nativeRelease(a);return 0; }
       memcpy(p->snapshot,initial,n);
@@ -106,7 +109,6 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
         nativeRelease(a);
         return 0;
       }
-      p->space=t->space;
       t->regs.dx=userVA(AP_FILE_PAGE);
     }
     Process *process=&proc[a];

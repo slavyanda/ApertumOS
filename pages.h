@@ -5,6 +5,9 @@ enum { PAGE_BYTES = 4096, PAGE_LIMIT = 16 * 1024 * 256, DMA_TOP = 1 << 20,
        FRAME_RESERVED = 0, FRAME_FREE, FRAME_HEAD, FRAME_TAIL };
 static B frameState[PAGE_LIMIT / 4];
 static U frameFree, frameTotal, frameCursor, frameEnd;
+// Physical commitments for anonymous demand pages. The backing frames
+// themselves remain interchangeable until the application first touches them.
+static U frameHeld;
 static U frameGet(U i) { return (frameState[i / 4] >> ((i % 4) * 2)) & 3; }
 static void frameSet(U i, U state) {
   U shift = (i % 4) * 2;
@@ -29,7 +32,7 @@ static int validMap(const B *map, L length, L stride) {
 }
 
 static int framesInit(const B *map, L length, L stride) {
-  frameCursor = frameEnd = frameFree = frameTotal = 0;
+  frameCursor = frameEnd = frameFree = frameTotal = frameHeld = 0;
   memset(frameState, 0, sizeof frameState);
   if (!validMap(map, length, stride)) return 0;
   // A reserved descriptor wins even if a buggy firmware overlaps two ranges.
@@ -59,7 +62,7 @@ static int framesInit(const B *map, L length, L stride) {
 }
 
 static U framesIn(U count, U alignment, U floor, U ceiling) {
-  if (!count || count > frameFree || !alignment || (alignment & (alignment-1)) ||
+  if (!count || frameFree < frameHeld || count > frameFree-frameHeld || !alignment || (alignment & (alignment-1)) ||
       alignment > PAGE_LIMIT) return 0;
   if (ceiling > frameEnd) ceiling = frameEnd;
   if (floor >= ceiling || count > ceiling - floor) return 0;

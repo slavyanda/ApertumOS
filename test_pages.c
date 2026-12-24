@@ -56,6 +56,12 @@ int main(void) {
   assert(region != MAP_FAILED);
   Descriptor ram[] = { RANGE(7, (L)region >> 12, 128) };
   assert(INIT(ram));
+  frameHeld=124;
+  assert(!framesTake(5,1,DMA_TOP));
+  U granted=framesTake(4,1,DMA_TOP);
+  assert(granted && frameFree==frameHeld && !framesTake(1,1,DMA_TOP));
+  assert(framesRelease(granted));
+  frameHeld=0;
   memset(region, 0xff, len);
   B *p = newPages(4, 4, DMA_TOP);
   assert(p && !((L)p & 16383) && frameFree == 124);

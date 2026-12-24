@@ -247,10 +247,11 @@ static U demandLive,demandFaults,demandDenied;
 static B *userBacking(UserSpace *s,U page) {
   return (B *)(s->pt[page]&0x000ffffffffff000ULL);
 }
+#include "user_heap.h"
 static int userResolve(UserSpace *s,L address,U bits) {
   if (bits!=4 && bits!=6) return 0;
   L relative=address-userVA(0);
-  if (relative>=512*PAGE_BYTES) return 0;
+  if (relative>=512*PAGE_BYTES) return vmResolve(s,relative,bits);
   U page=relative/PAGE_BYTES;
   if ((page-UV_RAM>=USER_RAM && page-UV_STACK>=USER_STACK-1) || s->pt[page]) return 0;
   B *backing=newPages(1,1,PAGE_LIMIT);
@@ -311,13 +312,14 @@ static UserSpace *userCreate(B *text, U pages) {
 }
 static inline U userResident(const UserSpace *s) {
   if (!s) return 0;
-  U pages=sizeof *s/PAGE_BYTES;
+  U pages=sizeof *s/PAGE_BYTES+vmOwned((UserSpace *)s);
   for (U i=0;i<USER_RAM;i++) pages+=!!s->pt[UV_RAM+i];
   for (U i=0;i<USER_STACK-1;i++) pages+=!!s->pt[UV_STACK+i];
   return pages;
 }
 static void userDestroy(UserSpace *s) {
   if (!s) return;
+  vmDestroy(s);
   for (U j=0;j<USER_RAM;j++) userReleaseLazy(s,UV_RAM+j);
   for (U j=0;j<USER_STACK-1;j++) userReleaseLazy(s,UV_STACK+j);
   memset(s, 0, sizeof *s);

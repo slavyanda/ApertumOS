@@ -51,8 +51,12 @@ static inline void number(ApRow *r,ApWord value) {
   add(r,d+n);
 }
 static inline void pad(ApRow *r,ApWord length) {
-  ApWord n=sizeOf(r->text);
-  while (n<length && n<AP_LINE-1) r->text[n++]=' ';
+  ApWord n=0,column=0;
+  while (r->text[n]) {
+    column+=((unsigned char)r->text[n]&192)!=128;
+    ++n;
+  }
+  while (column++<length && n<AP_LINE-1) r->text[n++]=' ';
   r->text[n]=0;
 }
 static inline void show(ApCall *q,ApView *v) {

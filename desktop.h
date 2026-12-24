@@ -504,6 +504,16 @@ void command() {
     logCount("USB pointers: ", pointers);
     logCount("Interrupt transfers: ", transfers);
     logCount("Controller / transfer errors: ", errors);
+  } else if (eq(line,"heap")) {
+    logline("AHM1 / private demand-paged RAM");
+    a4Log("Reserved pages     ",vmPages);
+    a4Log("Resident pages     ",vmResident);
+    a4Log("Promised pages     ",frameHeld);
+    a4Log("Page faults        ",vmFaults);
+    a4Log("Failed allocations ",vmDenials);
+    a4Log("Per app MiB        ",AHM_MAX_PAGES/256);
+    a4Log("Per user MiB       ",VM_PER_UID/256);
+    a4Log("User pages         ",vmByUid[currentUid]);
   } else if (eq(line, "mem")) {
     logline("Native " NATIVE_VERSION " / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);

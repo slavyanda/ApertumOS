@@ -1,0 +1,7 @@
+{
+  "id": "memcheck",
+  "name": "Memory Check",
+  "author": "ApertumOS",
+  "version": "1.0",
+  "description": "Check separate process memory, demand paging, quotas and seals"
+}

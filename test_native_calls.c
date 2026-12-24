@@ -101,6 +101,10 @@ static void userMap(UserSpace *s,U index,B *p,U pages,L flags) {
   }
 }
 #include "native_calls.h"
+static U nativeHeap(NativePort *p,ApCall *q) {
+  assert(p->uid==(U)currentUid && p->space && q->op==AP_HEAP_INFO);
+  return AP_OK;
+}
 static U unitClientCall(NativePort *p,Process *process,ApCall *q) {
   assert(p->kind==NATIVE_APX_CLIENT && process && q && q->op==AP_UNIT_INFO);
   return AP_OK;
@@ -483,6 +487,7 @@ int main(void) {
       if (op==AP_YIELD || op==AP_SEND || op==AP_RECEIVE) continue;
       assert(invoke(&p,op,0,NULL)==AP_DENIED);
     }
+    assert(invoke(&p,AP_HEAP_INFO,0,NULL)==AP_OK);
     p.caps|=AP_RIGHT_FIND;
     assert(invoke(&p,AP_FIND,0,NULL)==AP_DENIED);
   }

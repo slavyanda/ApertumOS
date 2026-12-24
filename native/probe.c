@@ -3,6 +3,26 @@
 typedef unsigned int U;
 __attribute__((section(".entry")))
 void start(volatile U *q, U *ram, const U *arg) {
+  if (q[11]) {
+    const U index=arg[0],value=0x2a000000u+index;
+    volatile U *p=(volatile U *)(0xffff800000000000ULL+4096ULL*q[11]);
+    U words=1024*q[12];
+    if (p[0] || p[words-1]) __builtin_trap();
+    p[0]=value;
+    p[words-1]=value+13;
+    q[13]=p[0]+p[words-1];
+    asm volatile("int $0x81" ::: "memory","cc");
+    if (index==0) p[0]=1;                      // sealed
+    if (index==1) p[-1]=1;                     // lower guard
+    if (index==2) p[words]=1;                  // upper guard
+    if (index==3) q[14]=p[0];                  // released
+    if (index==4) q[14]=p[0]+p[words-1];       // decommitted
+    if (index==5) ((void (*)(void))p)();       // NX
+    if (index==6) p[1024]=1;                   // absent and sealed
+    if (index>=7) q[14]=p[0]+p[words-1]+p[1024];
+    asm volatile("int $0x81" ::: "memory","cc");
+    return;
+  }
   volatile U local=arg[0];
   const char *alphabet="abcdefgh";
   ram[0]=0;
