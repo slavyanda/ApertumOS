@@ -61,7 +61,7 @@ void window(int id) {
     if (details) {
       char *keys[]={"Версия","Архитектура","Свободно при старте","Экран"};
       for(int i=0;i<4;i++) txt(x,y+109+37*i,muted,keys[i]);
-      txt(x+248,y+109,white,"Native 09");
+      txt(x+248,y+109,white,"Native " NATIVE_VERSION);
       txt(x+248,y+146,white,"x86-64");
       txt(txt(x+248,y+183,white,num(ram/256)),y+183,white," МиБ");
       int pw=txt(x+248,y+220,white,num(W));

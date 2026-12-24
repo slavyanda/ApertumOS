@@ -146,6 +146,13 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-{VERSION}.md
     payload = Path('payload.bin').read_bytes()
     if not payload.startswith(b'MZ') or not efi.startswith(b'MZ') or efi.count(payload) != 1:
         raise ValueError('Run build.py --live last to embed the disk loader in BOOTX64.EFI')
+    # The Live executable also contains a complete copy of the disk loader.
+    # Check each independently, so one current label cannot hide a stale one.
+    live_code = efi.replace(payload, b'', 1)
+    picker = f'NATIVE {VERSION}  /  UEFI BOOT PICKER'.encode()
+    installer = f'APERTUM OS    /    NATIVE {VERSION}'.encode()
+    if picker not in payload or picker not in live_code or installer not in live_code:
+        raise ValueError(f'Boot menu or installer version does not match Native {VERSION}')
     licenses = {file: Path(file).read_bytes() for file in (
         'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'BearSSL-LICENSE.txt', 'FONT-LICENSE.txt')}
     with tempfile.TemporaryDirectory() as tmp:

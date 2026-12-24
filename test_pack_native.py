@@ -20,8 +20,10 @@ class PackageTests(unittest.TestCase):
         self.boot = self.enterContext(patch.object(pack.mouse_test, 'run'))
         for name in ('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'BearSSL-LICENSE.txt', 'FONT-LICENSE.txt'):
             Path(name).write_text(name, encoding='ascii')
-        Path('payload.bin').write_bytes(b'MZdisk')
-        self.efi = b'MZlive-MZdisk'
+        menu = f'NATIVE {pack.VERSION}  /  UEFI BOOT PICKER'.encode()
+        disk = b'MZdisk' + menu
+        Path('payload.bin').write_bytes(disk)
+        self.efi = (b'MZlive' + menu + f'APERTUM OS    /    NATIVE {pack.VERSION}'.encode() + disk)
         Path('BOOTX64.EFI').write_bytes(self.efi)
         self.usb = Path(pack.ssd.USB)
         self.usb.write_bytes(f'ApertumOS Native {pack.VERSION} Live.'.encode() + self.efi)
@@ -59,6 +61,19 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'No desktop'):
             pack.package(self.output, fat32_only=True)
         self.assertFalse(self.output.exists())
+
+    def test_stale_labels(self):
+        for label in (b'MZliveNATIVE ', b'MZdiskNATIVE ', b'APERTUM OS    /    NATIVE '):
+            with self.subTest(label=label):
+                expected = label + pack.VERSION.encode()
+                old = self.efi.replace(expected, label + b'00')
+                Path('BOOTX64.EFI').write_bytes(old)
+                Path('payload.bin').write_bytes(old[old.index(b'MZdisk'):])
+                self.usb.write_bytes(f'ApertumOS Native {pack.VERSION} Live.'.encode() + old)
+                with self.assertRaisesRegex(ValueError, 'Boot menu or installer version'):
+                    pack.package(self.output, fat32_only=True)
+                self.boot.assert_not_called()
+                self.assertFalse(self.output.exists())
 
     def test_mixed_builds(self):
         self.usb.write_bytes(b'old media')

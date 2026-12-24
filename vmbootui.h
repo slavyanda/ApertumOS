@@ -2,7 +2,7 @@ static const BootChoice vmBootChoices[] = {
 #ifdef APERTUM_LIVE
   {'1', BOOT_USB, "Live desktop", "Try ApertumOS without saving changes"},
 #else
-  {'1', BOOT_DRIVE, "Native 09", "Start ApertumOS with automatic video settings"},
+  {'1', BOOT_DRIVE, "Native " NATIVE_VERSION, "Start ApertumOS with automatic video settings"},
 #endif
   {'2', BOOT_DISPLAY, "1024 x 768", "Start ApertumOS at 1024 x 768 if available"},
   {'3', BOOT_DISPLAY, "1280 x 720", "Start ApertumOS at 1280 x 720 if available"},
@@ -51,7 +51,7 @@ static void vmBootMenu(void *table, Fn *bs) {
   copy(mode + length(mode), " x ");
   copy(mode + length(mode), num(H));
   for (;;) {
-    bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 08  /  UEFI BOOT PICKER",
+    bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE " NATIVE_VERSION "  /  UEFI BOOT PICKER",
                status, seconds, full);
     full = 0;
     if (cursor.visible) pointerFrame();
@@ -106,7 +106,7 @@ static void vmBootMenu(void *table, Fn *bs) {
   }
 done:
   bs[14](timer);
-  bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE 08  /  UEFI BOOT PICKER",
+  bootPicker(vmBootChoices, VM_BOOT_COUNT, selected, "NATIVE " NATIVE_VERSION "  /  UEFI BOOT PICKER",
              safeBoot ? "Starting ApertumOS in safe graphics mode" : "Starting ApertumOS...",
              0, 0);
   displayValid = 0;

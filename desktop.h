@@ -1,3 +1,4 @@
+#include "native_version.h"
 static int rtc(int);
 // Shared geometry for drawing and hit testing.
 #define midX ((W - 1024) / 2)
@@ -425,7 +426,7 @@ void command() {
     logCount("Interrupt transfers: ", xh.completions);
     logCount("Controller / transfer errors: ", xh.errors);
   } else if (eq(line, "mem")) {
-    logline("Native 09 / 4 KiB pages / identity map");
+    logline("Native " NATIVE_VERSION " / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
     logCount("Free pages: ", frameFree);
     logCount("Page table pages: ", tablePages);
@@ -452,7 +453,7 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Native 09 / x86_64 / GOP");
+    logline("Apertum Native " NATIVE_VERSION " / x86_64 / GOP");
     logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
@@ -514,11 +515,11 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell Native 09   |   help");
+  logline("Apertum shell Native " NATIVE_VERSION "   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
          : recovered ? "Восстановлен индекс AFS"
-                     : liveMode ? "Live   Файлы временные" : "Native 09 готова к работе");
+                     : liveMode ? "Live   Файлы временные" : "Native " NATIVE_VERSION " готова к работе");
 }
 int step(char *s, int i) { return i + 1 + ((B)s[i] >= 192); }
 int back(char *s, int i) { return i - 1 - ((B)s[i - 1] >= 128); }
