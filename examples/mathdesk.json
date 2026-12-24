@@ -1,0 +1,8 @@
+{
+  "id": "mathdesk",
+  "name": "Math Desk",
+  "version": "1.0",
+  "author": "ApertumOS",
+  "description": "A graphical client of an explicitly connected local ASU1 service",
+  "client": true
+}

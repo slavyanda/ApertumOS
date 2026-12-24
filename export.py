@@ -83,6 +83,25 @@ def profile_owners(index, entries, current, extra=None, native=False):
 AKV_HEADER=struct.Struct('<4s5I32s24s')
 
 
+def unit_record(data, uid):
+    if len(data)!=256:
+        return False
+    tag,owner,generation,check=struct.unpack_from('<4sIII',data)
+    if (tag!=b'AUP1' or owner!=uid or not generation or zlib.crc32(data[16:])!=check):
+        return False
+    names=set()
+    for pos in range(16,256,60):
+        name,revision,digest=struct.unpack_from('<24sI32s',data,pos)
+        if not revision:
+            if any(name) or any(digest):
+                return False
+            continue
+        if revision>2147483647 or name in names or not re.fullmatch(rb'[a-z][a-z0-9_-]*\0+',name):
+            return False
+        names.add(name)
+    return True
+
+
 def state_record(data,name,owner):
     if not AKV_HEADER.size<=len(data)<=AKV_HEADER.size+3984:
         return False
@@ -214,6 +233,9 @@ def snapshot(raw, which, *, locations=False):
             # active APS1 record followed by at most one alternate record.
             if name.endswith(('/@publisher','/@native')) and n==40:
                 name+='.pin'
+            elif name.endswith('/@units'):
+                uid=owner_ids[i] if profiled else 0
+                name+='.aup' if unit_record(raw[offset:offset+n],uid) else '.invalid'
             elif name.endswith('/@services') and n==16:
                 tag, revision, mask, inv = struct.unpack_from('<4sIII', raw, offset)
                 valid = (tag == b'ASB1' and revision and mask <= 255 and mask ^ inv == 0xffffffff

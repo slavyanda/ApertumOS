@@ -3,7 +3,7 @@
 enum { SERVICE_PANEL=20 };
 enum { SVC_NET, SVC_HTTP, SVC_APPS, SVC_AUTOSAVE,
 #ifdef APERTUM_NATIVE
-       SVC_WEB, SVC_SEARCH, SVC_SHARE,
+       SVC_WEB, SVC_SEARCH, SVC_SHARE, SVC_UNITS,
 #endif
        SYSTEM_SERVICES };
 static SvcManager svcManager;
@@ -102,11 +102,13 @@ static int svcAutosave(int phase) {
 #include "native_web.h"
 #include "search_service.h"
 #include "share_service.h"
+#include "unit_manager.h"
 static void dropSessionWorkers(void) {
   // Clear the parsing stack, not only the data and input pages. The next
   // poll creates a fresh worker before accepting another user's request.
   searchStop(&searchWorker);
   shareAnnounced=-1;
+  unitForget();
 }
 static U webJobs, webFailures;
 static int webPendingFault;
@@ -138,6 +140,7 @@ static void servicesInit(void) {
       || !svcRegister(&svcManager,SVC_WEB,"web",0,1,svcWeb)
       || !svcRegister(&svcManager,SVC_SEARCH,"search",0,1,svcSearch)
       || !svcRegister(&svcManager,SVC_SHARE,"share",0,100,svcShare)
+      || !svcRegister(&svcManager,SVC_UNITS,"units",1u<<SVC_APPS,1,svcUnits)
 #endif
       ) {
     logline("Service registration failed");
@@ -233,6 +236,11 @@ static void svcPrint(U id,U operation,int verbose) {
   a4Log("Polls           ",p.polls);
   a4Log("Failures        ",p.failures);
 #ifdef APERTUM_NATIVE
+  if (id==SVC_UNITS) {
+    a4Log("Private workers ",unitCount());
+    a4Log("Requests served ",unitTotal);
+    a4Log("Worker faults   ",unitFaults);
+  }
   if (id==SVC_SEARCH) {
     a4Log("CPL3 worker PID ",searchWorker.pid);
     a4Log("CPL3 requests   ",searchRequests);
@@ -294,7 +302,7 @@ static int serviceCommand(char *inputLine) {
 }
 
 static void servicePanel(int click) {
-  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск", "Обмен файлами" };
+  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск", "Обмен файлами", "Личные службы" };
   static char *state[]={ "Остановлена","Ждёт зависимость","Работает","Повтор запуска","Сбой","Недоступна" };
   int extra=64*(SYSTEM_SERVICES-4),x=(W-780)/2,y=max(0,(dockY-440-extra)/2);
   int admin=svcAdmin();

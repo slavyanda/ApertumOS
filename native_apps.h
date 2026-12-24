@@ -47,7 +47,9 @@ static int nativeRecipient(int a) {
          (p->caps&AP_RIGHT_IPC);
 }
 
+static void unitDetach(int a);
 static void nativeRelease(int a) {
+  unitDetach(a);
   NativeTask *t=&nativeTasks[a-A1_END];
   NativePort *p=&nativePorts[a-A1_END];
   channelCut(a);
@@ -60,7 +62,7 @@ static void nativeRelease(int a) {
 }
 
 static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial) {
-  if (!userReady() || currentUid<0 || kind>NATIVE_APX_WRITER ||
+  if (!userReady() || currentUid<0 || kind>NATIVE_APX_CLIENT ||
       ((kind>=NATIVE_APX)!=(pkg!=0))) return 0;
   if (kind==NATIVE_VIEWER && ((U)inode>=INBOX || nodes[inode].type!=TXT || hidden(inode)))
     return 0;
@@ -132,7 +134,8 @@ static int nativeLaunch(U kind,int inode) {
 // native key. Do not start external code without a working preemption timer.
 static int nativeLaunchPackage(int id) {
   const Package *p=(const Package *)files[id];
-  U kind=(p->rights&AP_RIGHT_CHANNEL)?NATIVE_APX_CHANNEL:
+  U kind=(p->rights&AP_RIGHT_CLIENT)?NATIVE_APX_CLIENT:
+         (p->rights&AP_RIGHT_CHANNEL)?NATIVE_APX_CHANNEL:
          (p->rights&AP_RIGHT_GRAPHICS)?NATIVE_APX_GRAPHICS:
          (p->rights&AP_RIGHT_STATE)?NATIVE_APX_STATE:
          (p->rights&AP_RIGHT_IPC)?NATIVE_APX_IPC:NATIVE_APX;
@@ -359,6 +362,7 @@ static void nativeWindow(int a,int x,int y) {
       p->caps&AP_RIGHT_CHANNEL?"Канал по запросу  /  APM1":
       p->kind==NATIVE_FINDER?"Личные документы":
       p->kind==NATIVE_APX?"Окно и клавиши":
+      p->kind==NATIVE_APX_CLIENT?"Подключение к личной службе":
       p->kind==NATIVE_APX_STATE?"Личные данные программы":
       p->kind==NATIVE_APX_IPC?"Окно, клавиши и IPC":
       (p->caps&AP_RIGHT_APPEND)? "Только добавление" : "Только чтение");

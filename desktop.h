@@ -340,7 +340,7 @@ void command() {
   indexh = -1;
   logline(line);
   if (flowCommand(line) || nativeCommand(line) || accountCommand(line) || shareCommand(line) ||
-      serviceCommand(line) || networkCommand(line)) {
+      unitCommand(line) || serviceCommand(line) || networkCommand(line)) {
     cursor = line[0] = 0;
     return;
   }
@@ -417,6 +417,7 @@ void command() {
     logline("users expand | users enable/disable NAME | users quota");
     logline("users init NAME | users add NAME | users | passwd | switch");
     logline("journal | read FILE | find TEXT | plot | monitor | runtime");
+    logline("unit list | enable | disable | status | bind | call");
     logline("share list | share send USER FILE | share get FROM FILE");
     logline("svc | svc list | svc status NAME | svc log | isolation");
     logline("net | net test | get URL | pkg online | pkg fetch ID");

@@ -8,7 +8,9 @@ static char *notice = "";
 static int nativeLaunchPackage(int id);
 static int reservedPid(U pid);
 static L publisherChanges[2];
+static void unitChanged(char *id);
 static void stopPackages(char *id,int native) {
+  if (native) unitChanged(id);
   for (int a=BUILTIN;a<APP_END;a++) {
     Package *p=(Package *)proc[a].code;
     if (win[a].active && (a<A1_END || p->magic==APX_MAGIC) &&
@@ -183,6 +185,9 @@ static int removePkg(int j) {
 #endif
     return 0;
   }
+#ifdef APERTUM_NATIVE
+  unitChanged(old.name);
+#endif
   for (int a = BUILTIN; a < APP_END; a++)
     if (win[a].active && eq(((Package *)proc[a].code)->id, old.name))
       closeApp(a);
@@ -379,7 +384,9 @@ static void shell(char *line) {
       logline(p->version);
 #ifdef APERTUM_NATIVE
       if (p->magic==APX_MAGIC)
-        logline(p->rights&AP_RIGHT_DOCUMENT ? "APX1 / window, keys, selected document" :
+        logline(p->rights==AP_RIGHT_SERVICE ? "APX1 / supervised service only" :
+                p->rights&AP_RIGHT_CLIENT ? "APX1 / window, keys, user-bound service" :
+                p->rights&AP_RIGHT_DOCUMENT ? "APX1 / window, keys, selected document" :
                 p->rights&AP_RIGHT_CHANNEL ? "APX1 / window, keys, user-paired channel" :
                 p->rights&AP_RIGHT_GRAPHICS ? "APX1 / window, keys, private pixels" :
                 p->rights&AP_RIGHT_STATE ? "APX1 / window, keys, private storage" :

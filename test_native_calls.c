@@ -101,6 +101,10 @@ static void userMap(UserSpace *s,U index,B *p,U pages,L flags) {
   }
 }
 #include "native_calls.h"
+static U unitClientCall(NativePort *p,Process *process,ApCall *q) {
+  assert(p->kind==NATIVE_APX_CLIENT && process && q && q->op==AP_UNIT_INFO);
+  return AP_OK;
+}
 static U nativeState(NativePort *p,Process *process,ApCall *q) {
   assert(p->kind==NATIVE_APX_STATE && process && q && q->op==AP_STATE_LOAD);
   return AP_OK;
@@ -475,13 +479,20 @@ int main(void) {
   assert(nativeDispatch(&p,&process,&request)==AP_BAD);
   for (U kind=NATIVE_APX;kind<=NATIVE_APX_IPC;kind++) {
     p=port(kind,-1);
-    for (U op=AP_OPEN;op<=AP_DOC_PAINT;op++) {
+    for (U op=AP_OPEN;op<=AP_UNIT_CLOSE;op++) {
       if (op==AP_YIELD || op==AP_SEND || op==AP_RECEIVE) continue;
       assert(invoke(&p,op,0,NULL)==AP_DENIED);
     }
     p.caps|=AP_RIGHT_FIND;
     assert(invoke(&p,AP_FIND,0,NULL)==AP_DENIED);
   }
+  p=port(NATIVE_APX_CLIENT,-1);
+  assert(invoke(&p,AP_UNIT_INFO,0,NULL)==AP_OK);
+  assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_SEND,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_CHANNEL_INFO,0,NULL)==AP_DENIED);
+  p.signal=1;
+  assert(nativeDequeue(&p)==AP_UNIT_EVENT);
   p=port(NATIVE_APX_STATE,-1);
   assert(invoke(&p,AP_STATE_LOAD,0,NULL)==AP_OK);
   assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);

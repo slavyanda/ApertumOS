@@ -17,9 +17,9 @@ def check(q):
     def panel(p, running):
         # No NIC on this VM. The first two status bars are net and http.
         muted = (69, 91, 115)
-        return (p((280, 179)) == p((280, 243)) == muted and
-                p((280, 307)) == (BLUE if running else muted) and
-                p((280, 371)) == BLUE)
+        return (p((280, 147)) == p((280, 211)) == muted and
+                p((280, 275)) == (BLUE if running else muted) and
+                p((280, 339)) == BLUE)
 
     def counters(p):
         return tuple(p((x + i, y + j)) for x, y in ((266, 257), (383, 477))
@@ -33,7 +33,7 @@ def check(q):
     line(q, 'svc stop apps')
     line(q, 'svc')
     q.wait('scheduler stopped via terminal', lambda p: panel(p, False))
-    click(q, 792, 307)
+    click(q, 792, 275)
     q.wait('scheduler started via panel', lambda p: panel(p, True))
     capture(q, 'services')
     q.keys('esc')
@@ -46,7 +46,7 @@ def check(q):
     q.keys('meta_l-r')
     line(q, 'services.msc')
     q.wait('service panel from Run', lambda p: panel(p, True))
-    click(q, 792, 307)
+    click(q, 792, 275)
     q.wait('scheduler stopped via panel', lambda p: panel(p, False))
     q.keys('esc')
     q.wait('back to A1 window', lambda p: not panel(p, False))
@@ -57,7 +57,7 @@ def check(q):
     q.keys('meta_l-r')
     line(q, 'svc')
     q.wait('stop survives panel close', lambda p: panel(p, False))
-    click(q, 920, 307)
+    click(q, 920, 275)
     q.wait('restart from panel', lambda p: panel(p, True))
     q.keys('esc')
     q.wait('A1 resumed', lambda p: not panel(p, True) and counters(p) != frozen)

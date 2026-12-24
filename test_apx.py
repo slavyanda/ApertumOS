@@ -28,6 +28,12 @@ def fixtures(folder):
         (folder/(name+'.apx')).write_bytes(signed)
     manifest=apx.manifest(dict(spec,id='persist',state=True),image.read_bytes())
     (folder/'data.apx').write_bytes(aps.sign_envelope(manifest,key,1,apx.package_id))
+    service=apx.manifest(dict(spec,id='headless',service=True),image.read_bytes())
+    client=apx.manifest(dict(spec,id='client',client=True),image.read_bytes())
+    assert struct.unpack_from('<I',service,20)[0]==apx.SERVICE
+    assert struct.unpack_from('<I',client,20)[0]==apx.BASIC|apx.CLIENT
+    for name,payload,revision in [('host',service,3),('host2',service,4),('client',client,1)]:
+        (folder/(name+'.apx')).write_bytes(aps.sign_envelope(payload,key,revision,apx.package_id))
     bad=bytearray((folder/'units.apx').read_bytes())
     bad[-1]^=1
     (folder/'bad.apx').write_bytes(bad)
@@ -66,6 +72,8 @@ def check(folder,host):
     spec=json.loads(Path('examples/units.json').read_text())
     image=(folder/'units.apn').read_bytes()
     for mutation in ({'id':'../name'},{'name':'x'*24},{'author':'A\0B'},
+                     {'client':1},{'service':1},{'service':True,'client':True},
+                     {'service':True,'document':True},{'service':True,'ipc':True},
                      {'ipc':1},{'state':1},{'ipc':True,'state':True},{'read':True},{'id':'@native'}):
         reject(apx.manifest,spec|mutation,image)
     exact=apx.IMAGE.pack(b'APN1',32496,0,0)+bytes(32496)

@@ -4,6 +4,7 @@
 #include "native_surface.h"
 #include "native/channel.h"
 #include "native/document.h"
+#include "native/unit.h"
 typedef struct {
   B *draft,*original;
   L nextWrite;
@@ -14,7 +15,7 @@ typedef struct {
 typedef struct { U bytes,sequence; B data[APM_MAX]; } NativePacket;
 typedef struct { int slot; U token,pid,sent,head,count; NativePacket queue[APM_DEPTH]; } NativeChannel;
 enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC, NATIVE_APX_STATE, NATIVE_APX_GRAPHICS,
-       NATIVE_APX_CHANNEL,NATIVE_APX_READER,NATIVE_APX_WRITER };
+       NATIVE_APX_CHANNEL,NATIVE_APX_READER,NATIVE_APX_WRITER,NATIVE_APX_CLIENT };
 typedef struct SearchJob SearchJob;
 typedef struct {
   SearchJob *search;
@@ -36,6 +37,7 @@ _Static_assert(CAP==AP_FILE_LIMIT && APP_END-BUILTIN<=AP_PROCESSES,"APC1 bounds"
 
 static U nativeRights(U kind) {
   U common=AP_RIGHT_OUTPUT|AP_RIGHT_KEYS|AP_RIGHT_INFO;
+  if (kind==NATIVE_APX_CLIENT) return common|AP_RIGHT_CLIENT;
   if (kind==NATIVE_EDITOR || kind==NATIVE_APX_READER || kind==NATIVE_APX_WRITER)
     return common|AP_RIGHT_DOCUMENT;
   if (kind==NATIVE_TALK || kind==NATIVE_APX_CHANNEL) return common|AP_RIGHT_CHANNEL;
@@ -52,6 +54,7 @@ static U nativeRights(U kind) {
 #include "native_channel.h"
 static U nativePermission(U op) {
   switch (op) {
+    case AP_UNIT_INFO: case AP_UNIT_ASK: case AP_UNIT_TAKE: case AP_UNIT_CLOSE: return AP_RIGHT_CLIENT;
     case AP_DOC_LOAD: case AP_DOC_SAVE: case AP_DOC_PAINT: return AP_RIGHT_DOCUMENT;
     case AP_CHANNEL_INFO: case AP_CHANNEL_READ: case AP_CHANNEL_SEND: case AP_CHANNEL_CLOSE: return AP_RIGHT_CHANNEL;
     case AP_SURFACE_CREATE: case AP_BLIT: case AP_SURFACE_DROP: return AP_RIGHT_GRAPHICS;
@@ -97,7 +100,7 @@ static void nativeQueue(NativePort *p,U key) {
   if (p->count<NATIVE_EVENTS) p->queue[(p->head+p->count++)%NATIVE_EVENTS]=key;
 }
 static U nativeDequeue(NativePort *p) {
-  if (p->signal && !p->count) { p->signal=0; return AP_CHANNEL_EVENT; }
+  if (p->signal && !p->count) { p->signal=0; return p->caps&AP_RIGHT_CLIENT?AP_UNIT_EVENT:AP_CHANNEL_EVENT; }
   if (!p->count) return 0;
   U key=p->queue[p->head];
   p->head=(p->head+1)%NATIVE_EVENTS;
@@ -225,6 +228,7 @@ static void nativeSnapshot(ApSnapshot *list) {
 
 // The process ID comes from the live slot. File operations check both the
 // session and descriptor on every call, including after a rename or purge.
+static U unitClientCall(NativePort *,Process *,ApCall *);
 static U nativeState(NativePort *,Process *,ApCall *);
 static U searchRequest(NativePort *,Process *,ApCall *);
 static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
@@ -235,6 +239,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   U right=nativePermission(q->op);
   if (!right) return AP_BAD;
   if (!(p->caps&right)) return AP_DENIED;
+  if (right==AP_RIGHT_CLIENT) return unitClientCall(p,process,q);
   if (right==AP_RIGHT_DOCUMENT) return documentCall(p,q);
   if (right==AP_RIGHT_CHANNEL) return channelCall(p,process,q);
   if (right==AP_RIGHT_GRAPHICS) {

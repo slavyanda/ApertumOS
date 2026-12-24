@@ -1,0 +1,8 @@
+{
+  "id": "mathd",
+  "name": "Math Service",
+  "version": "1.0",
+  "author": "ApertumOS",
+  "description": "ASU1 expression evaluator without file, window or network access",
+  "service": true
+}

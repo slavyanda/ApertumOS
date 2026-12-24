@@ -1,5 +1,58 @@
 #include "share_store.h"
 #include "service_policy.h"
+#include "unit_policy.h"
+static void testUnitGrant(Drive *d) {
+  UnitGrant g={0},changed={0};
+  UnitPolicy p,loaded;
+  assert(currentUid==0 && !unitSigned("units",&g));
+  int first=importTest("host.apx"),next=importTest("host2.apx");
+  int client=importTest("client.apx");
+  assert(apsInstall(first) && apsInstall(client));
+  assert(!unitSigned("client",&g) && unitSigned("headless",&g));
+  assert(g.revision==3 && !strcmp(g.name,"headless"));
+  assert(unitPolicyRead(&p) && !p.generation);
+  p.allowed[0]=g;
+  assert(unitPolicyWrite(&p) && p.generation==1);
+  int slot=idByName(APPS,unitKey);
+  assert(slot>0 && !listed(slot) && !apsLaunch(slot));
+  assert(unitPolicyRead(&loaded) && !memcmp(&loaded,&p,sizeof p));
+  for (U j=0;j<sizeof p;j++) {
+    if (j>=8 && j<12) continue;
+    files[slot][j]^=0x40;
+    assert(!unitPolicyRead(&loaded) && !loaded.generation);
+    files[slot][j]^=0x40;
+  }
+  assert(unitPolicyRead(&loaded));
+  loaded.allowed[2]=g;
+  assert(!unitPolicyWrite(&loaded));
+  loaded.allowed[2].name[0]='@';
+  assert(!unitPolicyWrite(&loaded));
+  loaded.allowed[2].name[0]='a';
+  loaded.allowed[2].name[10]=1;
+  assert(!unitPolicyWrite(&loaded));
+  assert(apsInstall(next) && unitSigned("headless",&changed));
+  assert(changed.revision==4 && memcmp(changed.digest,g.digest,32));
+  assert(selectProfile(1) && unitPolicyRead(&loaded) && !loaded.generation &&
+         !unitSigned("headless",&changed) && !unitPolicyWrite(&p));
+  assert(selectProfile(0) && unitPolicyRead(&p) && p.generation==1);
+  for (U j=1;j<=4;j++) {
+    loaded=p;
+    loaded.allowed[0]=changed;
+    writes=0;failWrite=j;
+    assert(!unitPolicyWrite(&loaded) && ioError && writes==j);
+    failWrite=0;
+    restart(d);
+    apsMount();
+    assert(mounted && selectProfile(0) && unitPolicyRead(&loaded));
+    assert(!memcmp(&p,&loaded,sizeof p));
+  }
+  assert(unitSigned("headless",&changed) && changed.revision==4);
+  p.allowed[0]=changed;
+  assert(unitPolicyWrite(&p));
+  assert(unitPolicyRead(&loaded) && loaded.generation==2 && !memcmp(&loaded,&p,sizeof p));
+  puts("PASS AUP1 exact signed version, UID, duplicate names, 252 mutations and 4 torn writes");
+}
+
 static void testManualStart(Drive *d) {
   svcMountPolicy();
   assert(!svcInvalid && !svcManual && !svcRevision && !svcPersist(256));
@@ -254,6 +307,7 @@ static void testApx(Drive *d,char *key,int a1,int app) {
   assert(apsSetPublisher(src,key,0,1) && apsLaunch(id));
   testShares(d,src,bad,id);
   testManualStart(d);
+  testUnitGrant(d);
   files[idByName(APPS,apxName)][0]^=1;
   apsMount();
   assert(apxPolicy.mode==APS_INVALID && !apsLaunch(id) && apsLaunch(app));
