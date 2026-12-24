@@ -1,0 +1,9 @@
+{"cores": 1, "disk": "ahci", "mib": 96}
+{"image": "ApertumOS-Native11-Disk.zip", "trial": 1, "write_s": 8.966, "verify_s": 5.262, "write_MiBs": 10.71, "verify_MiBs": 18.25, "mixed_s": 8.474, "launcher_ms": 7856}
+{"image": "ApertumOS-Native12-Disk.zip", "trial": 1, "write_s": 3.605, "verify_s": 2.474, "write_MiBs": 26.63, "verify_MiBs": 38.8, "mixed_s": 3.195, "launcher_ms": 160}
+{"image": "ApertumOS-Native12-Disk.zip", "trial": 2, "write_s": 3.058, "verify_s": 1.904, "write_MiBs": 31.39, "verify_MiBs": 50.41, "mixed_s": 3.893, "launcher_ms": 171}
+{"image": "ApertumOS-Native11-Disk.zip", "trial": 2, "write_s": 10.004, "verify_s": 5.546, "write_MiBs": 9.6, "verify_MiBs": 17.31, "mixed_s": 10.618, "launcher_ms": 10024}
+{"image": "ApertumOS-Native11-Disk.zip", "trial": 3, "write_s": 9.199, "verify_s": 7.44, "write_MiBs": 10.44, "verify_MiBs": 12.9, "mixed_s": 11.18, "launcher_ms": 10577}
+{"image": "ApertumOS-Native12-Disk.zip", "trial": 3, "write_s": 2.574, "verify_s": 2.16, "write_MiBs": 37.3, "verify_MiBs": 44.44, "mixed_s": 2.465, "launcher_ms": 156}
+{"image": "ApertumOS-Native11-Disk.zip", "median": {"write_s": 9.199, "verify_s": 5.546, "write_MiBs": 10.44, "verify_MiBs": 17.31, "mixed_s": 10.618, "launcher_ms": 10024}}
+{"image": "ApertumOS-Native12-Disk.zip", "median": {"write_s": 3.058, "verify_s": 2.16, "write_MiBs": 31.39, "verify_MiBs": 44.44, "mixed_s": 3.195, "launcher_ms": 160}}

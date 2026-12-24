@@ -37,6 +37,11 @@ def check(q):
     def counters(p):
         return pixels(p, 266, 257, 99, 18) + pixels(p, 383, 477, 99, 18)
 
+    def settled(p):
+        # Restoring a window animates its vertical position. Require the
+        # title border at its final row before comparing fixed pixel grids.
+        return p((300, 101)) == (255, 255, 255) and p((300, 102)) == (234, 241, 248)
+
     def manager(p):
         # Files, Terminal, Busy loop. Only the third row has a Pause button.
         return p((330, 314)) == BLUE and p((610, 595)) == BLUE
@@ -52,9 +57,9 @@ def check(q):
         with Image.open(q.frame) as image:
             return read(image.getpixel)
 
-    q.wait('A1 counter is visible', lambda p: len(set(pixels(p, 266, 257, 99, 18))) > 3)
+    q.wait('A1 counter is visible', lambda p: settled(p) and len(set(pixels(p, 266, 257, 99, 18))) > 3)
     current = sample(counters)
-    q.wait('A1 counter is changing', lambda p: counters(p) != current)
+    q.wait('A1 counter is changing', lambda p: settled(p) and counters(p) != current)
     q.keys('f8')
     q.wait('A1 controls', manager)
     initial = sample(state)
@@ -62,7 +67,7 @@ def check(q):
     q.wait('pause selected A1', lambda p: manager(p) and state(p) != initial)
     capture(q, 'a1-paused')
     q.keys('esc')
-    q.wait('paused program', lambda p: not manager(p) and paused(p))
+    q.wait('paused program', lambda p: not manager(p) and settled(p) and paused(p))
     capture(q, 'a1-window')
     frozen = sample(counters)
     q.keys('a', 'b')
@@ -75,7 +80,7 @@ def check(q):
     q.wait('resume selected A1', lambda p: manager(p) and state(p) == initial)
     q.keys('esc')
     q.wait('busy loop resumes', lambda p:
-           not manager(p) and not paused(p) and counters(p) != frozen)
+           not manager(p) and settled(p) and not paused(p) and counters(p) != frozen)
     capture(q, 'a1-resumed')
     print('PASS SDK busy loop, keyboard pause, frozen counters, mouse resume', flush=True)
     q.request('quit')
