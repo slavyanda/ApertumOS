@@ -7,6 +7,13 @@ enum { SVC_NET, SVC_HTTP, SVC_APPS, SVC_AUTOSAVE,
 #endif
        SYSTEM_SERVICES };
 static SvcManager svcManager;
+#ifdef APERTUM_NATIVE
+#include "service_policy.h"
+#define APERTUM_SVC_POLICY
+#endif
+#ifdef APERTUM_SVC_POLICY
+_Static_assert(SYSTEM_SERVICES<=8,"ASB1 stable service identities");
+#endif
 
 static int svcNetEnabled(void) { return svcManager.entries[SVC_NET].info.state==SVC_RUNNING; }
 static int svcHttpEnabled(void) { return svcManager.entries[SVC_HTTP].info.state==SVC_RUNNING; }
@@ -26,7 +33,9 @@ static void svcClientReset(void) {
   net.peer=net.port=net.sport=net.qid=0;
 }
 
+#ifdef APERTUM_NATIVE
 static void dropSessionWorkers(void);
+#endif
 static void svcSessionReset(void) {
   svcClientReset();
 #ifdef APERTUM_NATIVE
@@ -130,6 +139,11 @@ static void servicesInit(void) {
     logline("Service registration failed");
     return;
   }
+#ifdef APERTUM_SVC_POLICY
+  for (U id=0;id<svcManager.count;id++)
+    svcManager.entries[id].info.wanted=!(svcManual&(1u<<id));
+  if (svcInvalid) logline("Bad startup policy. Use svc reset confirm");
+#endif
   svcAdvance(&svcManager,runtimeClock,0);
 }
 
@@ -143,7 +157,54 @@ static int svcControl(U op,U id,SvcInfo *out) {
 }
 
 static char *svcState[]={ "stopped","waiting","running","backoff","failed","unavailable" };
-static char *svcVerb[]={ "status","start","stop","restart" };
+static char *svcVerb[]={ "status","start","stop","restart","enable","disable" };
+#ifdef APERTUM_SVC_POLICY
+static int svcStartup(U id,int automatic) {
+  if (id>=svcManager.count) return 0;
+  if (!svcAdmin()) {
+    svcRecord(&svcManager,id,runtimeClock,automatic?4:5);
+    return -1;
+  }
+  if (svcInvalid) return 0;
+  U bit=1u<<id;
+  int result=svcPersist(automatic?(svcManual&~bit):(svcManual|bit));
+  if (result) {
+    U pos=svcManager.head;
+    svcRecord(&svcManager,id,runtimeClock,0);
+    svcManager.events[pos].policy=automatic?4:5;
+  }
+  return result;
+}
+static void svcPolicyResult(int r) {
+  if (r<0) logline("Service control requires administrator rights");
+  else if (!r) logline(svcInvalid?"Invalid policy. Use svc reset confirm":"Startup policy write failed");
+  else if (r==2) logline("Saved once. Check disk before reboot");
+  else logline("Startup policy saved for next boot");
+}
+static int svcPolicyCommand(char *cmd) {
+  if (eq(cmd,"policy")) {
+    if (svcInvalid) logline("Invalid policy. Use svc reset confirm");
+    a4Log("Startup revision  ",svcRevision);
+    for (U i=0;i<svcManager.count;i++) {
+      char row[32];
+      copy(row,svcManager.entries[i].info.name);
+      copy(row+length(row),svcManual&(1u<<i)?"  manual":"  automatic");
+      logline(row);
+    }
+    return 1;
+  }
+  if (eq(cmd,"reset confirm")) {
+    svcPolicyResult(svcAdmin()?svcPersist(0):-1);
+    return 1;
+  }
+  int automatic=starts((B *)cmd,"enable ");
+  if (!automatic && !starts((B *)cmd,"disable ")) return 0;
+  int id=svcLookup(&svcManager,cmd+(automatic?7:8));
+  if (id<0) logline("Unknown service. Try svc list");
+  else svcPolicyResult(svcStartup(id,automatic));
+  return 1;
+}
+#endif
 
 static void svcPrint(U id,U operation,int verbose) {
   SvcInfo p;
@@ -189,8 +250,8 @@ static void svcJournal(void) {
     copy(row,decimal64(e.time));
     copy(row+length(row),"  ");
     copy(row+length(row),svcManager.entries[e.id].info.name);
-    copy(row+length(row),e.denied ? " denied " : " ");
-    copy(row+length(row),e.denied ? svcVerb[e.denied] : svcState[e.state]);
+    copy(row+length(row),e.denied ? " denied " : e.policy ? " boot " : " ");
+    copy(row+length(row),e.denied ? svcVerb[e.denied] : e.policy ? svcVerb[e.policy] : svcState[e.state]);
     logline(row);
   }
 }
@@ -203,6 +264,9 @@ static int serviceCommand(char *inputLine) {
   }
   if (!starts((B *)inputLine,"svc ")) return 0;
   char *cmd=inputLine+4;
+#ifdef APERTUM_SVC_POLICY
+  if (svcPolicyCommand(cmd)) return 1;
+#endif
   if (eq(cmd,"list") || eq(cmd,"status")) {
     for (U i=0;i<svcManager.count;i++) svcPrint(i,SVC_STATUS,0);
   } else if (eq(cmd,"log")) svcJournal();
@@ -218,6 +282,9 @@ static int serviceCommand(char *inputLine) {
     }
     logline("svc ui | svc list | svc log | svc status NAME");
     logline("svc start NAME | svc stop NAME | svc restart NAME");
+#ifdef APERTUM_SVC_POLICY
+    logline("svc policy | svc enable NAME | svc disable NAME");
+#endif
   }
   return 1;
 }
@@ -236,16 +303,26 @@ static void servicePanel(int click) {
     uiText(x+294,y+25,muted,admin?"Администратор":"Только просмотр");
     button(x+654,y+18,104,"Закрыть",0);
     uiText(x+44,y+67,muted,"Служба");
+#ifdef APERTUM_SVC_POLICY
+    uiText(x+185,y+67,muted,"При старте");
+#endif
     uiText(x+294,y+67,muted,"Состояние");
     if (admin) uiText(x+505,y+67,muted,"Управление");
     uiText(x+30,y+364+extra,white,"Служба http зависит от net. Остановка сети прервёт текущую загрузку.");
-    uiText(x+30,y+397+extra,muted,"Журнал в терминале   svc log                  Закрыть   Esc");
+    uiText(x+30,y+397+extra,muted,"Режим запуска применяется при загрузке.   F4   svc log      Esc   Закрыть");
   }
   for (U i=0;i<svcManager.count;i++) {
     int v=y+94+64*i;
     SvcInfo p;
     if (svcControl(SVC_STATUS,i,&p)!=SVC_OK) return;
     if (click) {
+#ifdef APERTUM_SVC_POLICY
+      if (hit(x+176,v+11,106,34)) {
+        int ok=svcStartup(i,!!(svcManual&(1u<<i)));
+        if (ok!=1) notify(ok==2?"Сохранена одна копия. Проверьте диск":"Не удалось сохранить режим запуска");
+        continue;
+      }
+#endif
       if (hit(x+494,v+11,110,34)) svcControl(p.wanted ? SVC_STOP : SVC_START,i,&p);
       else if (hit(x+614,v+11,134,34)) svcControl(SVC_RESTART,i,&p);
       continue;
@@ -254,6 +331,11 @@ static void servicePanel(int click) {
     box(x+28,v+11,4,34,p.state==SVC_RUNNING ? mint : p.state==SVC_FAILED ? 0xdf5151 : muted);
     uiText(x+44,v+7,white,label[i]);
     txt(x+44,v+29,muted,p.name);
+#ifdef APERTUM_SVC_POLICY
+    char *boot=svcInvalid?"Ошибка":svcManual&(1u<<i)?"Вручную":"Авто";
+    if (admin) button(x+176,v+11,106,boot,0);
+    else uiText(x+187,v+18,muted,boot);
+#endif
     uiText(x+294,v+7,white,state[p.state]);
     int n=uiText(x+294,v+29,muted,"Пуски ");
     n=uiText(n,v+29,muted,decimal64(p.starts));

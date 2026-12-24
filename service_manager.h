@@ -20,7 +20,7 @@ typedef struct {
 
 typedef struct {
   L time;
-  U id, state, denied;
+  U id, state, denied, policy;
 } SvcEvent;
 
 typedef struct {
@@ -66,7 +66,7 @@ static int svcRegister(SvcManager *m,U id,const char *name,U dependencies,
 }
 
 static void svcRecord(SvcManager *m,U id,L now,U denied) {
-  m->events[m->head]=(SvcEvent){now,id,m->entries[id].info.state,denied};
+  m->events[m->head]=(SvcEvent){now,id,m->entries[id].info.state,denied,0};
   m->head=(m->head+1)%SVC_HISTORY;
   if (m->used<SVC_HISTORY) m->used++;
 }

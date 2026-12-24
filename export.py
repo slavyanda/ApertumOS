@@ -210,6 +210,11 @@ def snapshot(raw, which, *, locations=False):
             # active APS1 record followed by at most one alternate record.
             if name.endswith(('/@publisher','/@native')) and n==40:
                 name+='.pin'
+            elif name.endswith('/@services') and n==16:
+                tag, revision, mask, inv = struct.unpack_from('<4sIII', raw, offset)
+                valid = (tag == b'ASB1' and revision and mask <= 255 and mask ^ inv == 0xffffffff
+                         and (not profiled or not owner_ids[i]))
+                name += '.asb' if valid else '.invalid'
             elif re.search(r'/@share-[0-9a-v]-[^/]+$',name):
                 uid=owner_ids[i] if profiled else 0
                 name+='.asr' if share_record(raw[offset:offset+n],name,uid) else '.invalid'

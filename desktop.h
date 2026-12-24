@@ -582,6 +582,7 @@ void init() {
 #endif
   loadVolume();
   apsMount();
+  svcMountPolicy();
   if(safeBoot){solid=1;still=1;autoTheme=0;}
   if(liveMode && mounted){create(ROOT,"Документы",DIR);create(ROOT,"Изображения",DIR);create(ROOT,"Проекты",DIR);}
   if (!mounted) {

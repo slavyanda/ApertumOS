@@ -68,6 +68,7 @@ static void a4Log(char *s,L value) {
 }
 static int popup,menu,mx,my;
 static U panel,mint,white,muted,ink;
+static int max(int a,int b) { return a>b?a:b; }
 static int hit(int x,int y,int w,int h) { return mx>=x && my>=y && mx<x+w && my<y+h; }
 #define surface(...) (void)0
 #define card(...) (void)0
@@ -78,6 +79,17 @@ static int uiText(int x,int y,U fg,const char *s) {
   (void)y; (void)fg;
   return x+length(s);
 }
+#define APERTUM_SVC_POLICY
+static U svcManual,svcRevision;
+static int svcInvalid;
+static int svcPersist(U value) {
+  assert(!currentUid);
+  svcManual=value;
+  svcRevision++;
+  svcInvalid=0;
+  return 1;
+}
+static void notify(char *s) { (void)s; }
 #include "services.h"
 
 static int mock(int phase) { (void)phase; return 0; }
@@ -252,6 +264,46 @@ static void autosave(void) {
   assert(p->state==SVC_UNAVAILABLE && saves==8);
 }
 
+static void startup(void) {
+  printed=currentUid=0;
+  hardware=isolated=mounted=1;
+  svcManual=svcRevision=0;
+  svcManager=(SvcManager){0};
+  servicesInit();
+  assert(svcManager.running==15);
+  assert(serviceCommand("svc disable net"));
+  assert(serviceCommand("svc disable autosave") && svcManual==9);
+  assert(serviceCommand("svc policy") && eq(output[3],"net  manual"));
+  assert(svcManager.running==15 && svcRevision==2);
+  assert(serviceCommand("svc disable net extra") && svcRevision==2);
+  assert(serviceCommand("svc enable unknown") && svcRevision==2);
+  assert(!svcStartup(SVC_LIMIT,0));
+  svcManager=(SvcManager){0};
+  servicesInit();
+  assert(svcManager.running==4 && !svcNetEnabled() && !svcHttpEnabled());
+  assert(svcManager.entries[SVC_HTTP].info.state==SVC_WAITING);
+  assert(serviceCommand("svc start net") && svcManager.running==7 && svcManual==9);
+  assert(serviceCommand("svc enable net") && svcManual==8);
+  currentUid=1;
+  assert(serviceCommand("svc disable apps") && svcManual==8);
+  assert(serviceCommand("svc enable autosave") && svcManual==8);
+  assert(serviceCommand("svc reset confirm") && svcManual==8);
+  assert(serviceCommand("svc log") && eq(output[printed-1],"20000  autosave denied enable"));
+  mx=465; my=270;
+  popup=SERVICE_PANEL;
+  servicePanel(1);
+  assert(svcManual==8);
+  currentUid=0;
+  servicePanel(1);
+  assert(svcManual==9 && svcManager.running==7);
+  svcInvalid=1;
+  assert(serviceCommand("svc enable net") && svcManual==9);
+  assert(serviceCommand("svc reset confirm") && !svcManual && !svcInvalid);
+  svcManager=(SvcManager){0};
+  servicesInit();
+  assert(svcManager.running==15);
+  puts("PASS ASB1 boot order, manual mode, dependencies, panel, access controls and journal");
+}
 int main(void) {
   (void)panel; (void)mint; (void)ink;
   protocol();
@@ -264,6 +316,8 @@ int main(void) {
   nic=NULL;
   servicesInit();
   assert(!svcManager.running && svcManager.entries[SVC_HTTP].info.state==SVC_WAITING);
+  runtimeClock=20000;
+  startup();
   puts("PASS ASC1 packets, dependencies, session cleanup, privileges, scheduling and retries");
   return 0;
 }

@@ -1,4 +1,48 @@
 #include "share_store.h"
+#include "service_policy.h"
+static void testManualStart(Drive *d) {
+  svcMountPolicy();
+  assert(!svcInvalid && !svcManual && !svcRevision && !svcPersist(256));
+  assert(svcPersist(0x41)==1 && svcRevision==1 && svcManual==0x41);
+  int i=idByName(APPS,svcPolicyName);
+  assert(i>0 && !listed(i) && !apsLaunch(i));
+  for (int j=0;j<2;j++) {
+    assert(readIndex(j)==1);
+    ServicePolicy *p=(ServicePolicy *)files[i];
+    assert(p->manual==0x41 && p->revision==1);
+  }
+  assert(selectProfile(1) && !svcPersist(0) && !nodes[i].type);
+  assert(selectProfile(0));
+  for (U fault=1;fault<=8;fault++) {
+    U before=svcRevision;
+    writes=0;failWrite=fault;
+    U want=svcManual^8, old=svcManual;
+    assert(svcPersist(want)==(fault<5?0:2) && ioError && writes==fault);
+    failWrite=0;
+    restart(d);
+    svcMountPolicy();
+    apsMount();
+    assert(mounted && !svcInvalid && svcRevision==before+(fault>4));
+    assert(svcManual==(fault<5?old:want) && selectProfile(0));
+  }
+  assert(svcPersist(0x40)==1);
+  L newest=a4Last[i].first;
+  address(newest,1)[9]^=1;
+  restart(d);
+  svcMountPolicy();
+  apsMount();
+  assert(recovered && !svcInvalid && svcManual==0x40 && a4Last[i].first!=newest);
+  assert(selectProfile(0));
+  for (U j=0;j<sizeof(ServicePolicy);j++) {
+    if (j>=4 && j<8) continue; // revision is covered by the AFS CRC
+    files[i][j]^=1;
+    svcMountPolicy();
+    assert(svcInvalid && svcManual==ASB_MASK);
+    files[i][j]^=1;
+  }
+  assert(svcPersist(0)==1 && !svcInvalid && !svcManual);
+  puts("PASS durable ASB1, restricted records, 8 torn writes, independent copies and recovery");
+}
 static void testShares(Drive *d,int package,int bad,int installed) {
   assert(!shareSend(1,package,"units.apx"));
   fs.profiles.tag=PROFILE_TAG;
@@ -209,6 +253,7 @@ static void testApx(Drive *d,char *key,int a1,int app) {
   assert(apxPolicy.mode==APS_REVOKED && apsLaunch(app) && !apsLaunch(id));
   assert(apsSetPublisher(src,key,0,1) && apsLaunch(id));
   testShares(d,src,bad,id);
+  testManualStart(d);
   files[idByName(APPS,apxName)][0]^=1;
   apsMount();
   assert(apxPolicy.mode==APS_INVALID && !apsLaunch(id) && apsLaunch(app));

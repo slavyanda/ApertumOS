@@ -49,7 +49,7 @@ def inspect(disk, native):
             # A syntactically valid CRC cannot make malformed owner tables valid.
             size = A4_SIZE if native else AFS3.index_size
             saved_crc = raw[index+28:index+32]
-            for at, val in [(3068, 1), (3069, 2), (2052, 32), (3116, 1), (3228, 7)]:
+            for at, val in [(3068, 1), (3069, 2), (2052, 32), (3117, 3), (3228, 7)]:
                 old = raw[start+at]
                 raw[start+at] = val
                 assert snapshot(raw, i, locations=True) is None
@@ -57,7 +57,7 @@ def inspect(disk, native):
                 mid = index+AFS3.index_size
                 check = zlib.crc32(raw[start:start+DIRECTORY_BYTES], zlib.crc32(raw[index:mid]))
                 struct.pack_into('<I', raw, index+28, zlib.crc32(raw[mid:index+size], check))
-                assert snapshot(raw, i, locations=True) is None
+                assert snapshot(raw, i, locations=True) is None, (i, at)
                 raw[start+at] = old
                 raw[index+28:index+32] = saved_crc
             assert snapshot(raw, i, locations=True)
