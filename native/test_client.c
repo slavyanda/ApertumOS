@@ -12,6 +12,11 @@ void start(ApCall *q,ApView *v) {
       call(q,AP_READ,0,1,0)!=AP_DENIED ||
       call(q,AP_APPEND,0,1,0)!=AP_DENIED ||
       call(q,AP_CLOSE,0,1,0)!=AP_DENIED ||
+      call(q,AP_SURFACE_CREATE,0,0,0)!=AP_DENIED ||
+      call(q,AP_BLIT,0,0,0)!=AP_DENIED ||
+      call(q,AP_STATE_LOAD,0,0,0)!=AP_DENIED ||
+      call(q,AP_STATE_SAVE,0,0,0)!=AP_DENIED ||
+      call(q,AP_FIND,0,0,0)!=AP_DENIED ||
       call(q,AP_TOP,0,0,0)!=AP_DENIED ||
       call(q,AP_SEND,0,pid,42)!=AP_DENIED ||
       call(q,AP_RECEIVE,0,0,0)!=AP_DENIED) return;

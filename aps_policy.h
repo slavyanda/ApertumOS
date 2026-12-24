@@ -70,7 +70,7 @@ static int apsCommit(char *id,const B *data,U size) {
       if (afs4) a4Now[i]=a4Last[i];
       changed[i]=0;
     }
-  } else listDir();
+  } else if (id[0]!='@') listDir();
   memset(old,0,sizeof old);
   return ok;
 }
@@ -110,7 +110,7 @@ static int apsInstall(int source) {
   if (j>=0) {
     if (!apsFile(j,&old,&other) || nodes[j].type!=APP ||
         apxRecord(old.bytes)!=apxRecord(next.bytes)) return 0;
-    // Upgrades may not silently add an IPC grant. Remove and explicitly
+    // Upgrades may not silently change a storage or IPC grant. Remove and explicitly
     // install a new package if its requested rights change.
     if (apxRecord(next.bytes) &&
         ((Package *)old.bytes)->rights!=((Package *)next.bytes)->rights) return 0;

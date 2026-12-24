@@ -1,8 +1,15 @@
 #include "native_calls.h"
+#include "apx_state.h"
+
+static U nativeState(NativePort *p,Process *process,ApCall *q) {
+  if (p->kind!=NATIVE_APX_STATE) return AP_DENIED;
+  return stateCall((Package *)process->code,p->publisher,q,runtimeClock);
+}
 
 NATIVE_EMBED(journal);
 NATIVE_EMBED(monitor);
 NATIVE_EMBED(finder);
+NATIVE_EMBED(graph);
 #include "native/search_api.h"
 static void searchDispose(NativePort *);
 enum { NATIVE_SLOTS=APP_END-A1_END };
@@ -10,7 +17,7 @@ _Static_assert(NATIVE_SLOTS<=NATIVE_BATCH,"one ticket per runnable task");
 static NativeTask nativeTasks[NATIVE_SLOTS];
 static NativePort nativePorts[NATIVE_SLOTS];
 static U nativeCalls,nativeSwitches,nativeFaults;
-static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов"};
+static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики"};
 
 // Include private tables, lazy data, native text and read-only snapshots.
 // Shared interpreter, supervisor mappings and shell surfaces are excluded.
@@ -25,7 +32,8 @@ static void nativeUsage(ApSnapshot *list) {
     else {
       NativeTask *t=nativeTasks+(a-A1_END);
       list->privatePages[j]=userResident(t->space)+t->imagePages+
-                            nativePorts[a-A1_END].snapshotPages;
+                            nativePorts[a-A1_END].snapshotPages+
+                            (nativePorts[a-A1_END].surface.pixels ? APG_PAGES*2 : 0);
     }
     j++;
   }
@@ -41,13 +49,14 @@ static void nativeRelease(int a) {
   NativeTask *t=&nativeTasks[a-A1_END];
   NativePort *p=&nativePorts[a-A1_END];
   searchDispose(p);
+  nativeSurfaceDrop(&p->surface,p->space);
   if (p->snapshot) nativeSnapshotSize(p,0);
   nativeDrop(t);
   memset(p,0,sizeof *p);
 }
 
 static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial) {
-  if (!userReady() || currentUid<0 || kind>NATIVE_APX_IPC ||
+  if (!userReady() || currentUid<0 || kind>NATIVE_APX_GRAPHICS ||
       ((kind>=NATIVE_APX)!=(pkg!=0))) return 0;
   if (kind==NATIVE_VIEWER && ((U)inode>=INBOX || nodes[inode].type!=TXT || hidden(inode)))
     return 0;
@@ -57,6 +66,7 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     NativeTask *t=&nativeTasks[a-A1_END];
     NativePort *p=&nativePorts[a-A1_END];
     NativeImage bin=kind==NATIVE_MONITOR?NATIVE_IMAGE(monitor):NATIVE_IMAGE(journal);
+    if (kind==NATIVE_GRAPH) bin=NATIVE_IMAGE(graph);
     if (kind==NATIVE_FINDER) bin=NATIVE_IMAGE(finder);
     if (pkg) bin=(NativeImage){(const B *)(pkg+1),pkg->count};
     if (!nativeStart(t,bin)) return 0;
@@ -64,6 +74,7 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     p->kind=kind;
     p->uid=currentUid;
     p->caps=nativeRights(kind);
+    if (p->caps&AP_RIGHT_GRAPHICS) p->space=t->space;
     p->inode=inode;
     p->missing=inode<0;
     if (p->caps&AP_RIGHT_READ) {
@@ -80,6 +91,7 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     process->priority=2;
     if (pkg) {
       // Only a copy of the validated manifest is kept for shell identity.
+      memcpy(p->publisher,apxPolicy.pin,sizeof p->publisher);
       memcpy(process->code,pkg,sizeof *pkg);
       title[a]=((Package *)process->code)->name;
     } else title[a]=nativeTitles[kind];
@@ -99,7 +111,9 @@ static int nativeLaunch(U kind,int inode) {
 // native key. Do not start external code without a working preemption timer.
 static int nativeLaunchPackage(int id) {
   const Package *p=(const Package *)files[id];
-  U kind=(p->rights&AP_RIGHT_IPC)?NATIVE_APX_IPC:NATIVE_APX;
+  U kind=(p->rights&AP_RIGHT_GRAPHICS)?NATIVE_APX_GRAPHICS:
+         (p->rights&AP_RIGHT_STATE)?NATIVE_APX_STATE:
+         (p->rights&AP_RIGHT_IPC)?NATIVE_APX_IPC:NATIVE_APX;
   if (p->magic!=APX_MAGIC || p->rights!=nativeRights(kind) ||
       !userReady() || !apDelay(1)) return 0;
   return nativeCreate(kind,-1,p,0);
@@ -114,6 +128,11 @@ static int nativeCommand(char *s) {
   int i=-1;
   if (eq(s,"find") || starts((B *)s,"find ")) {
     if (!findDocuments(s[4]?s+5:s+4)) logline("Search unavailable / use at most 96 bytes");
+    return 1;
+  }
+  if (eq(s,"plot") || starts((B *)s,"plot ")) {
+    if (length(s+4)>49 || !nativeCreate(NATIVE_GRAPH,-1,0,s[4]?s+5:s+4))
+      logline("Plot unavailable / use at most 48 characters");
     return 1;
   }
   if (eq(s,"journal")) kind=NATIVE_JOURNAL;
@@ -200,7 +219,9 @@ static int nativeSchedule(void) {
       ++process->steps;
       ++nativeCalls;
       q->result=nativeDispatch(p,process,q);
-      if (q->op==AP_PRESENT && q->result==AP_OK) repaint=1;
+      if (q->result==AP_OK && (q->op==AP_PRESENT || q->op==AP_BLIT ||
+          q->op==AP_SURFACE_CREATE || q->op==AP_SURFACE_DROP)) repaint=1;
+      if (q->op==AP_BLIT && q->result==AP_OK) continue;
       if (!p->pending && q->op!=AP_YIELD && round<4u*process->priority)
         next|=1u<<i;
     }
@@ -221,12 +242,21 @@ static void nativeWindow(int a,int x,int y) {
     return;
   }
   txt(x+332,y+2,process->paused?0xd54732:muted,process->paused?"Пауза  /  F8":
+      p->caps&AP_RIGHT_GRAPHICS?"Графическое окно":
       p->kind==NATIVE_FINDER?"Личные документы":
       p->kind==NATIVE_APX?"Окно и клавиши":
+      p->kind==NATIVE_APX_STATE?"Личные данные программы":
       p->kind==NATIVE_APX_IPC?"Окно, клавиши и IPC":
       (p->caps&AP_RIGHT_APPEND)? "Только добавление" : "Только чтение");
   box(x+4,y+25,564,1,light);
+  if (p->surface.front) {
+    int left=x+4,top=y+56;
+    int begin=max(0,-left),endX=min(APG_W,(int)W-left);
+    if (begin<endX) for (int j=max(0,-top);j<min(APG_H,(int)H-top);j++)
+      memcpy(buf[top+j]+(left+begin),p->surface.front+j*APG_W+begin,(endX-begin)*4);
+  }
   for (int j=0;j<AP_ROWS;++j) {
+    if (p->surface.front && j && j<AP_ROWS-1) continue;
     ApRow *row=&p->view.row[j];
     if (j==9 && p->kind==NATIVE_JOURNAL) card(x-1,y+29+j*24,552,24,light);
     txt(x+4,y+32+j*24,colors[row->color],clipName(row->text,60));

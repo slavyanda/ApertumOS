@@ -16,6 +16,9 @@ MANIFEST=struct.Struct('<4s7I24s24s24s16s72s64s')
 IMAGE=struct.Struct('<4sIII')
 BASIC=1|2|32
 IPC=64
+STATE=256
+GRAPHICS=512
+GRANTS={"ipc":IPC,"state":STATE,"graphics":GRAPHICS}
 FIELDS={'id':24,'name':24,'author':24,'version':16,'description':72}
 
 
@@ -34,7 +37,7 @@ def package_id(data):
         raise ValueError('Invalid APX1 size')
     magic,size,crc,arch,version,rights,deps,count,*fields=MANIFEST.unpack_from(data)
     if ((magic,size,arch,version,deps,count)!=(b'APX1',len(data),0x8664,14,0,len(data)-256)
-            or rights not in (BASIC,BASIC|IPC) or any(fields.pop())
+            or rights not in (BASIC,BASIC|IPC,BASIC|STATE,BASIC|GRAPHICS) or any(fields.pop())
             or zlib.crc32(data[:8]+bytes(4)+data[12:])!=crc):
         raise ValueError('Invalid APX1 metadata or CRC')
     for key,raw in zip(FIELDS,fields,strict=True):
@@ -50,12 +53,15 @@ def package_id(data):
 
 
 def manifest(spec,image):
-    if (not isinstance(spec,dict) or not FIELDS.keys()<=spec.keys()<=FIELDS.keys()|{'ipc'}
-            or not isinstance(spec.get('ipc',False),bool)):
-        raise ValueError('Expected id, name, author, version, description and optional boolean ipc')
+    if (not isinstance(spec,dict) or not FIELDS.keys()<=spec.keys()<=FIELDS.keys()|GRANTS.keys()
+            or any(not isinstance(spec.get(k,False),bool) for k in GRANTS)):
+        raise ValueError('Expected metadata and optional boolean ipc, state or graphics')
+    requested=[value for k,value in GRANTS.items() if spec.get(k)]
+    if len(requested)>1:
+        raise ValueError('Choose a single additional grant')
     if len(image)>32768-MANIFEST.size:
         raise ValueError('APX1 image exceeds 32512 bytes')
-    rights=BASIC|(IPC if spec.get('ipc') else 0)
+    rights=BASIC|sum(requested)
     data=bytearray(MANIFEST.pack(b'APX1',MANIFEST.size+len(image),0,0x8664,14,rights,0,
                                  len(image),*(field(k,spec[k]) for k in FIELDS),bytes(64))+image)
     struct.pack_into('<I',data,8,zlib.crc32(data))

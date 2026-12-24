@@ -26,6 +26,8 @@ def fixtures(folder):
         signed=aps.sign_envelope(manifest,folder/'second.pem' if name=='other' else key,
                                  revision,apx.package_id)
         (folder/(name+'.apx')).write_bytes(signed)
+    manifest=apx.manifest(dict(spec,id='persist',state=True),image.read_bytes())
+    (folder/'data.apx').write_bytes(aps.sign_envelope(manifest,key,1,apx.package_id))
     bad=bytearray((folder/'units.apx').read_bytes())
     bad[-1]^=1
     (folder/'bad.apx').write_bytes(bad)
@@ -64,7 +66,7 @@ def check(folder,host):
     spec=json.loads(Path('examples/units.json').read_text())
     image=(folder/'units.apn').read_bytes()
     for mutation in ({'id':'../name'},{'name':'x'*24},{'author':'A\0B'},
-                     {'ipc':1},{'read':True},{'id':'@native'}):
+                     {'ipc':1},{'state':1},{'ipc':True,'state':True},{'read':True},{'id':'@native'}):
         reject(apx.manifest,spec|mutation,image)
     exact=apx.IMAGE.pack(b'APN1',32496,0,0)+bytes(32496)
     assert len(apx.manifest(spec,exact))==32768

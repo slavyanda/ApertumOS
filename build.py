@@ -50,7 +50,7 @@ for path in [Path('kernel.c'),*sorted(Path().glob('*.h'))]:
  inputs.update(path.name.encode()+b'\0')
  inputs.update(sha256(path.read_bytes()).digest())
 flags.append('-DAPERTUM_INPUTS='+inputs.hexdigest())
-programs=['web','journal','monitor','calc','finder','search']
+programs=['web','journal','monitor','calc','finder','search','graph']
 subprocess.run([sys.executable,'build_native.py',*programs],check=True)
 flags.append('-DNATIVE_HASH='+sha256(b''.join(Path(p+'.apn').read_bytes() for p in programs)).hexdigest())
 if live:

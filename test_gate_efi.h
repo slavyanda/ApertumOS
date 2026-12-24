@@ -19,6 +19,7 @@ static void checkGate(UserCpu *cpu) {
     CHECK(testWalk(m->root,addr)==(addr|nxBit|3));
   }
   CHECK(!testWalk(m->root,(L)cpu->map.root));
+  CHECK(!testWalk(m->root,(L)&cpu->kernelFx));
   CHECK(!testWalk(m->root,(L)kernelRoot));
   CHECK(!testWalk(m->root,(L)&ticks));
   CHECK(!testWalk(m->root,(L)userImage));

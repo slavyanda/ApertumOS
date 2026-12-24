@@ -1,10 +1,13 @@
 // Kernel end of APC1. The application cannot choose its identity, rights,
 // inode or destination window. User memory is quiescent during dispatch.
 #include "native/api.h"
-enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC };
+#include "native_surface.h"
+enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC, NATIVE_APX_STATE, NATIVE_APX_GRAPHICS };
 typedef struct SearchJob SearchJob;
 typedef struct {
   SearchJob *search;
+  NativeSurface surface;
+  B publisher[32];
   U kind, uid, caps, handle, serial, nextHandle;
   int inode, pending, missing;
   U queue[NATIVE_EVENTS], head, count;
@@ -17,8 +20,10 @@ _Static_assert(CAP==AP_FILE_LIMIT && APP_END-BUILTIN<=AP_PROCESSES,"APC1 bounds"
 
 static U nativeRights(U kind) {
   U common=AP_RIGHT_OUTPUT|AP_RIGHT_KEYS|AP_RIGHT_INFO;
+  if (kind==NATIVE_GRAPH || kind==NATIVE_APX_GRAPHICS) return common|AP_RIGHT_GRAPHICS;
   if (kind==NATIVE_FINDER) return common|AP_RIGHT_FIND;
   if (kind==NATIVE_APX) return common;
+  if (kind==NATIVE_APX_STATE) return common|AP_RIGHT_STATE;
   if (kind==NATIVE_APX_IPC) return common|AP_RIGHT_IPC;
   if (kind==NATIVE_MONITOR) return common|AP_RIGHT_TOP|AP_RIGHT_IPC;
   if (kind==NATIVE_VIEWER) return common|AP_RIGHT_READ;
@@ -27,6 +32,8 @@ static U nativeRights(U kind) {
 }
 static U nativePermission(U op) {
   switch (op) {
+    case AP_SURFACE_CREATE: case AP_BLIT: case AP_SURFACE_DROP: return AP_RIGHT_GRAPHICS;
+    case AP_STATE_LOAD: case AP_STATE_SAVE: return AP_RIGHT_STATE;
     case AP_FIND: case AP_RESULTS: case AP_OPEN_RESULT: return AP_RIGHT_FIND;
     case AP_PRESENT: return AP_RIGHT_OUTPUT;
     case AP_WAIT: return AP_RIGHT_KEYS;
@@ -45,6 +52,7 @@ static int nativeLine(const ApRow *row) {
   return n<AP_LINE && nativeText((const B *)row->text,n,0);
 }
 static U nativePresent(NativePort *p,const ApView *view) {
+  if (p->surface.pixels && view->lines) return AP_BAD;
   if (view->lines>CAP || view->first>(view->lines>AP_VISIBLE?view->lines-AP_VISIBLE:0))
     return AP_BAD;
   for (U j=0;j<AP_ROWS;j++) if (!nativeLine(&view->row[j])) return AP_BAD;
@@ -180,6 +188,7 @@ static void nativeSnapshot(ApSnapshot *list) {
 
 // The process ID comes from the live slot. File operations check both the
 // session and descriptor on every call, including after a rename or purge.
+static U nativeState(NativePort *,Process *,ApCall *);
 static U searchRequest(NativePort *,Process *,ApCall *);
 static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   if (currentUid<0 || (U)currentUid!=p->uid || p->caps!=nativeRights(p->kind))
@@ -189,6 +198,11 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   U right=nativePermission(q->op);
   if (!right) return AP_BAD;
   if (!(p->caps&right)) return AP_DENIED;
+  if (right==AP_RIGHT_GRAPHICS) {
+    if (q->op==AP_SURFACE_CREATE && p->view.lines) return AP_BAD;
+    return nativeSurfaceCall(&p->surface,p->space,q);
+  }
+  if (right==AP_RIGHT_STATE) return nativeState(p,process,q);
   if (right==AP_RIGHT_FIND) return searchRequest(p,process,q);
   U a=q->arg[0],b=q->arg[1],n=q->bytes;
   if (q->op!=AP_APPEND && q->op!=AP_PRESENT && n) return AP_BAD;

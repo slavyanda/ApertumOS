@@ -67,16 +67,17 @@ static A1Message messageReceive(Process *p) {
   pending=(A1Message){0};
   return m;
 }
-enum { PAGE_BYTES=4096, PAGE_LIMIT=4096 };
+enum { PAGE_BYTES=4096, PTE_WRITE=2, PAGE_LIMIT=4096 };
 typedef struct { L pt[512]; } UserSpace;
 static UserSpace space;
 static L nxBit=1ULL<<63;
-static B pool[2][CAP] __attribute__((aligned(4096)));
+#include "native/surface.h"
+static B pool[2][APG_PAGES*PAGE_BYTES] __attribute__((aligned(4096)));
 static U allocated[2];
 static int noMemory;
 static void *newPages(U count,U align,U ceiling) {
-  assert(align==1 && ceiling==PAGE_LIMIT && count && count<=CAP/PAGE_BYTES);
-  if (!noMemory) for (int j=0;j<2;j++) if (!allocated[j]) {
+  assert(align==1 && ceiling==PAGE_LIMIT && count && count<=APG_PAGES);
+  if (noMemory!=1) for (int j=0;j<(noMemory==2?1:2);j++) if (!allocated[j]) {
     allocated[j]=count;
     return pool[j];
   }
@@ -93,13 +94,17 @@ static void dropPages(void *data) {
   assert(0);
 }
 static void userMap(UserSpace *s,U index,B *p,U pages,L flags) {
-  assert(s==&space && flags==nxBit && index+pages<=512);
+  assert(s==&space && flags==(index==APG_PAGE?(nxBit|2):nxBit) && index+pages<=512);
   for (U i=0;i<pages;i++) {
     assert(!s->pt[index+i]);
     s->pt[index+i]=(L)(p+i*PAGE_BYTES)|5|flags;
   }
 }
 #include "native_calls.h"
+static U nativeState(NativePort *p,Process *process,ApCall *q) {
+  assert(p->kind==NATIVE_APX_STATE && process && q && q->op==AP_STATE_LOAD);
+  return AP_OK;
+}
 static U searchRequest(NativePort *p,Process *proc,ApCall *q) {
   assert(p->kind==NATIVE_FINDER && proc && q && q->op==AP_FIND);
   return AP_OK;
@@ -203,6 +208,53 @@ static void fileTests(void) {
   puts("PASS APC1 snapshot growth, shrink, exhaustion, revoke and zeroization");
 }
 
+static U paintRect(NativePort *p,ApRect r) {
+  request=(ApCall){.version=AP_VERSION,.op=AP_BLIT,.bytes=sizeof r};
+  memcpy(request.data,&r,sizeof r);
+  return nativeDispatch(p,&process,&request);
+}
+
+static void testSurface(void) {
+  NativePort p=port(NATIVE_APX_GRAPHICS,-1);
+  assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_STATE_LOAD,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_SEND,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_FIND,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_SURFACE_CREATE,1,NULL)==AP_BAD);
+  assert(invoke(&p,AP_SURFACE_DROP,0,NULL)==AP_MISSING);
+  assert(paintRect(&p,(ApRect){0,0,1,1})==AP_MISSING);
+  for (noMemory=1;noMemory<=2;noMemory++) {
+    assert(invoke(&p,AP_SURFACE_CREATE,0,NULL)==AP_FULL);
+    assert(!p.surface.front && !p.surface.pixels && !allocated[0] && !allocated[1]);
+  }
+  noMemory=0;
+  space.pt[APG_PAGE+3]=5;
+  assert(invoke(&p,AP_SURFACE_CREATE,0,NULL)==AP_BAD);
+  space.pt[APG_PAGE+3]=0;
+  assert(invoke(&p,AP_SURFACE_CREATE,0,NULL)==AP_OK);
+  const ApSurface *info=(const ApSurface *)request.data;
+  assert(request.bytes==sizeof *info && info->version==APG_VERSION &&
+         info->page==APG_PAGE && info->width==560 && info->height==240 && info->stride==560);
+  assert(invoke(&p,AP_SURFACE_CREATE,0,NULL)==AP_BAD);
+  U *pixels=p.surface.pixels,*front=p.surface.front;
+  assert(pixels!=front && !space.pt[APG_PAGE-1] && !space.pt[APG_PAGE+APG_PAGES]);
+  for (U j=0;j<APG_PAGES;j++) {
+    assert(space.pt[APG_PAGE+j]==(((L)pixels+j*PAGE_BYTES)|7|nxBit));
+  }
+  for (U j=0;j<APG_W*APG_H;j++) pixels[j]=0xce000000u+j;
+  ApRect invalid[]={{0,0,0,1},{1,0,1,0},{~0u,0,1,1},{0,~0u,1,1},
+       {1,1,~0u,1},{0,1,1,~0u},{0,0,561,1},{0,239,560,2}};
+  for (U j=0;j<sizeof invalid/sizeof invalid[0];j++) assert(paintRect(&p,invalid[j])==AP_BAD);
+  assert(paintRect(&p,(ApRect){3,5,557,235})==AP_OK);
+  for (U j=0;j<APG_W*APG_H;j++) assert(front[j]==(j%APG_W>=3 && j/APG_W>=5?j:0));
+  assert(paintRect(&p,(ApRect){0,0,APG_W,APG_H})==AP_OK);
+  memset(pixels,0xff,APG_PAGES*PAGE_BYTES);
+  for (U j=0;j<APG_W*APG_H;j++) assert(front[j]==j);
+  assert(invoke(&p,AP_SURFACE_DROP,0,NULL)==AP_OK);
+  assert(!p.surface.front && !p.surface.pixels && !allocated[0] && !allocated[1]);
+  puts("PASS APG1 graphics, guards, private front buffer, clipping, allocation failures and scrub");
+}
+
 int main(void) {
   currentUid=1;
   copy(fs.profiles.user[1].name,"alex");
@@ -262,15 +314,21 @@ int main(void) {
   assert(nativeDispatch(&p,&process,&request)==AP_BAD);
   for (U kind=NATIVE_APX;kind<=NATIVE_APX_IPC;kind++) {
     p=port(kind,-1);
-    for (U op=AP_OPEN;op<=AP_OPEN_RESULT;op++) {
+    for (U op=AP_OPEN;op<=AP_SURFACE_DROP;op++) {
       if (op==AP_YIELD || op==AP_SEND || op==AP_RECEIVE) continue;
       assert(invoke(&p,op,0,NULL)==AP_DENIED);
     }
     p.caps|=AP_RIGHT_FIND;
     assert(invoke(&p,AP_FIND,0,NULL)==AP_DENIED);
   }
+  p=port(NATIVE_APX_STATE,-1);
+  assert(invoke(&p,AP_STATE_LOAD,0,NULL)==AP_OK);
+  assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_SEND,0,NULL)==AP_DENIED);
+  assert(invoke(&p,AP_RECEIVE,0,NULL)==AP_DENIED);
   p=port(NATIVE_FINDER,-1);
   assert(invoke(&p,AP_FIND,0,NULL)==AP_OK);
   assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
+  testSurface();
   puts("PASS APC1 permissions, stale descriptors, file rollback, input and bounded replies");
 }

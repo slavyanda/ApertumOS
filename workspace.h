@@ -123,6 +123,10 @@ static void runItem(void) {
     if (!nativeLaunch(eq(name,"journal") ? NATIVE_JOURNAL : NATIVE_MONITOR,-1)) runError=1;
     return;
   }
+  if (eq(name,"plot")) {
+    if (!nativeLaunch(NATIVE_GRAPH,-1)) runError=1;
+    return;
+  }
   if (eq(name,"find") || starts((B *)name,"find ")) {
     if (!findDocuments(name[4]?runText+5:runText+4)) runError=1;
     return;

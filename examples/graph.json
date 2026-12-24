@@ -1,0 +1,8 @@
+{
+  "id": "graph",
+  "name": "Graph",
+  "version": "1.0",
+  "author": "Apertum",
+  "description": "Interactive function plotter using a private APG1 surface",
+  "graphics": true
+}

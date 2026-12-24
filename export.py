@@ -50,6 +50,20 @@ def profile_owners(index, entries, current):
     return [users[uid] for uid in owners]
 
 
+AKV_HEADER=struct.Struct('<4s5I32s24s')
+
+
+def state_record(data,name,owner):
+    if not AKV_HEADER.size<=len(data)<=AKV_HEADER.size+3984:
+        return False
+    tag,n,revision,uid,check,reserved,pin,raw_id=AKV_HEADER.unpack_from(data)
+    identifier,sep,tail=raw_id.partition(b'\0')
+    return (tag==b'AKV1' and n==len(data)-AKV_HEADER.size and revision!=0 and
+            uid==owner and reserved==0 and zlib.crc32(data[AKV_HEADER.size:])==check and
+            sep and not any(tail) and re.fullmatch(rb'[a-z][a-z0-9_-]*',identifier) and
+            name.endswith('/@state-'+pin.hex()+'-'+identifier.decode('ascii')))
+
+
 def snapshot(raw, which, *, locations=False):
     native = is_afs4(raw)
     if native:
@@ -141,6 +155,9 @@ def snapshot(raw, which, *, locations=False):
             # active APS1 record followed by at most one alternate record.
             if name.endswith(('/@publisher','/@native')) and n==40:
                 name+='.pin'
+            elif re.search(r'/@state-[0-9a-f]{64}-[a-z][a-z0-9_-]*$',name):
+                uid=(index[296+i//4] >> (2*(i%4))) & 3 if profiled else 0
+                name+='.akv' if state_record(raw[offset:offset+n],name,uid) else '.invalid'
             elif n>=264 and raw[offset:offset+4]==b'APK1' and struct.unpack_from('<I',raw,offset+4)[0]==n:
                 name+='.ospkg'
             elif n<=2*APS_MAX:

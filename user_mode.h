@@ -56,6 +56,7 @@ typedef struct __attribute__((aligned(4096))) UserCpu {
   struct UserCpu *anchor __attribute__((aligned(16)));
   L entryKernel,entryUser;
   GateTables map;
+  NativeFx kernelFx;
 } UserCpu;
 _Static_assert(__builtin_offsetof(UserCpu,active)==0 &&
                __builtin_offsetof(UserCpu,savedStack)==8 &&
@@ -66,6 +67,7 @@ _Static_assert(__builtin_offsetof(UserCpu,active)==0 &&
                __builtin_offsetof(UserCpu,anchor)%16==0 &&
                __builtin_offsetof(UserCpu,entryKernel)==__builtin_offsetof(UserCpu,anchor)+8 &&
                __builtin_offsetof(UserCpu,entryUser)==__builtin_offsetof(UserCpu,anchor)+16 &&
+               __builtin_offsetof(UserCpu,kernelFx)==81920 &&
                __builtin_offsetof(UserCpu,map)==3*PAGE_BYTES,"CPL3 transition offsets");
 static UserCpu userBsp;
 #define nativeActive (userBsp.active)
@@ -74,16 +76,21 @@ static UserCpu userBsp;
 #define userFaultBits (userBsp.faultBits)
 #define userBudget (userBsp.budget)
 
-// RCX = root, RDX = private CPU record. Integer registers are kernel-owned.
-// TS blocks use of the kernel's x87/SIMD state. The interpreter is compiled
-// with general registers only. Preserve Win64 nonvolatiles across every exit.
+// RCX = root, RDX = private CPU record. For native code eagerly swap the
+// entire x87/MMX/SSE2 context, including MXCSR and all sixteen XMM lanes.
+// No user-controlled pointer, even on a fault. A1 retains the TS guard.
+// Keep the host image outside the five-page transition mapping. FNINIT
+// clears outstanding x87 exceptions before loading the next environment.
 USER_GATE
 static int userEnter(L root,UserCpu *cpu) {
   asm volatile(
     "pushfq\n cli\n cld\n pushq %rbp\n pushq %rbx\n pushq %rdi\n pushq %rsi\n"
     "pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
     "movq %cr0,%rax\n pushq %rax\n movq %rsp,8(%rdx)\n"
-    "orq $8,%rax\n movq %rax,%cr0\n"
+    "movq (%rdx),%r10\n movq 144(%r10),%r10\n testq %r10,%r10\n jnz 1f\n"
+    "orq $8,%rax\n movq %rax,%cr0\n jmp nativeRestore\n"
+    "1: andq $-13,%rax\n orq $34,%rax\n movq %rax,%cr0\n"
+    "fxsave64 81920(%rdx)\n fninit\n fxrstor64 (%r10)\n"
     "jmp nativeRestore");
 }
 
@@ -95,7 +102,9 @@ static void userLeave(void) {
     "cld\n cmpw $0x1b,24(%rsp)\n jne fault\n"
     "movq 64(%rsp),%rax\n movq %rax,%cr3\n userUnwind:\n"
     "movq 56(%rsp),%rcx\n cmpq $0,8(%rcx)\n je fault\n"
-    "movl 8(%rsp),%eax\n movl %eax,24(%rcx)\n"
+    "movq (%rcx),%r10\n movq 144(%r10),%r10\n testq %r10,%r10\n jz 1f\n"
+    "fxsave64 (%r10)\n fninit\n fxrstor64 81920(%rcx)\n"
+    "1: movl 8(%rsp),%eax\n movl %eax,24(%rcx)\n"
     "movl (%rsp),%edx\n"
     "movw $16,%ax\n movw %ax,%ds\n movw %ax,%es\n movw %ax,%ss\n"
     "movq 8(%rcx),%rsp\n movq $0,8(%rcx)\n"
@@ -122,7 +131,9 @@ USER_GATE static void userPageFault(void) {
                "movq %cr2,%rax\n movq %rax,16(%rcx)\n"
                "popq %rcx\n popq %rax\n pushq $14\n jmp nativeSuspend");
 }
+USER_TRAP(userFloating, "pushq $0\n", 16)
 USER_TRAP(userAlignment, "", 17)
+USER_TRAP(userSimd, "pushq $0\n", 19)
 #undef USER_TRAP
 
 // The instruction quota also works without a routed IRQ0. When PIT ticks
@@ -157,7 +168,9 @@ static void userDisableFastCalls(void) {
   asm volatile("movq %%cr4,%0":"=r"(cr4));
   // Keep the process ABI deterministic. No FSGSBASE, PCE or PKRU state
   // is shared between applications. Time is available through APC1.
-  cr4=(cr4&~((1ULL<<16)|(1ULL<<8)|(1ULL<<22)))|(1ULL<<2);
+  // Expose the x86-64 baseline only. XSAVE and AVX need larger contexts.
+  cr4=(cr4&~((1ULL<<16)|(1ULL<<8)|(1ULL<<18)|(1ULL<<22)))|
+      (1ULL<<2)|(1ULL<<9)|(1ULL<<10);
   asm volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0));
   if (a>=7) {
     asm volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(7),"c"(0));
@@ -214,7 +227,9 @@ static void userInit(void) {
   setGate(12, userStackFault, 0x8e00);
   setGate(13, userProtection, 0x8e00);
   setGate(14, userPageFault, 0x8e00);
+  setGate(16, userFloating, 0x8e00);
   setGate(17, userAlignment, 0x8e00);
+  setGate(19, userSimd, 0x8e00);
   setGate(32, userTimer, 0x8e00);
   setGate(128, userReturn, 0xee00);
   setGate(129, nativeGate, 0xee00);

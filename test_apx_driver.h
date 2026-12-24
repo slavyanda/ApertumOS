@@ -1,3 +1,79 @@
+#include "apx_state.h"
+
+static void testState(Drive *d,int id) {
+  Package app;
+  memcpy(&app,files[id],sizeof app);
+  B pin[32];
+  memcpy(pin,apxPolicy.pin,sizeof pin);
+  ApCall q={.op=AP_STATE_LOAD};
+  assert(stateCall(&app,pin,&q,1)==AP_OK && !q.bytes && !q.arg[0]);
+  q.bytes=1;
+  assert(stateCall(&app,pin,&q,1)==AP_BAD);
+  q.op=AP_STATE_SAVE;
+  q.bytes=AP_TEXT+1;
+  assert(stateCall(&app,pin,&q,1)==AP_BAD);
+  q.bytes=AP_TEXT;
+  for (U j=0;j<AP_TEXT;j++) q.data[j]=(B)(j*31);
+  assert(stateCall(&app,pin,&q,1)==AP_OK && q.arg[0]==1 && !q.bytes);
+  q.bytes=1;
+  assert(stateCall(&app,pin,&q,2)==AP_BUSY && q.arg[0]==1 && !q.bytes);
+  q.arg[0]=0;
+  assert(stateCall(&app,pin,&q,100)==AP_STALE && q.arg[0]==1);
+  q=(ApCall){.op=AP_STATE_LOAD};
+  assert(stateCall(&app,pin,&q,200)==AP_OK && q.arg[0]==1 && q.bytes==AP_TEXT);
+  for (U j=0;j<AP_TEXT;j++) assert(q.data[j]==(B)(j*31));
+  char name[AKV_PATH];
+  stateName(name,pin,app.id);
+  int inode=idByName(APPS,name);
+  assert(inode>0 && !listed(inode) && !apsLaunch(inode));
+  // Even a synthetic transplant cannot open another authenticated record.
+  currentUid=1;
+  q=(ApCall){.op=AP_STATE_LOAD};
+  assert(stateCall(&app,pin,&q,205)==AP_IO);
+  currentUid=0;
+  app.rights|=AP_RIGHT_IPC;
+  assert(stateCall(&app,pin,&q,210)==AP_DENIED);
+  app.rights^=AP_RIGHT_IPC;
+  pin[15]^=1;
+  assert(stateCall(&app,pin,&q,210)==AP_DENIED);
+  pin[15]^=1;
+  app.id[0]^=1;
+  assert(stateCall(&app,pin,&q,210)==AP_OK && !q.bytes && !q.arg[0]);
+  app.id[0]^=1;
+  for (U i=0;i<sizeof(AkvHeader)+AP_TEXT;i++) {
+    files[inode][i]^=1;
+    q=(ApCall){.op=AP_STATE_LOAD};
+    U result=stateCall(&app,pin,&q,211);
+    // Generation is validated by AFS against the entire file CRC.
+    if (i>=8 && i<12) assert(result==AP_IO || (result==AP_OK && q.arg[0]!=1));
+    else assert(result==AP_IO);
+    files[inode][i]^=1;
+  }
+  U before=generation;
+  for (U fault=1;fault<=4;fault++) {
+    writes=0;failWrite=fault;
+    q=(ApCall){.op=AP_STATE_SAVE,.arg={1},.bytes=13};
+    memset(q.data,'r',13);
+    assert(stateCall(&app,pin,&q,300+10*fault)==AP_IO && ioError && writes==fault);
+    failWrite=0;
+    restart(d);
+    apsMount();
+    assert(mounted && generation==before && apsLaunch(id));
+    q=(ApCall){.op=AP_STATE_LOAD};
+    assert(stateCall(&app,pin,&q,400)==AP_OK && q.arg[0]==1 && q.bytes==AP_TEXT);
+    for (U j=0;j<AP_TEXT;j++) assert(q.data[j]==(B)(j*31));
+  }
+  q=(ApCall){.op=AP_STATE_SAVE,.arg={1}};
+  assert(stateCall(&app,pin,&q,500)==AP_OK && q.arg[0]==2);
+  restart(d);
+  apsMount();
+  q=(ApCall){.op=AP_STATE_LOAD};
+  assert(stateCall(&app,pin,&q,600)==AP_OK && !q.bytes && q.arg[0]==2);
+  q=(ApCall){.op=AP_STATE_SAVE,.arg={1}};
+  assert(stateCall(&app,pin,&q,601)==AP_STALE && q.arg[0]==2);
+  puts("PASS AKV1 application storage, independent UID, ID, publisher, quota, CAS, 4064 mutations and 4 torn commits");
+}
+
 // Included after the A1 test pins the same publisher. Trust in that key
 // must not cross from one execution format to the other.
 static void testApx(Drive *d,char *key,int a1,int app) {
@@ -35,6 +111,11 @@ static void testApx(Drive *d,char *key,int a1,int app) {
   assert(apsSetPublisher(src,key,0,1));
   assert(!apsInstall(bad) && !apsInstall(wrong) && !apsInstall(clash));
   assert(apsInstall(src) && apsInstall(share));
+  int data=importTest("data.apx");
+  assert(apsInstall(data));
+  int stateId=idByName(APPS,"persist");
+  assert(stateId>0);
+  testState(d,stateId);
   int id=idByName(APPS,"units");
   assert(id>0 && activeRevision(id)==1 && !apsInstall(src) && !apsInstall(extra));
   assert(apsInstall(next) && activeRevision(id)==2);

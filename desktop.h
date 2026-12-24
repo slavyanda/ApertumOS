@@ -412,7 +412,7 @@ void command() {
     logline(num(generation));
   } else if (eq(line, "help")) {
     logline("users init NAME | users add NAME | users | passwd | switch");
-    logline("journal | read FILE | find TEXT | monitor | runtime");
+    logline("journal | read FILE | find TEXT | plot | monitor | runtime");
     logline("svc | svc list | svc status NAME | svc log | isolation");
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");

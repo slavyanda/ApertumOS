@@ -47,9 +47,8 @@ def compile_program(source, out):
         subprocess.run(zig+['cc', '-target', 'x86_64-freestanding-none',
             '-ffreestanding', '-fno-stack-protector', '-fno-builtin',
             '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
-            '-fno-jump-tables', '-mno-red-zone', '-mgeneral-regs-only',
-            '-mno-sse', '-mno-sse2', '-mno-mmx', '-fno-vectorize',
-            '-fno-slp-vectorize', '-fPIC', '-O2', '-g0', '-Wall', '-Wextra',
+            '-fno-jump-tables', '-mno-red-zone', '-mcpu=baseline', '-msse2', '-mno-avx',
+            '-fPIC', '-O2', '-g0', '-Wall', '-Wextra',
             '-Werror', '-I', ROOT/'native', '-c', source, '-o', obj], check=True)
         subprocess.run(zig+['ld.lld', '--no-undefined', '-static',
             '-T', ROOT/'native/layout.ld', '-o', elf, obj], check=True)

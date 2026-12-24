@@ -1,0 +1,8 @@
+{
+  "id": "tasks",
+  "name": "Tasks",
+  "version": "1.0",
+  "author": "Apertum",
+  "description": "Personal checklist with durable storage and conflict handling",
+  "state": true
+}

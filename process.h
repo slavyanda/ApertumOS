@@ -379,7 +379,9 @@ static void shell(char *line) {
       logline(p->version);
 #ifdef APERTUM_NATIVE
       if (p->magic==APX_MAGIC)
-        logline(p->rights&AP_RIGHT_IPC ? "APX1 / window, keys, IPC" : "APX1 / window and keys");
+        logline(p->rights&AP_RIGHT_GRAPHICS ? "APX1 / window, keys, private pixels" :
+                p->rights&AP_RIGHT_STATE ? "APX1 / window, keys, private storage" :
+                p->rights&AP_RIGHT_IPC ? "APX1 / window, keys, IPC" : "APX1 / window and keys");
       else
 #endif
         logline(a1HasIPC(p) ? "A1 / display, keyboard, IPC" : "A1 / display and keyboard");

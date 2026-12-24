@@ -83,6 +83,8 @@ static void testTasks(void) {
   U *qa=(U *)a.space->data, *qb=(U *)b.space->data;
   CHECK(nativeResume(&a,10)==NATIVE_CALL && qa[0]=='f');
   CHECK(nativeResume(&b,10)==NATIVE_CALL && qb[0]=='c');
+  CHECK(!qa[7] && qa[8]==0x1f80 && qa[9]==0x37f);
+  CHECK(!qb[7] && qb[8]==0x1f80 && qb[9]==0x37f);
   qa[1]=1; qa[2]=17;
   qb[1]=0; qb[2]=99;
   // Keep the first process spinning until one PIT time slice expires
@@ -91,24 +93,28 @@ static void testTasks(void) {
   CHECK(trap==NATIVE_QUANTUM);
   qa[1]=0;
   CHECK(nativeResume(&b,10)==NATIVE_CALL && qb[0]==101);
+  CHECK(qb[4]==0x5a000002 && qb[5]==0x5f80 && qb[6]==qb[4] && qb[10]==5);
   CHECK(nativeResume(&b,10)==0);
   for (int i=0;i<200 && trap==NATIVE_QUANTUM;i++) trap=nativeResume(&a,5);
   CHECK(trap==NATIVE_CALL && qa[0]==22 && a.calls==2 && a.preemptions);
+  CHECK(qa[4]==0x5a000005 && qa[5]==0x3f80 && qa[6]==qa[4] && qa[10]==11);
   CHECK(*(U *)userBacking(a.space,UV_RAM)==22 && *(U *)userBacking(b.space,UV_RAM)==101);
   CHECK(nativeResume(&a,10)==0 && !nativeActive && !userSavedStack);
   nativeDrop(&a);
   nativeDrop(&b);
-  for (U error=1;error<=4;error++) {
+  for (U error=1;error<=6;error++) {
     CHECK(nativeStart(&a,image));
     qa=(U *)a.space->data;
     CHECK(!qa[0] && !userBacking(a.space,UV_RAM));
     CHECK(nativeResume(&a,10)==NATIVE_CALL);
+    CHECK(!qa[7] && qa[8]==0x1f80 && qa[9]==0x37f);
     qa[3]=error;
     CHECK(nativeResume(&a,10)==NATIVE_CALL);
     trap=nativeResume(&a,10);
+    report("fault "); number(error); report(" vector "); number(trap); report(" pending "); number(a.pendingFp); report("\n");
     if (error==4) {
       CHECK(trap==USER_DENIED && a.calls==2);
-    } else CHECK(trap==(error==1?6:14));
+    } else CHECK(trap==(error==1?6:error==5?19:error==6?16:14));
     CHECK(!nativeActive && !userSavedStack);
     nativeDrop(&a);
   }
@@ -170,6 +176,7 @@ static void kernel(void) {
   }
   CHECK(userSelfTest());
   testTasks();
+  report("PASS private x87, SSE2, MXCSR, trap or pending exception, reset\n");
   testWeb();
   testSearchWorker();
   CHECK(userSelfTest());

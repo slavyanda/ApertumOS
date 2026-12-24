@@ -1,10 +1,23 @@
 // Saved outside the user page tables. SYSV integer ABI, one active
 // transition per CPU. No user pointer is used as a kernel destination.
+// FXSAVE64 images are always private kernel data. A1 has no FP state.
+// An APN1 task may move between window slots, so the kernel rebinds the
+// pointer immediately before each dispatch, including remote dispatch.
+typedef struct __attribute__((aligned(16))) {
+  unsigned short control,status;
+  B tag,pad;
+  unsigned short opcode;
+  L ip,dp;
+  U mxcsr,mask;
+  B registers[480];
+} NativeFx;
+_Static_assert(sizeof(NativeFx)==512 && __builtin_offsetof(NativeFx,mxcsr)==24,"FXSAVE64");
 typedef struct {
   L ax, bx, cx, dx, si, di, bp, r8, r9, r10, r11, r12, r13, r14, r15;
   L ip, sp, flags;
+  NativeFx *fx;
 } NativeRegs;
-_Static_assert(sizeof(NativeRegs)==144, "CPL3 register ABI");
+_Static_assert(sizeof(NativeRegs)==152 && __builtin_offsetof(NativeRegs,fx)==144, "CPL3 register ABI");
 enum { NATIVE_CALL=129, NATIVE_QUANTUM=32, NATIVE_CONST=20 };
 
 

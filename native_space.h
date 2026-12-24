@@ -2,9 +2,10 @@
 // No user-selected entry point, dynamic linker or load-time relocations.
 typedef struct {
   NativeRegs regs;
+  NativeFx fx;
   UserSpace *space;
   B *image;
-  U bytes, calls, preemptions, imagePages;
+  U bytes, calls, preemptions, imagePages, pendingFp;
 } NativeTask;
 typedef struct { const B *data; L size; } NativeImage;
 
@@ -37,6 +38,7 @@ static int nativeStart(NativeTask *t,NativeImage bin) {
   *t=(NativeTask){
     .regs={.ip=userVA(UV_CODE), .sp=userVA(UV_STACK+USER_STACK)-8,
            .di=userVA(UV_DATA), .si=userVA(UV_RAM), .dx=userVA(UV_PACKAGE)},
+    .fx={.control=0x037f,.mxcsr=0x1f80},
     .space=s,.image=text,.bytes=code,.imagePages=rx+ro
   };
   return 1;
@@ -45,14 +47,25 @@ static int nativeStart(NativeTask *t,NativeImage bin) {
 // Resume until the process issues a request, yields to IRQ0, returns or
 // faults. The caller owns cleanup. No guest-provided virtual pointers are
 // dereferenced by the kernel on any path, including malformed replies.
-static int nativeRunnable(const NativeTask *t,U budget) {
+static int nativeRunnable(NativeTask *t,U budget) {
   if (!userReady() || !t->space || !budget || nativeActive || userSavedStack ||
       t->regs.ip-userVA(UV_CODE)>=t->bytes ||
       t->regs.sp<userVA(UV_STACK) || t->regs.sp>=userVA(UV_STACK+USER_STACK))
     return 0;
+  t->regs.fx=&t->fx;
   return 1;
 }
 static int nativeRecord(NativeTask *t,int trap) {
+  // A virtual CPU can set the exception status without delivering #XM.
+  // Never accept a syscall with a pending, unmasked numerical exception.
+  // Masked inexact results (including the standard C defaults) are valid.
+  t->pendingFp=0;
+  if (!trap || trap==NATIVE_CALL || trap==NATIVE_QUANTUM) {
+    U mx=t->fx.mxcsr;
+    if (t->fx.status&~t->fx.control&63u) t->pendingFp=16;
+    else if (mx&~(mx>>7)&63u) t->pendingFp=19;
+    if (t->pendingFp) return t->pendingFp;
+  }
   // Reject invalid resumptions before servicing a request. In particular
   // a damaged user stack or a call past the image cannot commit a write.
   if (trap==NATIVE_CALL) {

@@ -103,6 +103,7 @@ static void nativeParallelCheck(void) {
   for (U i=0;i<NATIVE_BATCH;i++) {
     U *q=(U *)tasks[i].space->data;
     CHECK(traps[i]==NATIVE_CALL && q[0]=='a'+(i&7));
+    CHECK(!q[7] && q[8]==0x1f80 && q[9]==0x37f);
     q[1]=1;
     q[2]=i+100;
   }
@@ -121,7 +122,10 @@ static void nativeParallelCheck(void) {
   nativeRunGroup(tasks,1,traps,10);
   for (U i=0;i<NATIVE_BATCH;i++) {
     CHECK(traps[i]==NATIVE_CALL && tasks[i].calls==2);
-    CHECK(*(U *)tasks[i].space->data==2*i+100);
+    U *q=(U *)tasks[i].space->data;
+    CHECK(q[0]==2*i+100);
+    CHECK(q[4]==(0x5a000000u|i) && q[5]==(0x1f80|((i&3)<<13)));
+    CHECK(q[6]==q[4] && q[10]==2*i+1);
     CHECK(*(U *)userBacking(tasks[i].space,UV_RAM)==2*i+100);
     for (U j=0;j<i;j++)
       CHECK(userBacking(tasks[i].space,UV_RAM)!=userBacking(tasks[j].space,UV_RAM));
