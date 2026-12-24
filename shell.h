@@ -14,6 +14,7 @@ static void notify(char *message) {
   unread = popup != 2;
 }
 static void toggleMenu(void) {
+  resetShortcuts();
   popup = 0;
   menu ^= 1;
   resetSearch();

@@ -13,7 +13,7 @@ static int focus, lock, dialog, popup, menu, choice, ssdStage, ru, scrollRows;
 static int queryPos, pos, cursor, waiting, file, changed[1], form, namePos;
 static char files[1][128], query[64], line[64], typed[64], *notice;
 static struct { char url[64]; int cursor; } browser;
-static struct { int picking; } note;
+static struct { int picking, manual; } note;
 static L ticks;
 static int front(void) { return focus; }
 static int step(char *s, int i) { return i+1+((B)s[i]>=192); }

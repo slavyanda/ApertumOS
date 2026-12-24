@@ -8,12 +8,12 @@ static void pointerAt(int x, int y, int buttons) {
   held = buttons;
   if (click || right) {
     keyboard.winTap=keyboard.layoutTap=deleting=0;
-    if (shortcutSelection<0 || right) lastShortcut=-1;
-    shortcutSelection=-1;
   }
 #ifdef APERTUM_INSTALLER
   if (ssdStage) { if (click) ssdClick(); return; }
 #endif
+  if (desktopPointer(click,right,b) || scrollMotion(b,right)) return;
+  if (!lock && click && (menu || dialog || popup) && scrollPress(panelScroll())) return;
   if (filePressed) {
     if (dialog || right) clearRange();
     else fileMotion(b);
@@ -118,6 +118,7 @@ static void pointerAt(int x, int y, int buttons) {
     t=win+a;
     int focused=front()==a;
     openapp(a);
+    if (scrollPress(windowScroll(a,a,u,v,w,h))) return;
     // Title bar actions work on the first click even behind another window.
     if (!focused && my >= v + 46 && a != TERM) return;
     if (!t->full && hit(u + w - 22, v + h - 22, 22, 22)) {
@@ -219,25 +220,15 @@ static int pointerScroll(int rows) {
   if (!hit(t.full ? 0 : t.x, t.full ? 0 : t.y, t.full ? W : t.w, height))
     return 0;
   rows = clamp(rows, -12, 12);
-  if (a == NOTE && note.picking) {
-    noteMove(rows);
+  ScrollTarget target=windowScroll(a,a,t.full ? 0 : t.x,t.full ? 0 : t.y,
+                                   t.full ? W : t.w,height);
+  if (target.bar.limit) {
+    scrollTo(target,target.bar.first+rows);
     return 1;
   }
-  if (a == FILES && !form && pkgView < 0) {
-    selection += rows;
-    listDir();
-    return 1;
-  }
-  if (a == TERM) {
-    scrollRows = clamp(scrollRows - rows, 0, LOG_ROWS - termRows(height));
-    return 1;
-  }
-#ifdef APERTUM_VM
-  if (a == BROWSER) {
-    for (int i = 0; i < (rows < 0 ? -rows : rows); i++)
-      browserKey(rows < 0 ? 72 : 80, 0, 0, height);
-    return 1;
-  }
-#endif
-  return 0;
+  // Retain row navigation in short lists that have no overflow.
+  if (target.kind==BAR_PICKER) noteMove(rows);
+  else if (target.kind==BAR_FILES && fileCount()<=1) fileNavigate(selection+rows,0);
+  else return 0;
+  return 1;
 }

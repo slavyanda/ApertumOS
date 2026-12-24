@@ -4,6 +4,7 @@ import tempfile
 
 from desktop_test import BLUE, click
 from ssd_test import capture, desktop, guest, line
+from scroll_test import drag as drag_thumb, expect_thumb
 from windows_test import current, dock
 
 
@@ -32,8 +33,17 @@ def check(q):
             # are standalone windows, so minimize those to reveal Files.
             q.keys('f2' if number == 1 else 'esc')
             q.wait('Files in front', lambda p: p((850, 310)) == BLUE)
-    q.keys('f8')
+    q.keys('meta_l-tab')
+    expect_thumb(q, 1039, 267, '16 frames')
+    drag_thumb(q, 1039, 276, 1160, 620, 455)
+    capture(q, 'view-page-2')
+    q.keys('esc', 'f8')
     task_page(q, 1, False, True)
+    drag_thumb(q, 970, 319, 1024, 589, 555)
+    task_page(q, 1, True, False)
+    drag_thumb(q, 970, 442, 907, 129, 271)
+    task_page(q, 1, False, True)
+    print('PASS scrollbar on Win+Tab and task list')
     capture(q, 'tasks-first')
     # Files and 16 terminals. Rank 1 + 14 = 15, with ranks 3..16 visible.
     q.keys('pgdn')

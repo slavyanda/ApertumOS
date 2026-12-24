@@ -1,4 +1,5 @@
-// ponytail: fixed-column text view; add HTML layout when pages need styling or links.
+// The browser wraps normalized text when its viewport changes. The fixed-width
+// helper retains the original byte format for non-resizable consumers.
 enum {
   WEB_LIMIT = 48 * 1024,
   WEB_COLUMNS = 62,
@@ -83,7 +84,7 @@ static U webTag(const B *p, U n, char *separator) {
   return end;
 }
 
-static void webText(char *out, const B *p, U n, int html) {
+static void webExtract(char *out, const B *p, U n, int html, int wrap) {
   static const char *entities[] = {"amp;", "lt;", "gt;", "quot;", "apos;",
                                    "#39;", "nbsp;"};
   const char decoded[] = "&<>\"'' ";
@@ -120,7 +121,7 @@ static void webText(char *out, const B *p, U n, int html) {
     if (c == '\t')
       c = ' ';
     if (separator && col) {
-      if (separator == '\n' || col == WEB_COLUMNS) {
+      if (separator == '\n' || (wrap && col == WEB_COLUMNS)) {
         *out++ = '\n';
         col = 0;
       } else {
@@ -129,7 +130,7 @@ static void webText(char *out, const B *p, U n, int html) {
       }
     }
     separator = 0;
-    if (c != '\n' && col == WEB_COLUMNS) {
+    if (c != '\n' && wrap && col == WEB_COLUMNS) {
       *out++ = '\n';
       col = 0;
     }
@@ -150,4 +151,9 @@ static void webText(char *out, const B *p, U n, int html) {
     col = c == '\n' ? 0 : col + 1;
   }
   *out = 0;
+}
+
+
+static inline void webText(char *out, const B *p, U n, int html) {
+  webExtract(out, p, n, html, 1);
 }

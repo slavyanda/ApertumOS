@@ -17,7 +17,7 @@ from inbox import stage
 
 from storage_test import LIVE, Monitor, desktop, line, verify_word, make_image, fat_check
 
-USB = 'ApertumOS-Native08-USB.img'
+USB = 'ApertumOS-Native09-USB.img'
 MIB = 1 << 20
 WIDE = bytes(range(256))*300
 SAMPLE = bytes(range(256))*8192+b'final partial sector'
@@ -165,7 +165,7 @@ def validate(disk, initial=False, wide=False):
             return raw[off:off+length]
         if initial:
             assert generation == 2 and len(items) == 6
-            assert contents('welcome.txt').startswith(b'ApertumOS Native 08')
+            assert contents('welcome.txt').startswith(b'ApertumOS Native 09')
             return
         assert contents('proof') == b'passed' and items['proof'][0] > 256*MIB
         off, size = items['big']

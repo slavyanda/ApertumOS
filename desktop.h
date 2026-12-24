@@ -279,8 +279,10 @@ static void notify(char *);
 #include "pictures.h"
 #include "utilities.h"
 
+static void resetShortcuts(void);
 static void changeDesk(int next) {
   if (next == desk) return;
+  resetShortcuts();
   for (int i=0;i<windowCount;i++) {
     if (win[i].owner==desk) win[i].visible=desktopMode ? win[i].saved : win[i].shown;
     win[i].shown=win[i].active && win[i].owner==next && win[i].visible;
@@ -423,7 +425,7 @@ void command() {
     logCount("Interrupt transfers: ", xh.completions);
     logCount("Controller / transfer errors: ", xh.errors);
   } else if (eq(line, "mem")) {
-    logline("Native 08 / 4 KiB pages / identity map");
+    logline("Native 09 / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
     logCount("Free pages: ", frameFree);
     logCount("Page table pages: ", tablePages);
@@ -450,7 +452,7 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Native 08 / x86_64 / GOP");
+    logline("Apertum Native 09 / x86_64 / GOP");
     logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
@@ -512,11 +514,11 @@ void init() {
   listDir();
   landscape();
   syncVolume();
-  logline("Apertum shell Native 08   |   help");
+  logline("Apertum shell Native 09   |   help");
   indexh = -1;
   notify(ioError     ? "Ошибка диска"
          : recovered ? "Восстановлен индекс AFS"
-                     : liveMode ? "Live   Файлы временные" : "Native 08 готова к работе");
+                     : liveMode ? "Live   Файлы временные" : "Native 09 готова к работе");
 }
 int step(char *s, int i) { return i + 1 + ((B)s[i] >= 192); }
 int back(char *s, int i) { return i - 1 - ((B)s[i - 1] >= 128); }
@@ -666,7 +668,9 @@ static void terminalKey(int k, char c, int ctrl) {
 #include "word_delete.h"
 #include "keyboard.h"
 #include "workspace.h"
+#include "scrollbars.h"
 void key(int k) {
+  if (!(k&128)) scrollCapture.kind=0;
   if (!keyPress(k)) {
     if (popup==ALT_PANEL && !keyboard.alt && (k==184 || k==228)) chooseFrame();
     return;
@@ -695,6 +699,16 @@ void key(int k) {
     handleDialog(k);
     return;
   }
+  if (!lock && !dialog && !menu && !alt && !super && k==71) {
+    if (front()==FILES && !form && pkgView<0 && ctrl) { fileNavigate(0,shift); return; }
+#ifdef APERTUM_VM
+    if (front()==BROWSER) {
+      Window t=win[BROWSER];
+      browserKey(k,c,ctrl,t.full ? W : t.w,t.full ? workHeight : t.h);
+      return;
+    }
+#endif
+  }
   if (!lock && !ctrl && !alt && !super && k==71) {
     toggleMenu();
     return;
@@ -702,7 +716,7 @@ void key(int k) {
   if (!lock && ctrl && !alt && k==71) {
     if (menu) queryPos=0;
     else if (front()==TERM) cursor=0;
-    else if (front()==NOTE) { if (note.picking) note.row=0; else pos=0; }
+    else if (front()==NOTE) { if (note.picking) note.row=note.first=0; else pos=note.manual=0; }
     else if (front()==FILES && (form==1 || form==2)) namePos=0;
 #ifdef APERTUM_VM
     else if (front()==BROWSER) browser.cursor=0;
@@ -805,7 +819,7 @@ void key(int k) {
   if (a == NOTE && !menu && !alt && !super)
     noteKey(k, c, ctrl, shift);
   if (a == BROWSER)
-    browserKey(k, c, ctrl, win[a].full ? workHeight : win[a].h);
+    browserKey(k,c,ctrl,win[a].full ? W : win[a].w,win[a].full ? workHeight : win[a].h);
   if (a == CALC) {
     if (k >= 71 && k <= 83)
       c = "789-456+1230."[k - 71];
@@ -848,8 +862,8 @@ void key(int k) {
     running ^= 1;
   if (a == FILES)
     fileKey(k, c);
-  if (a >= BUILTIN)
-    proc[a].key = c ? (B)c : 256 + k;
+  if (a >= BUILTIN && a < APP_END)
+    processKey(&proc[a], c ? (B)c : 256 + k);
   if (a == SET && c >= '1' && c <= '4') settingsPage=c-'1';
 }
 #include "pointer.h"
@@ -969,6 +983,7 @@ void draw(int h, int m, int s, int moving) {
     if (popup == VIEW_PANEL || popup == ALT_PANEL) workspaceView(0);
     if (dialog)
       drawDialog();
+    drawPanelScroll();
   }
   recording = 0;
   xCollect();

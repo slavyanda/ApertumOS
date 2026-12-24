@@ -17,7 +17,17 @@ static L fileClock(void) {
 static int fileFirst(void) { return fileAnchor<0 ? selection : min(fileAnchor,selection); }
 static int fileLast(void)  { return fileAnchor<0 ? selection : max(fileAnchor,selection); }
 static int fileCount(void) { return items ? fileLast()-fileFirst()+1 : 0; }
-static int fileViewport(void) { return page*FILE_ROWS+fileShift; }
+static int fileViewport(void) {
+  return min(page*FILE_ROWS+fileShift,max(0,items-FILE_ROWS));
+}
+// Scrolling is independent of the selected range. In particular a drag
+// must not arm a double-click on a different file under the pointer.
+static void fileSetFirst(int first) {
+  first=clamp(first,0,max(0,items-FILE_ROWS));
+  page=first/FILE_ROWS;
+  fileShift=first%FILE_ROWS;
+  fileClickId=-1;
+}
 
 static void clearRange(void) {
   filePressed=0;
@@ -101,8 +111,7 @@ static int fileScrollTick(void) {
   // Long lists can be traversed faster by holding farther from the edge.
   int stride=outside>=72 ? 4 : 1;
   first+=dir*(dir<0 ? min(stride,first) : min(stride,items-FILE_ROWS-first));
-  page=first/FILE_ROWS;
-  fileShift=first%FILE_ROWS;
+  fileSetFirst(first);
   selection=fileRowAtPointer();
   return 1;
 }

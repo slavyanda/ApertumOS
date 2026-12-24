@@ -147,13 +147,14 @@ static void fileSelectAll(void) {
   notice="";
 }
 
-static void extendRange(int row) {
+static void fileNavigate(int row,int extend) {
   if (!items) return;
-  if (fileAnchor<0) fileAnchor=selection;
+  if (!extend) clearRange();
+  else if (fileAnchor<0) fileAnchor=selection;
   selection=clamp(row,0,items-1);
-  if (selection<fileViewport() || selection>=fileViewport()+FILE_ROWS) {
-    page=selection/FILE_ROWS;
-    fileShift=0;
-  }
+  // Reveal the cursor with the smallest possible displacement.
+  fileSetFirst(clamp(fileViewport(),selection-FILE_ROWS+1,selection));
   notice="";
 }
+
+static void extendRange(int row) { fileNavigate(row,1); }

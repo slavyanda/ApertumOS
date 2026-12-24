@@ -50,6 +50,7 @@ static int deleteInFocus(int *mode) {
   if (a==NOTE) {
     if (note.picking) return 0;
     if (!deleteText(files[file],&pos,mode)) return 0;
+    note.manual=0;
     changed[file]=1;
     return 1;
   }

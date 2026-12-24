@@ -53,6 +53,7 @@ void modal(int mode);
 #include "task_manager.h"
 
 void modal(int mode) {
+  resetShortcuts();
   if (filePressed) clearRange();
   dialog = mode;
   menu = 0;

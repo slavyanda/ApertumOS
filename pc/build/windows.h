@@ -38,6 +38,7 @@ void window(int id) {
         box(u + 25 - z, y + 16 + z, 2, 2, white);
       }
   }
+  int originX=x,originY=y;
   x += 28;
   y += 66;
   if (a != NOTE && a != TERM) {
@@ -86,7 +87,7 @@ void window(int id) {
   if (a == TERM) {
     card(x - 10, y - 6, w - 36, h - 74, ink);
     int rows = termRows(h);
-    scrollRows = min(scrollRows,LOG_ROWS-rows);
+    scrollRows = min(scrollRows,max(0,terminalLines()-rows));
     for (int i = 0; i < rows; i++)
       txt(x, y + i * 26, white, logbuf[LOG_ROWS - rows - scrollRows + i]);
     y += (rows - 10) * 26;
@@ -111,6 +112,7 @@ void window(int id) {
     button(x + 160, y + 130, 145, "Сброс", 0);
     txt(x, y + 204, muted, "Секундомер работает и в свёрнутом окне.");
   }
+  drawWindowScroll(id,a,originX,originY,w,h);
   if (id>=APP_END) exchangeView(id);
 }
 // The software cursor lives only in VRAM. Both RAM surfaces stay clean.

@@ -178,8 +178,9 @@ static void fileKey(int k, char c) {
   if (c == 'n')
     newfile();
   if (k == 72 || k == 80 || k == 73 || k == 81) {
-    selection += k == 72 ? -1 : k == 80 ? 1 : k == 73 ? -FILE_ROWS : FILE_ROWS;
-    listDir();
+    int by=k==72 ? -1 : k==80 ? 1 : k==73 ? -FILE_ROWS : FILE_ROWS;
+    if (k==73 || k==81) fileSetFirst(fileViewport()+by);
+    fileNavigate(selection+by,0);
   }
   if (k == 14 && cwd != ROOT)
     visitFolder(nodes[cwd].parent,0);
@@ -195,6 +196,7 @@ static void fileRename(void) {
 static int fileShortcut(int k, int ctrl, int shift, int alt, int super) {
   fileClickId=-1;
   if (super || form || pkgView>=0 || menu) return 0;
+  if (!alt && k==79) { fileNavigate(items-1,shift); return 1; }
   if (alt && !ctrl) {
     if (k==75 || k==77) traverseFolders(k==75 ? -1 : 1);
     else if (k==72) fileKey(14,0);

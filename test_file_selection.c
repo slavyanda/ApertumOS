@@ -132,14 +132,21 @@ static void testEdges(void) {
   release();
   assert(opened==1 && fileCount()==3);
 
-  // The keyboard can start the next drag on a partial final page.
+  // The final viewport is filled even when the last page is partial.
+  fileNavigate(18,0);
+  assert(fileViewport()==11);
+  extendRange(16);
+  fileSetFirst(0);
+  assert(fileFirst()==16 && fileLast()==18 && fileViewport()==0);
+  fileSetFirst(900);
+  assert(fileViewport()==11 && fileCount()==3);
   selection=18;
   listDir();
   selection=16;
-  press(6);
+  press(5);
   release();
   assert(opened==1 && selection==16);
-  press(2);
+  press(7);
   move(-100);
   while (advance(22)) {}
   release();
@@ -236,7 +243,7 @@ static void testEditors(void) {
   assert(pos==3);
 
   // Two editors share a file, and a third is browsing the parent folder.
-  NoteView other={.file=1,.pos=2}, picker={.file=3,.note={1,2,0}};
+  NoteView other={.file=1,.pos=2}, picker={.file=3,.note={.picking=1,.folder=2}};
   windowCount=APP_END+2;
   win[APP_END]=(__typeof__(*win)){1,NOTE,&other};
   win[APP_END+1]=(__typeof__(*win)){1,NOTE,&picker};
@@ -342,7 +349,7 @@ static void testHistory(void) {
   extendRange(15);
   assert(fileCount()==16 && fileViewport()==8);
   extendRange(3);
-  assert(fileCount()==4 && !fileViewport());
+  assert(fileCount()==4 && fileViewport()==3);
   visitFolder(ROOT,0);
   visitFolder(ROOT,1);
   assert(trashView);

@@ -82,7 +82,7 @@ static int ssdEsp(Drive *d,U serial) {
 static int ssdData(Drive *d,B *guid) {
   static Index initial;
   static A4Range map[COUNT];
-  B welcome[512]="ApertumOS Native 08 / AFS4\n\nF2  Files     F3  Editor     F4  Terminal\n"
+  B welcome[512]="ApertumOS Native 09 / AFS4\n\nF2  Files     F3  Editor     F4  Terminal\n"
     "F5  Settings  Alt+Shift  RU / EN   F10 Lock\n\n"
     "Use volume to see disk space. Use usb ls to browse a FAT32 drive.";
   A4Super super={"APERTUM-VOLUME44",A4_BASE,d->sectors-33,4,512,A4_META,

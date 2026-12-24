@@ -1,4 +1,4 @@
-"""Pack Native 08. Create the Disk edition only through the unpacked installer."""
+"""Test and package Native Live media. Build the Disk edition through the installer."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir
@@ -9,16 +9,88 @@ import subprocess
 import tempfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
+import mouse_test
+from pc.build.fat32 import make_image
 import ssd_test as ssd
 
 
-def package(out):
+VERSION = '09'
+PREFIX = 'ApertumOS-Native' + VERSION + '-'
+EFI = 'EFI/BOOT/BOOTX64.EFI'
+
+
+def fat32_guide(commit, efi):
+    return fr"""ApertumOS Native {VERSION} Live • x86-64 с UEFI и графикой GOP
+
+Пробный запуск с флешки FAT32 без форматирования и установки на диск
+
+1. Распакуйте ZIP на компьютере. Сохраните важные файлы с флешки.
+   Если на ней уже есть папка EFI, сохраните её без изменений и используйте
+   другую флешку FAT32. Не объединяйте папки и не заменяйте загрузчик.
+2. Скопируйте папку EFI из архива в корень флешки. Проверьте путь
+   X:\EFI\BOOT\BOOTX64.EFI, где X — буква флешки. Безопасно извлеките её.
+3. Подключите флешку напрямую к USB-порту xHCI тестового ПК.
+   Рекомендуется от 1536 МиБ ОЗУ. Для загрузки нужен выключенный Secure Boot.
+   Если включён BitLocker, перед изменением настроек прошивки убедитесь,
+   что у вас есть ключ восстановления.
+4. Откройте меню загрузки ПК, обычно клавишей F12, F11 или Esc.
+   Выберите UEFI с названием флешки. Если записи нет, попробуйте открыть
+   \EFI\BOOT\BOOTX64.EFI на флешке через Boot from EFI File.
+5. Дождитесь рабочего стола. Для Live не нажимайте I и не запускайте
+   install. Установка стирает весь выбранный диск. Файлы сеанса Live
+   хранятся в оперативной памяти до перезагрузки или выключения.
+
+Win открывает «Пуск». Win+E открывает «Файлы». На свободном месте рабочего
+стола удерживайте левую кнопку мыши и тяните рамку для выделения ярлыков.
+Для прокрутки длинного списка перетащите ползунок справа.
+
+Загрузка проверена в QEMU с OVMF. Конкретный физический ПК не проверялся.
+Исходный код
+https://github.com/slavyanda/ApertumOS/tree/{commit}
+Инструкция и ограничения
+https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-{VERSION}.md
+SHA-256 файла {EFI}
+{sha256(efi).hexdigest()}
+""".replace('\n', '\r\n').encode('utf-8-sig')
+
+
+def checked_archive(dest, name, raw, target, info):
+    """Extract the actual boot file or image for testing, checking every member."""
+    entries = {name: raw, **info}
+    with ZipFile(dest, 'x') as z:
+        for file, data in entries.items():
+            member = ZipInfo(file)
+            member.external_attr = 0o100644 << 16
+            z.writestr(member, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+    with ZipFile(dest) as z:
+        # Reading each member to EOF also verifies its ZIP CRC.
+        if z.namelist() != list(entries) or any(z.read(k) != v for k, v in info.items()):
+            raise ValueError(f'Unexpected entries in {dest}')
+        with z.open(name) as src, target.open('xb') as dst:
+            shutil.copyfileobj(src, dst)
+    checksum = sha256(raw).digest()
+    if ssd.digest(target) != checksum:
+        raise ValueError(f'Unexpected contents of {name} in {dest}')
+    return {dest.name: ssd.digest(dest).hex(), name: checksum.hex()}
+
+
+def boot_fat32(work, extracted):
+    # Model copying only EFI to an ordinary FAT32 partition, not writing the USB IMG.
+    image = make_image({EFI: extracted.read_bytes()})
+    image[450] = 0x0c  # MBR FAT32 LBA
+    with tempfile.TemporaryDirectory(dir=work) as folder, chdir(folder):
+        Path(ssd.USB).write_bytes(image)
+        mouse_test.run('xhci-usb')
+    print('PASS packaged EFI on FAT32 USB', flush=True)
+
+
+def package(out, fat32_only=False):
     if out.exists():
         raise FileExistsError(out)
     if not __debug__:
         raise RuntimeError('Test assertions must be enabled')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-    notice = f"""ApertumOS Native 08. Тестовая сборка для x86-64 с UEFI и GOP.
+    notice = f"""ApertumOS Native {VERSION}. Тестовая сборка для x86-64 с UEFI и GOP.
 После загрузки ядро работает без служб прошивки. Проверено в QEMU с OVMF.
 На физическом ПК эта версия пока не испытывалась. Secure Boot выключен.
 Для USB используйте прямые порты xHCI. Для первого запуска выделите 1536 МиБ ОЗУ.
@@ -41,6 +113,8 @@ Enter проверяет диск без записи. Если все сект�
 Рабочий стол открывается без запущенных окон. Нажмите Win или Home
 и начните вводить имя программы. Для запуска по имени нажмите Win+R
 и введите, например, calc или notepad. Работают приложения ApertumOS.
+На свободном месте рабочего стола зажмите левую кнопку мыши и потяните
+рамку для выделения ярлыков. В длинном списке перетаскивайте ползунок справа.
 Win+E открывает отдельное окно «Файлов». Win+I открывает параметры.
 Win+Tab показывает окна и рабочие столы. Alt+Tab переключает окна.
 Перетащите окно к краю экрана или нажмите Win+стрелку для привязки.
@@ -66,47 +140,43 @@ F8 показывает список окон. Листайте его колё�
 Исходный код
 https://github.com/slavyanda/ApertumOS/tree/{commit}
 Сборка, оборудование, тесты и ограничения
-https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-08.md
+https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-{VERSION}.md
 """
     efi = Path('BOOTX64.EFI').read_bytes()
-    checks = []
+    payload = Path('payload.bin').read_bytes()
+    if not payload.startswith(b'MZ') or not efi.startswith(b'MZ') or efi.count(payload) != 1:
+        raise ValueError('Run build.py --live last to embed the disk loader in BOOTX64.EFI')
     licenses = {file: Path(file).read_bytes() for file in (
         'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'BearSSL-LICENSE.txt', 'FONT-LICENSE.txt')}
     with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+        work = Path(tmp).resolve()
         stage = work / 'release'
         stage.mkdir()
-        shutil.copyfile('payload.bin', work/'payload.bin')
+        usb = Path(ssd.USB).read_bytes()
+        if usb.count(efi) != 1 or f'ApertumOS Native {VERSION} Live.'.encode() not in usb:
+            raise ValueError(f'{ssd.USB} does not match the Native {VERSION} Live build')
+        folder = 'AP' + VERSION + 'INFO/'
+        info = {folder + 'README.txt': fat32_guide(commit, efi)}
+        info.update({folder + name: contents for name, contents in licenses.items()})
+        extracted = work / 'BOOTX64.EFI'
+        checks = checked_archive(stage / (PREFIX + 'FAT32.zip'), EFI, efi, extracted, info)
+        boot_fat32(work, extracted)
 
-        def archive(kind, source, target, usage):
-            raw = source.read_bytes()
-            if kind != 'Disk' and (not efi or raw.count(efi) != 1):
-                raise ValueError(f'{source} does not match BOOTX64.EFI')
-            stem = 'ApertumOS-Native08-' + kind
-            name = stem + ('.img' if kind == 'Disk' else source.suffix)
-            dest = stage / (stem + '.zip')
-            entries = {name: raw, 'README.txt': (notice + '\n' + usage + '\n').encode('utf-8-sig'),
-                       **licenses}
-            with ZipFile(dest, 'x') as z:
-                for file, data in entries.items():
-                    info = ZipInfo(file)
-                    info.external_attr = 0o100644 << 16
-                    z.writestr(info, data, compress_type=ZIP_DEFLATED, compresslevel=9)
-            with ZipFile(dest) as z:
-                if z.testzip() is not None:
-                    raise ValueError(f'Corrupt archive {dest}')
-                with z.open(name) as src, target.open('xb') as dst:
-                    shutil.copyfileobj(src, dst)
-            checksum = sha256(raw)
-            if ssd.digest(target) != checksum.digest():
-                raise ValueError(f'Unexpected image in {dest}')
-            checks.extend([f'{sha256(dest.read_bytes()).hexdigest()}  {dest.name}',
-                           f'{checksum.hexdigest()}  {name}'])
+        def archive(kind, raw, target, usage):
+            name = PREFIX + kind + ('.iso' if kind == 'Live' else '.img')
+            info = {'README.txt': (notice + '\n' + usage + '\n').encode('utf-8-sig'), **licenses}
+            dest = stage / (PREFIX + kind + '.zip')
+            checks.update(checked_archive(dest, name, raw, target, info))
 
-        archive('Live', Path(ssd.LIVE), work/ssd.LIVE,
-                'Подключите ISO как оптический диск UEFI x64.')
-        archive('USB', Path(ssd.USB), work/ssd.USB,
-                'Запись IMG стирает всё на выбранной флешке. Используйте отдельную пустую флешку.')
+        if not fat32_only:
+            (work / 'payload.bin').write_bytes(payload)
+            live = Path(ssd.LIVE).read_bytes()
+            if live.count(efi) != 1:
+                raise ValueError(f'{ssd.LIVE} does not match BOOTX64.EFI')
+            archive('Live', live, work/ssd.LIVE,
+                    'Подключите ISO как оптический диск UEFI x64.')
+            archive('USB', usb, work/ssd.USB,
+                    'Запись IMG стирает всё на выбранной флешке. Используйте отдельную пустую флешку.')
 
         def sata():
             folder = work/'sata'
@@ -118,7 +188,7 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-08.md
             ssd.install(folder, 'ahci', disk)
             ssd.validate(disk, initial=True)
             unpacked = folder/'test.raw'
-            archive('Disk', disk, unpacked,
+            archive('Disk', disk.read_bytes(), unpacked,
                     'Система уже установлена. Для виртуальной машины подключите копию IMG как '
                     'RAW-диск SATA AHCI или NVMe. Образ имеет фиксированную длину 512 МиБ. '
                     'Для установки на другой размер используйте Live или USB.')
@@ -130,16 +200,23 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-08.md
             folder.mkdir()
             ssd.run(folder, 'nvme')
 
-        with chdir(work), ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [pool.submit(fn) for fn in (sata, nvme)]
-            for job in jobs:
-                job.result()
-        (stage / 'SHA256SUMS').write_text('\n'.join(checks) + '\n', encoding='ascii')
-        print(*checks, sep='\n', flush=True)
+        if not fat32_only:
+            with chdir(work), ThreadPoolExecutor(max_workers=2) as pool:
+                jobs = [pool.submit(fn) for fn in (sata, nvme)]
+                for job in jobs:
+                    job.result()
+        for name, digest in checks.items():
+            if name.endswith('.zip') and ssd.digest(stage / name).hex() != digest:
+                raise ValueError(f'Archive changed during testing: {name}')
+        manifest = ''.join(f'{digest}  {name}\n' for name, digest in checks.items())
+        (stage / 'SHA256SUMS').write_text(manifest, encoding='ascii')
+        print(manifest, end='', flush=True)
         shutil.copytree(stage, out)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('output', type=Path, help='New directory for the three ZIP files and SHA256SUMS')
-    package(parser.parse_args().output)
+    parser.add_argument('--fat32-only', action='store_true', help='Only package and boot the FAT32 file bundle')
+    parser.add_argument('output', type=Path, help='New directory for the tested ZIP files and SHA256SUMS')
+    args = parser.parse_args()
+    package(args.output, args.fat32_only)

@@ -38,6 +38,7 @@ void window(int id) {
         box(u + 25 - z, y + 16 + z, 2, 2, white);
       }
   }
+  int originX=x,originY=y;
   x += 28;
   y += 66;
   if (a != NOTE && a != TERM && a != BROWSER) {
@@ -60,7 +61,7 @@ void window(int id) {
     if (details) {
       char *keys[]={"Версия","Архитектура","Свободно при старте","Экран"};
       for(int i=0;i<4;i++) txt(x,y+109+37*i,muted,keys[i]);
-      txt(x+248,y+109,white,"Native 08");
+      txt(x+248,y+109,white,"Native 09");
       txt(x+248,y+146,white,"x86-64");
       txt(txt(x+248,y+183,white,num(ram/256)),y+183,white," МиБ");
       int pw=txt(x+248,y+220,white,num(W));
@@ -88,7 +89,7 @@ void window(int id) {
   if (a == TERM) {
     card(x - 10, y - 6, w - 36, h - 74, ink);
     int rows = termRows(h);
-    scrollRows = min(scrollRows,LOG_ROWS-rows);
+    scrollRows = min(scrollRows,max(0,terminalLines()-rows));
     for (int i = 0; i < rows; i++)
       txt(x, y + i * 26, white, logbuf[LOG_ROWS - rows - scrollRows + i]);
     y += (rows - 10) * 26;
@@ -113,6 +114,7 @@ void window(int id) {
     button(x + 160, y + 130, 145, "Сброс", 0);
     txt(x, y + 204, muted, "Секундомер работает и в свёрнутом окне.");
   }
+  drawWindowScroll(id,a,originX,originY,w,h);
   if (id>=APP_END) exchangeView(id);
 }
 // The software cursor lives only in VRAM. Both RAM surfaces stay clean.

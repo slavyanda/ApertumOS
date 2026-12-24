@@ -158,10 +158,49 @@ static void runPanel(int click) {
   button(x+360,y+186,122,"Отмена",0);
 }
 
-static int shortcutSelection=-1, lastShortcut=-1;
+#include "desktop_selection.h"
+static int shortcutFocus,lastShortcut=-1;
 static L shortcutTime;
+static ShortcutSet shortcuts={0,-1,-1};
+static ShortcutDrag marquee;
+
+static void resetShortcuts(void) {
+  lastShortcut=-1;
+  shortcutFocus=marquee.pressed=0;
+  shortcuts=(ShortcutSet){0,-1,-1};
+}
+static int desktopFree(int x,int y) {
+  if (y>=dockY) return 0;
+  for (int j=windowCount-1;j>=0;j--) {
+    Window *t=win+order[j];
+    if (t->shown && (t->full || (x>=t->x && x<t->x+t->w && y>=t->y && y<t->y+t->h)))
+      return 0;
+  }
+  return 1;
+}
+static int desktopPointer(int click,int right,int down) {
+  int blocked=lock || dialog || menu || popup;
+  if (!marquee.pressed) {
+    if (right || (click && (blocked || !desktopFree(mx,my)))) resetShortcuts();
+    return 0;
+  }
+  if (blocked) resetShortcuts();
+  else if (right) {
+    shortcuts=marquee.before;
+    marquee.pressed=0;
+  } else {
+    unsigned visible=0;
+    for (int i=0;i<SHORTCUT_COUNT;i++)
+      if (desktopFree(64,shortcutTile(i).y+28)) visible|=1u<<i;
+    shortcutMove(&marquee,&shortcuts,mx,min(my,dockY-1),visible);
+    marquee.pressed=down;
+    if (!down) shortcutFocus=1;
+  }
+  return 1;
+}
+
 static void launchShortcut(int i) {
-  lastShortcut=shortcutSelection=-1;
+  resetShortcuts();
   menu=popup=0;
   if (i==0 || i==2) {
     openLocal(FILES);
@@ -180,35 +219,90 @@ static void desktopShortcuts(int click) {
     ICON_INSTALL,
 #endif
   };
+  _Static_assert(sizeof ids/sizeof ids[0]==SHORTCUT_COUNT,"desktop shortcut count");
   static char *labels[]={"Этот компьютер","Корзина","Загрузки","Блокнот","Параметры","Установить"};
-  for (unsigned i=0;i<sizeof ids/sizeof ids[0];i++) {
-    int y=14+94*i, over=hit(6,y,116,86);
+  for (int i=0;i<SHORTCUT_COUNT;i++) {
+    ShortcutRect t=shortcutTile(i);
+    int y=t.y, over=hit(t.x,y,t.w,t.h);
     if (click) {
       if (!over) continue;
-      if (lastShortcut==(int)i && deleteClock()-shortcutTime<=50)
+      shortcutFocus=1;
+      int modified=keyboard.ctrl || keyboard.shift;
+      if (!modified && lastShortcut==i && deleteClock()-shortcutTime<=50)
         launchShortcut(i);
       else {
         shortcutTime=deleteClock();
-        lastShortcut=shortcutSelection=i;
+        lastShortcut=modified ? -1 : i;
+        shortcutChoose(&shortcuts,i,keyboard.ctrl,keyboard.shift);
       }
       return;
     }
-    if (over || shortcutSelection==(int)i) {
-      glass(6,y,116,86,8,0xffffff,shortcutSelection==(int)i?122:55);
-      glass(7,y+1,114,84,7,0x154287,55);
+    int chosen=!!(shortcuts.bits&(1u<<i));
+    if (chosen || (over && !marquee.pressed && !menu && !popup && !dialog)) {
+      glass(t.x,y,t.w,t.h,8,0xffffff,chosen?170:55);
+      glass(t.x+1,y+1,t.w-2,t.h-2,7,0x154287,chosen?124:55);
+      if (chosen) glass(t.x+42,y+t.h-4,32,2,1,0xc0eaff,256);
     }
     icon(ids[i],47,y+12);
     int x=64-uiWidth(labels[i])/2;
     uiText(x+1,y+55,0x0c244e,labels[i]);
     uiText(x,y+54,0xffffff,labels[i]);
   }
-  if (click) lastShortcut=shortcutSelection=-1;
+  if (click) {
+    lastShortcut=-1;
+    shortcutBegin(&marquee,&shortcuts,mx,my,keyboard.ctrl,keyboard.shift);
+  } else if (marquee.pressed && marquee.moved) {
+    // Composited with the wallpaper, so windows and the taskbar stay above it.
+    ShortcutRect r=marquee.area;
+    if (!solid) glass(r.x,r.y,r.w,r.h,0,0x2b91ef,68);
+    U edge=0x9edbff;
+    box(r.x,r.y,r.w,1,edge);
+    box(r.x,r.y+r.h-1,r.w,1,edge);
+    box(r.x,r.y,1,r.h,edge);
+    box(r.x+r.w-1,r.y,1,r.h,edge);
+  }
+}
+
+static int shortcutKey(int k) {
+  if (keyboard.super || keyboard.alt || menu || popup || (k>=59 && k<=68) ||
+      k==71 || k==87 || k==93 || k==15 || (keyboard.ctrl && keyboard.shift && k==1)) {
+    resetShortcuts();
+    return 0;
+  }
+  if (!shortcutFocus && !marquee.pressed && front()>=0) return 0;
+  lastShortcut=-1;
+  if (marquee.pressed) {
+    if (k==1) {
+      shortcuts=marquee.before;
+      marquee.pressed=0;
+    }
+    return 1;
+  }
+  if (keyboard.ctrl && k==30) {
+    shortcuts=(ShortcutSet){SHORTCUT_ALL,0,0};
+    shortcutFocus=1;
+    return 1;
+  }
+  if (k==72 || k==80 || k==75 || k==77) {
+    int next=shortcuts.cursor,stepBy=k==72 || k==75 ? -1 : 1;
+    if (next<0) next=stepBy<0 ? SHORTCUT_COUNT-1 : 0;
+    else next=clamp(next+stepBy,0,SHORTCUT_COUNT-1);
+    shortcutChoose(&shortcuts,next,0,keyboard.shift);
+    shortcutFocus=1;
+    return 1;
+  }
+  if (!shortcutFocus) return 0;
+  if (k==1) resetShortcuts();
+  if (k==28 && shortcuts.bits && !(shortcuts.bits&(shortcuts.bits-1)))
+    launchShortcut(shortcutFirst(shortcuts.bits));
+  // Do not leak Delete, Ctrl+X or text into a window behind the selection.
+  return 1;
 }
 
 static int workspaceKey(int k,char c) {
   if (lock || dialog) return 0;
   int super=keyboard.super, alt=keyboard.alt, ctrl=keyboard.ctrl, shift=keyboard.shift;
-  if (super || alt || ctrl || menu || popup) shortcutSelection=lastShortcut=-1;
+  if (shortcutKey(k)) return 1;
   if (k==1 && popup) { popup=0; return 1; }
   if (super) {
     if (k==15) { openView(VIEW_PANEL); return 1; }
@@ -258,11 +352,6 @@ static int workspaceKey(int k,char c) {
       edit(runText,&runPos,sizeof runText,k,c,ru);
     }
     return 1;
-  }
-  if (shortcutSelection>=0 && !menu) {
-    if (k==28) { launchShortcut(shortcutSelection); return 1; }
-    if (k==83 || k==14) return 1;
-    shortcutSelection=-1;
   }
   return 0;
 }
@@ -327,7 +416,7 @@ static void drawTaskbar(char *time) {
       glass(cx-len/2,y+47,len,3,1,current?mint:muted,256);
       if (extraFor(a)>=0) box(cx+len/2+3,y+47,3,3,mint);
     }
-    if (over && !popup && !menu && !dialog && drag<0) {
+    if (over && !marquee.pressed && !popup && !menu && !dialog && drag<0) {
       char *s=uiLabel(title[a],176);
       int width=uiWidth(s)+24;
       card(cx-width/2,y-45,width,34,ink);

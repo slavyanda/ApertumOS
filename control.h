@@ -47,7 +47,7 @@ static void closeApp(int a) {
     memset(draft,0,sizeof draft);
     scrollRows = draftPos = cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell Native 08   |   help");
+    logline("Apertum shell Native 09   |   help");
   }
   releaseCopy(a);
 }
@@ -55,6 +55,7 @@ void modal(int mode);
 #include "task_manager.h"
 
 void modal(int mode) {
+  resetShortcuts();
   if (filePressed) clearRange();
   dialog = mode;
   menu = 0;

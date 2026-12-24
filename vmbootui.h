@@ -2,7 +2,7 @@ static const BootChoice vmBootChoices[] = {
 #ifdef APERTUM_LIVE
   {'1', BOOT_USB, "Live desktop", "Try ApertumOS without saving changes"},
 #else
-  {'1', BOOT_DRIVE, "Native 08", "Start ApertumOS with automatic video settings"},
+  {'1', BOOT_DRIVE, "Native 09", "Start ApertumOS with automatic video settings"},
 #endif
   {'2', BOOT_DISPLAY, "1024 x 768", "Start ApertumOS at 1024 x 768 if available"},
   {'3', BOOT_DISPLAY, "1280 x 720", "Start ApertumOS at 1280 x 720 if available"},

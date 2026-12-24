@@ -1,3 +1,4 @@
+#include "note_layout.h"
 // The picker has no effect on the directory or range selected in Files.
 enum { NOTE_ROWS = 7, NOTE_ROW = 31 };
 enum { NOTE_SAVE, NOTE_OPEN, NOTE_NEW, NOTE_WINDOW };
@@ -9,6 +10,8 @@ static int noteList(int *ids) {
         (nodes[i].type == TXT || (nodes[i].type == DIR && i != APPS)))
       ids[n++] = i;
   note.row = clamp(note.row, 0, max(0, n - 1));
+  note.first=clamp(note.first,note.row-NOTE_ROWS+1,note.row);
+  note.first=clamp(note.first,0,max(0,n-NOTE_ROWS));
   return n;
 }
 static void noteMove(int rows) {
@@ -34,18 +37,30 @@ static void noteAction(int action) {
     if (!syncVolume()) notify("Не удалось сохранить файл");
     else notify(liveMode ? "Сохранено в RAM до перезапуска" : "Файл сохранён на диск");
   } else if (action == NOTE_OPEN) {
-    note = (NotePicker){1, nodes[file].parent, 0};
+    note.picking=1;
+    note.folder=nodes[file].parent;
+    note.first=note.row=0;
   } else if (action == NOTE_NEW) {
     int j = createNoteFile(nodes[file].parent);
     if (j >= 0) openText(j);
   } else if (action == NOTE_WINDOW)
     newWindow(NOTE);
 }
+static int noteCols(int w) { return (w-80)/9; }
+static int noteRows(int h) { return 11+(h-420)/21; }
+
+static NoteLayout measureNote(int w,int h) {
+  NoteLayout layout=noteLayout(files[file],pos,noteCols(w));
+  note.top=noteFirst(layout,note.top,noteRows(h),!note.manual);
+  return layout;
+}
+
 static void noteKey(int k, char c, int ctrl, int shift) {
   if (ctrl) {
     if (k == 31) noteAction(NOTE_SAVE);
     if (k == 24) noteAction(NOTE_OPEN);
     if (k == 49) noteAction(shift ? NOTE_WINDOW : NOTE_NEW);
+    if (k == 79 && !note.picking) { pos=length(files[file]); note.manual=0; }
     return;
   }
   if (note.picking) {
@@ -59,13 +74,26 @@ static void noteKey(int k, char c, int ctrl, int shift) {
     }
     return;
   }
+  if (k==72 || k==80 || k==73 || k==81) {
+    int w=win[NOTE].full ? W : win[NOTE].w;
+    int h=win[NOTE].full ? workHeight : win[NOTE].h;
+    NoteLayout layout=measureNote(w,h);
+    int delta=(k==72 || k==80) ? 1 : noteRows(h)-1;
+    if (k==72 || k==73) delta=-delta;
+    int row=clamp(layout.row+delta,0,layout.count-1);
+    pos=noteOffset(files[file],noteCols(w),row,layout.column);
+    if (k==73 || k==81) note.top+=delta;
+    note.manual=0;
+    return;
+  }
   if (c || k == 14 || k == 28 || k == 83) changed[file] = 1;
+  if (c || k==14 || k==28 || k==75 || k==77 || k==79 || k==83) note.manual=0;
   edit(files[file], &pos, CAP, k, k == 28 ? '\n' : c, ru);
 }
 
 static void notePicker(int x, int y, int w, int h, int click) {
   int ids[COUNT], n = noteList(ids);
-  int first = note.row / NOTE_ROWS * NOTE_ROWS;
+  int first = note.first;
   if (click) {
     if (note.folder != ROOT && hit(x, y, 92, 34)) { noteUp(); return; }
     if (first && hit(x+340, y, 52, 34)) { noteMove(-NOTE_ROWS); return; }
@@ -94,34 +122,30 @@ static void notePicker(int x, int y, int w, int h, int click) {
   }
 }
 
-static void noteEditor(int x, int y, int cols, int rows, int click) {
-  char *s = files[file];
-  int row = 0, col = 0, cr = 0, cc = 0;
-  for (int p = 0; p < pos; p = step(s, p)) {
-    if (s[p] == '\n' || ++cc == cols) {
-      cr++;
-      cc = 0;
-    }
+static void noteEditor(int x,int y,int w,int h,int click) {
+  char *s=files[file];
+  int cols=noteCols(w),rows=noteRows(h);
+  NoteLayout layout=measureNote(w,h);
+  if (click) {
+    if (!hit(x,y,cols*9+9,rows*21)) return;
+    pos=noteOffset(s,cols,note.top+(my-y)/21,(mx-x+4)/9);
+    note.manual=0;
+    return;
   }
-  int start = max(0, cr - rows + 1);
-  if (click && !hit(x, y, cols*9+9, rows*21)) return;
-  int p = 0, target = start + (my-y)/21;
-  while (s[p] && row < start + rows) {
-    if (click && (row > target ||
-                  (row == target && (col >= (mx-x+4)/9 || s[p] == '\n'))))
-      break;
-    int q = step(s, p);
-    char ch[] = {s[p], q - p == 2 ? s[p + 1] : 0, 0};
-    if (!click && *ch != '\n' && row >= start)
-      txt(x + col * 9, y + (row - start) * 21, white, ch);
-    if (*ch == '\n' || ++col == cols) {
+  int row=0,col=0;
+  for (int p=noteOffset(s,cols,note.top,0);s[p] && row<rows;) {
+    int q=step(s,p);
+    char ch[]={s[p],q-p==2 ? s[p+1] : 0,0};
+    if (*ch!='\n') txt(x+col*9,y+row*21,white,ch);
+    if (*ch=='\n' || ++col==cols) {
       row++;
-      col = 0;
+      col=0;
     }
-    p = q;
+    p=q;
   }
-  if (click) pos = p;
-  else box(x + cc * 9, y + (cr - start) * 21, 2, 18, mint);
+  int cursorRow=layout.row-note.top;
+  if (cursorRow>=0 && cursorRow<rows)
+    box(x+layout.column*9,y+cursorRow*21,2,18,mint);
 }
 static void noteWindow(int x, int y, int w, int h, int click) {
   static const int offsets[] = {0, 128, 250, 404, 584};
@@ -142,5 +166,5 @@ static void noteWindow(int x, int y, int w, int h, int click) {
         : liveMode ? " / 131071 байт    В RAM до перезапуска"
                    : " / 131071 байт    Сохранено на диск");
   }
-  noteEditor(x, y+78, (w-80)/9, 11+(h-420)/21, click);
+  noteEditor(x,y+78,w,h,click);
 }

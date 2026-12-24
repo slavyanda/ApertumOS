@@ -47,6 +47,11 @@ static int taskScroll(int rows) {
   return 1;
 }
 
+static int taskCanPause(void) {
+  return selected >= BUILTIN && selected < APP_END && win[selected].active &&
+         !proc[selected].halted;
+}
+
 static void taskKey(int k) {
   int active = taskActive();
   TaskList t = taskList();
@@ -57,6 +62,8 @@ static void taskKey(int k) {
     selected = taskAt(k == 71 ? 0 : t.total - 1);
   else if (k == 73 || k == 81)
     taskMove(k == 73 ? -TASK_ROWS : TASK_ROWS);
+  else if (active && k == 57 && taskCanPause())
+    toggleProcessPause(&proc[selected]);
   else if (active && k == 50) {
     if (win[selected].owner == desk) win[selected].shown = 0;
     win[selected].visible = win[selected].saved = 0;
@@ -70,6 +77,10 @@ static void taskKey(int k) {
 }
 
 static void taskClick(void) {
+  if (taskCanPause() && hit(midX + 474, midY + 565, 204, 34)) {
+    taskKey(57);
+    return;
+  }
   TaskList t = taskList();
   if (taskFirst && hit(midX + 716, midY + 172, 52, 34)) {
     taskMove(-TASK_ROWS);
@@ -128,6 +139,7 @@ static void drawTasks(void) {
     txt(midX + 422, y + 2, fg, process ? num(proc[i].pid) : "-");
     txt(midX + 494, y + 2, fg,
         process && proc[i].halted ? "Ошибка"
+        : process && proc[i].paused ? "Пауза"
         : win[i].owner != desk    ? (win[i].owner == 0 ? "Стол 1" : win[i].owner == 1 ? "Стол 2" : "Стол 3")
         : win[i].frame && !win[i].current ? "Вкладка"
         : !win[i].shown          ? "Свёрнуто"
@@ -138,6 +150,10 @@ static void drawTasks(void) {
     txt(midX + 714, y + 2, white, "Завершить");
   }
   if (!t.total) txt(midX + 195, midY + 295, white, "Нет открытых окон");
-  else txt(midX + 195, midY + 573, muted, "Enter Открыть   M Свернуть   Del Закрыть   PgUp/PgDn");
+  else if (taskCanPause()) {
+    txt(midX + 195, midY + 573, muted, "Enter Открыть   Del Закрыть");
+    button(midX + 474, midY + 565, 204,
+           proc[selected].paused ? "Пробел   Продолжить" : "Пробел   Пауза", 1);
+  } else txt(midX + 195, midY + 573, muted, "Enter Открыть   M Свернуть   Del Закрыть   PgUp/PgDn");
   button(midX + 689, midY + 565, 139, "Esc   Назад", 0);
 }

@@ -1,7 +1,8 @@
 // Documents live in the file cache. Each editor owns just its cursor and
 // picker, so two editors of the same document never overwrite a private copy.
 typedef struct {
-  int picking, folder, row;
+  int picking, folder, row, first;
+  int top, manual;
 } NotePicker;
 typedef struct {
   int file, pos;
