@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 # QEMU guestfwd starts one copy for each connection, using stdio exclusively.
 if __name__ == '__main__' and sys.argv[1:] == ['--http']:
@@ -89,13 +90,24 @@ def get(q, host='lab'):
     q.keys(*'get http', 'shift-semicolon', 'slash', 'slash', *host, 'ret')
 
 
-def check(q, events):
-    desktop(q)
-    q.key_delay = .27
+def check_lease(q, events, start):
+    # "net" prints a snapshot. Wait for the relay to see the DHCP reply
+    # to this request before asking the guest to print its lease.
+    deadline = time.monotonic() + 30
+    while events[start:].count('dhcp-rx') < 2:
+        if time.monotonic() >= deadline:
+            raise AssertionError(('DHCP exchange timed out', events[start:]))
+        time.sleep(.05)
+    assert events[start:].count('dhcp-tx') >= 2, events[start:]
     line(q, 'net')
     output(q, 'Ready', 7)
     output(q, 'IPv4  10.0.2.15', 5)
-    assert events.count('dhcp-tx') >= 2 and events.count('dhcp-rx') >= 2, events
+
+
+def check(q, events):
+    desktop(q)
+    q.key_delay = .27
+    check_lease(q, events, 0)
     print('PASS e1000 DHCP address', flush=True)
     capture(q, 'network')
     line(q, 'svc stop net')
@@ -109,10 +121,7 @@ def check(q, events):
     output(q, 'HTTP disabled')
     assert len(events) == count, events
     line(q, 'svc start net')
-    line(q, 'net')
-    output(q, 'Ready', 7)
-    output(q, 'IPv4  10.0.2.15', 5)
-    assert events[count:].count('dhcp-tx') >= 2 and events[count:].count('dhcp-rx') >= 2
+    check_lease(q, events, count)
     print('PASS stop, disabled renewal and fresh DHCP exchange', flush=True)
     get(q)
     output(q, 'GET complete')

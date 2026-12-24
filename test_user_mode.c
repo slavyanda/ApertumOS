@@ -66,11 +66,52 @@ static void testTermination(void) {
   CHECK(dropPages(code) && before == frameFree);
 }
 
+typedef struct { Package package; Ins code[4]; } CounterProgram;
+
+#if USER_BENCH
+// Same userRun path, four private roots, stack clearing and exchange size.
+// Budget zero substitutes a bare ret for the interpreter, in this EFI only.
+static void benchmark(CounterProgram *p, U budget) {
+  B *stub = newPages(1, 1, PAGE_LIMIT);
+  CHECK(stub);
+  stub[0] = 0xc3;
+  for (int i = 0; i < USER_SLOTS; ++i) {
+    p->code[1].k = i + 1;
+    if (budget) CHECK(userLoad(i, p, sizeof *p));
+    else {
+      userSlots[i] = userCreate(stub, 1);
+      CHECK(userSlots[i]);
+    }
+  }
+  A1Exchange q = {.budget = budget};
+  L start = 0;
+  U calls = 0;
+  for (U round = 0; round <= 1024; ++round) {
+    if (round == 1) start = ticks; // one untimed warmup per slot
+    for (U i = 0; i < USER_SLOTS; ++i) {
+      q.reg[1] = ~0u;
+      CHECK(!userRun(i, &q, sizeof q));
+      CHECK(q.budget == budget && q.used == budget && q.status == A1_MORE && !q.pc);
+      CHECK(q.reg[1] == (budget ? (round+1)*(i+1)*(budget/4) : ~0u));
+      if (round) ++calls;
+    }
+  }
+  U elapsed = (U)(ticks - start);
+  report(budget ? "BENCH A1 budget=" : "BENCH ret budget="); number(budget);
+  report(" calls="); number(calls);
+  report(" instructions="); number(calls * budget);
+  report(" pit_ticks="); number(elapsed);
+  report(" checks=ok\n");
+  for (int i = 0; i < USER_SLOTS; ++i) userReset(i);
+  CHECK(dropPages(stub));
+}
+#endif
+
 static void kernel(void) {
   timer_init();
   userInit();
   A1Exchange q = {.budget = A1_MAX_STEPS};
-  struct { Package package; Ins code[4]; } p = {
+  CounterProgram p = {
     .package = {.size = sizeof p, .count = 4},
     .code = {{20,1,0,0,0}, {8,1,0,0,1}, {19,1,0,0,0}, {9,0,0,0,0}}
   };
@@ -109,6 +150,12 @@ static void kernel(void) {
     userReset(i);
   }
   CHECK(memoryCheck() && frameFree == before);
+#if USER_BENCH
+  benchmark(&p, 0);
+  benchmark(&p, 4);
+  benchmark(&p, 1024);
+  CHECK(memoryCheck() && frameFree == before);
+#endif
   report("PASS CPL3, private CR3, A1, faults, PIT timeout, cleanup");
   finish(0);
 }
