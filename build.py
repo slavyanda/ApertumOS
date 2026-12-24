@@ -50,7 +50,7 @@ for path in [Path('kernel.c'),*sorted(Path().glob('*.h'))]:
  inputs.update(path.name.encode()+b'\0')
  inputs.update(sha256(path.read_bytes()).digest())
 flags.append('-DAPERTUM_INPUTS='+inputs.hexdigest())
-programs=['web','journal','monitor','calc','finder','search','graph','talk','flow']
+programs=['web','journal','monitor','calc','finder','search','graph','talk','flow','editor']
 subprocess.run([sys.executable,'build_native.py',*programs],check=True)
 flags.append('-DNATIVE_HASH='+sha256(b''.join(Path(p+'.apn').read_bytes() for p in programs)).hexdigest())
 if live:
@@ -63,38 +63,25 @@ run('lld-link','/timestamp:0','/entry:boot','/subsystem:efi_application','/nodef
 app=Path('BOOTX64.EFI').read_bytes()
 from gate_check import check_gate
 check_gate(app)
-# FAT16, 2 FATs, 32 root sectors
-b=bytearray(8192*512)
-def put(o,fmt,*args): struct.pack_into('<'+fmt,b,o,*args)
-put(0,'3s8sHBHBHHBHHHII3BI11s8s',b'\xeb\x3c\x90',b'APERTUM ',512,1,1,2,512,8192,248,32,32,64,0,0,128,0,41,1234,b'APERTUM    ',b'FAT16   ')
-put(510,'H',0xaa55)
-n=(len(app)+511)//512
-assert n<8000
-for off in (512,33*512): put(off,'H'*(4+n),65528,65535,65535,65535,*range(5,4+n),65535)
-def entry(sec,i,name,c,size=0):put(sec*512+i*32,'11sB14xHI',name,32 if size else 16,c,size)
-entry(65,0,b'EFI        ',2)
-for sec in [97,98]:
- entry(sec,0,b'.          ',sec-95)
- entry(sec,1,b'..         ',0 if sec==97 else 2)
-entry(97,2,b'BOOT       ',3)
-entry(98,2,b'BOOTX64 EFI',4,len(app))
-b[99*512:99*512+len(app)]=app
-Path('esp.img').write_bytes(b)
-print("Installed EFI bytes",len(app))
+from boot_media import efi_image
+# esp.img always belongs to the installed loader. The optical installer
+# has its own boot image and cannot overwrite the offline update source.
+image=efi_image(app,optical=live)
+if not live:
+ Path('esp.img').write_bytes(image)
+print("Optical EFI bytes" if live else "Installed EFI bytes",len(app))
 
 if live:
  import pycdlib
  iso=pycdlib.PyCdlib()
  iso.new(vol_ident='APERTUM_LIVE',interchange_level=3,rock_ridge='1.09')
- iso.add_file('esp.img',iso_path='/EFI.IMG;1',rr_name='efi.img')
+ import io
+ iso.add_fp(io.BytesIO(image),len(image),iso_path='/EFI.IMG;1',rr_name='efi.img')
  iso.add_file('THIRD-PARTY-NOTICES.txt',iso_path='/NOTICES.TXT;1',rr_name='THIRD-PARTY-NOTICES.txt')
- iso.add_eltorito('/EFI.IMG;1', platform_id=0xef, efi=True, boot_load_size=8192)
+ iso.add_eltorito('/EFI.IMG;1', platform_id=0xef, efi=True, boot_load_size=len(image)//512)
  iso.write('ApertumOS-0.7.7.1-'+('Setup' if setup else 'Live')+'-x86_64.iso')
  iso.close()
- if setup:
-  # Offline updates need the installed loader, not the installer.
-  Path('esp.img').write_bytes(raw[2048*512:10240*512])
- else:
+ if not setup:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
              'README.TXT': b'ApertumOS Native 14 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',

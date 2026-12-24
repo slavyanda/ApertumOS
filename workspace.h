@@ -123,6 +123,14 @@ static void runItem(void) {
     if (!nativeLaunch(eq(name,"journal") ? NATIVE_JOURNAL : NATIVE_MONITOR,-1)) runError=1;
     return;
   }
+  if (eq(name,"edit") || starts((B *)name,"edit ")) {
+    if (!nativeLaunch(NATIVE_EDITOR,name[4]?resolve(runText+5):file)) runError=1;
+    return;
+  }
+  if (eq(name,"talk")) {
+    if (!nativeLaunch(NATIVE_TALK,-1)) runError=1;
+    return;
+  }
   if (eq(name,"plot")) {
     if (!nativeLaunch(NATIVE_GRAPH,-1)) runError=1;
     return;

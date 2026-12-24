@@ -478,6 +478,7 @@ static void explorer(int x, int y) {
                          "Права   Вывод в окно и ввод с клавиатуры в фокусе";
 #ifdef APERTUM_NATIVE
     if (p->magic==APX_MAGIC) {
+      if (p->rights&AP_RIGHT_DOCUMENT) rights="Права   Окно, ввод и один выбранный документ";
       if (p->rights&AP_RIGHT_CHANNEL) rights="Права   Окно, клавиатура и канал по команде link";
       if (p->rights&AP_RIGHT_STATE) rights="Права   Окно, клавиатура и личные данные программы";
       if (p->rights&AP_RIGHT_GRAPHICS) rights="Права   Окно, ввод и графическая поверхность";

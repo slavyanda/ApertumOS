@@ -3,9 +3,18 @@
 #include "native/api.h"
 #include "native_surface.h"
 #include "native/channel.h"
+#include "native/document.h"
+typedef struct {
+  B *draft,*original;
+  L nextWrite;
+  ApMarks marks;
+  U revision,bytes,parent,writable,painted,dirty;
+  char name[256];
+} NativeDocument;
 typedef struct { U bytes,sequence; B data[APM_MAX]; } NativePacket;
 typedef struct { int slot; U token,pid,sent,head,count; NativePacket queue[APM_DEPTH]; } NativeChannel;
-enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC, NATIVE_APX_STATE, NATIVE_APX_GRAPHICS, NATIVE_APX_CHANNEL };
+enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC, NATIVE_APX_STATE, NATIVE_APX_GRAPHICS,
+       NATIVE_APX_CHANNEL,NATIVE_APX_READER,NATIVE_APX_WRITER };
 typedef struct SearchJob SearchJob;
 typedef struct {
   SearchJob *search;
@@ -18,6 +27,7 @@ typedef struct {
   B *snapshot;
   U snapshotPages,reportBytes;
   NativeChannel channel;
+  NativeDocument document;
   U signal;
   ApView view;
 } NativePort;
@@ -26,6 +36,8 @@ _Static_assert(CAP==AP_FILE_LIMIT && APP_END-BUILTIN<=AP_PROCESSES,"APC1 bounds"
 
 static U nativeRights(U kind) {
   U common=AP_RIGHT_OUTPUT|AP_RIGHT_KEYS|AP_RIGHT_INFO;
+  if (kind==NATIVE_EDITOR || kind==NATIVE_APX_READER || kind==NATIVE_APX_WRITER)
+    return common|AP_RIGHT_DOCUMENT;
   if (kind==NATIVE_TALK || kind==NATIVE_APX_CHANNEL) return common|AP_RIGHT_CHANNEL;
   if (kind==NATIVE_GRAPH || kind==NATIVE_APX_GRAPHICS) return common|AP_RIGHT_GRAPHICS;
   if (kind==NATIVE_FINDER) return common|AP_RIGHT_FIND;
@@ -40,6 +52,7 @@ static U nativeRights(U kind) {
 #include "native_channel.h"
 static U nativePermission(U op) {
   switch (op) {
+    case AP_DOC_LOAD: case AP_DOC_SAVE: case AP_DOC_PAINT: return AP_RIGHT_DOCUMENT;
     case AP_CHANNEL_INFO: case AP_CHANNEL_READ: case AP_CHANNEL_SEND: case AP_CHANNEL_CLOSE: return AP_RIGHT_CHANNEL;
     case AP_SURFACE_CREATE: case AP_BLIT: case AP_SURFACE_DROP: return AP_RIGHT_GRAPHICS;
     case AP_STATE_LOAD: case AP_STATE_SAVE: return AP_RIGHT_STATE;
@@ -68,7 +81,15 @@ static U nativePresent(NativePort *p,const ApView *view) {
   memcpy(&p->view,view,sizeof p->view);
   return AP_OK;
 }
+#include "native_document.h"
 static void nativeQueue(NativePort *p,U key) {
+  if ((key&(APT_POINT|APT_DRAG))==(APT_POINT|APT_DRAG) && p->count) {
+    U tail=(p->head+p->count-1)%NATIVE_EVENTS;
+    if ((p->queue[tail]&(APT_POINT|APT_DRAG))==(APT_POINT|APT_DRAG)) {
+      p->queue[tail]=key;
+      return;
+    }
+  }
   if (key&AP_SCROLL && p->count) {
     U tail=(p->head+p->count-1)%NATIVE_EVENTS;
     if (p->queue[tail]&AP_SCROLL) { p->queue[tail]=key; return; }
@@ -210,10 +231,11 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   if (currentUid<0 || (U)currentUid!=p->uid || p->caps!=nativeRights(p->kind))
     return AP_DENIED;
   if (q->version!=AP_VERSION || q->bytes>AP_TEXT || q->result ||
-      (q->op!=AP_SEND && q->arg[1]) || q->arg[2] || q->arg[3]) return AP_BAD;
+      (q->op!=AP_SEND && q->op!=AP_DOC_SAVE && q->arg[1]) || q->arg[2] || q->arg[3]) return AP_BAD;
   U right=nativePermission(q->op);
   if (!right) return AP_BAD;
   if (!(p->caps&right)) return AP_DENIED;
+  if (right==AP_RIGHT_DOCUMENT) return documentCall(p,q);
   if (right==AP_RIGHT_CHANNEL) return channelCall(p,process,q);
   if (right==AP_RIGHT_GRAPHICS) {
     if (q->op==AP_SURFACE_CREATE && p->view.lines) return AP_BAD;

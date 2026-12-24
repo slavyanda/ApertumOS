@@ -122,30 +122,13 @@ static void flowFinish(FlowJob *job,int trap) {
   job->bytes=r.bytes;
   job->ready=++job->stage==job->plan.count;
 }
+#include "fresh_output.h"
 static int flowTarget(FlowJob *job,char *path) {
-  if (!flowOwn(job) || !*path || length(path)>255) return 0;
-  char copyPath[256],*name;
-  copy(copyPath,path);
-  int d=destination(copyPath,&name);
-  if (!directory(d) || d==INBOX || d==APPS || hidden(d) || !legal(name) ||
-      idByName(d,name)>=0) return 0;
-  job->dir=d;
-  job->serial=nodeSerial[d];
-  copy(job->plan.target,name);
-  return 1;
+  return flowOwn(job) && freshTarget(path,&job->dir,&job->serial,job->plan.target);
 }
 static int flowSave(FlowJob *job) {
-  if (!flowOwn(job) || !job->ready || job->status || !job->input || !job->plan.target[0] ||
-      !mounted || ioError || streamActive() || job->dir>ROOT ||
-      job->dir==APPS || job->dir==INBOX || nodeSerial[job->dir]!=job->serial ||
-      !directory(job->dir) || hidden(job->dir) || idByName(job->dir,job->plan.target)>=0 ||
-      !profileSpace() || !syncVolume()) return 0;
-  int i=create(job->dir,job->plan.target,TXT);
-  if (i<=0) return 0;
-  memcpy(files[i],job->input,job->bytes+1);
-  if (!syncVolume()) { erase(i);return 0; }
-  listDir();
-  return 1;
+  return flowOwn(job) && job->ready && !job->status && job->input && job->plan.target[0] &&
+         freshWrite(job->dir,job->serial,job->plan.target,job->input,job->bytes);
 }
 static char *flowState(FlowJob *j) {
   if (j->paused) return "paused";

@@ -1,4 +1,7 @@
 // Shared by the native kernel and the firmware-hosted PC desktop.
+#ifdef APERTUM_NATIVE
+#include "native_drag.h"
+#endif
 // Absolute samples already use screen pixels and bypass relative acceleration.
 static void pointerAt(int x, int y, int buttons) {
   mx = clamp(x, 0, W - 1);
@@ -14,6 +17,7 @@ static void pointerAt(int x, int y, int buttons) {
 #endif
 #ifdef APERTUM_NATIVE
   if (lock) {
+    docDrag.pid=docDrag.lastPid=0;
     drag=sizing=-1;
     drawing=filePressed=edgePreview=0;
     scrollCapture=(ScrollTarget){0};
@@ -21,6 +25,7 @@ static void pointerAt(int x, int y, int buttons) {
     if (click) accountClick();
     return;
   }
+  if (docMotion(b,right || (click && docDrag.pid))) return;
 #endif
   if (desktopPointer(click,right,b) || scrollMotion(b,right)) return;
   if (!lock && click && (menu || dialog || popup) && scrollPress(panelScroll())) return;
@@ -145,7 +150,7 @@ static void pointerAt(int x, int y, int buttons) {
     if (my < v + 46) {
       if (titleStrip(a,u,v,w,1)) return;
       if (mx >= u + w - 42)
-        closeApp(a);
+        requestClose(a);
       else if (mx >= u + w - 84)
         t->full ^= 1;
       else if (mx >= u + w - 126)
@@ -176,6 +181,11 @@ static void pointerAt(int x, int y, int buttons) {
       v += (h - 420) / 2;
     }
 #ifdef APERTUM_NATIVE
+    if (a>=A1_END && a<APP_END && (nativePorts[a-A1_END].caps&AP_RIGHT_DOCUMENT) &&
+        hit(u+4,v+54,APT_COLS*9+9,AP_VISIBLE*24)) {
+      docPress(a,u+4,v+54);
+      return;
+    }
     if (a>=A1_END && a<APP_END && nativePorts[a-A1_END].surface.front &&
         hit(u+4,v+56,APG_W,APG_H)) {
       nativeInput(a,APG_POINT|((U)(my-v-56)<<10)|(U)(mx-u-4));

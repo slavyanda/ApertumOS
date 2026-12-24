@@ -1,4 +1,4 @@
-enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED, END_TASK };
+enum { NONE, POWER, TASKS, OFF, RESTART, LOGOUT, FAILED, END_TASK, DISCARD_DRAFT };
 int dialog, selected, waiting;
 static void closeApp(int a) {
   if (a < 0 || a >= windowCount)
@@ -112,6 +112,11 @@ void powerChoice(int i) {
     modal(TASKS);
 }
 void handleDialog(int k) {
+  if (dialog==DISCARD_DRAFT) {
+    if (k==28 && taskActive()) closeApp(selected);
+    if (k==1 || k==28) modal(NONE);
+    return;
+  }
   if (dialog == END_TASK) {
     if (k == 28 && taskActive()) closeApp(selected);
     if (k == 28) modal(TASKS);
@@ -176,7 +181,7 @@ void drawDialog() {
                     "Выключить?",
                     "Перезагрузить?",
                     "Завершить сеанс?",
-                    "Ошибка питания", "Закрыть окно?"};
+                    "Ошибка питания", "Закрыть окно?", "Закрыть черновик?"};
   text(midX + left + 32, midY + 172, white, labels[dialog], 2);
   if (dialog == POWER) {
     char *items[] = {"1   Блокировка", "2   Выход из сеанса",
@@ -188,7 +193,11 @@ void drawDialog() {
     drawTasks();
     return;
   } else {
-    if (dialog == END_TASK) {
+    if (dialog==DISCARD_DRAFT) {
+      txt(midX+298,midY+260,white,"Изменения в документе не сохранены.");
+      txt(midX+298,midY+296,white,"Esc вернёт к редактированию.");
+      txt(midX+298,midY+330,muted,"Чтобы сохранить, нажмите Ctrl+S в редакторе.");
+    } else if (dialog == END_TASK) {
       if (taskActive()) taskLabel(midX + 298, midY + 260, mint, selected);
       txt(midX + 298, midY + 303, white, "Несохранённые данные могут пропасть.");
     } else if (liveMode && (dialog == RESTART || dialog == OFF)) {
@@ -204,13 +213,15 @@ void drawDialog() {
 #endif
           "Пароль и состояние приложений будут сброшены.");
 #ifdef APERTUM_NATIVE
+    if (dialog==OFF || dialog==RESTART || dialog==LOGOUT)
+      txt(midX+298,midY+357,white,"Несохранённые черновики будут потеряны.");
     if ((dialog==OFF || dialog==RESTART) && anotherSession())
       txt(midX+298,midY+319,white,currentUid?"Другие сеансы. Нужен администратор.":
           "Закроются и приостановленные сеансы.");
     if (!((dialog==OFF || dialog==RESTART) && anotherSession() && currentUid))
 #endif
     if (dialog != FAILED)
-      button(midX + 298, midY + 420, 202, "Enter   Подтвердить", 1);
+      button(midX + 298, midY + 420, 202, dialog==DISCARD_DRAFT?"Enter   Закрыть":"Enter   Подтвердить", 1);
   }
   button(midX + 524, midY + 536, 202, "Esc   Отмена", 0);
 }

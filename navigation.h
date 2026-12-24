@@ -11,7 +11,7 @@ static int titleStrip(int id,int x,int y,int w,int click) {
     int remove=close && hit(u+cell-25,y+10,22,25);
     if (click) {
       if (!over) continue;
-      if (remove) closeApp(target);
+      if (remove) requestClose(target);
       else if (!current) openapp(target);
       else return 0; // the selected tab can be used to drag its frame
       return 1;
@@ -89,7 +89,7 @@ static void dockMenu(int click) {
       if (ids[i]==DOCK_OTHER) openapp(other);
       if (ids[i]==DOCK_NEW) newWindow(a);
       if (ids[i]==DOCK_FILE) newfile();
-      if (ids[i]==DOCK_CLOSE) closeApp(a);
+      if (ids[i]==DOCK_CLOSE) requestClose(a);
       return;
     }
   }

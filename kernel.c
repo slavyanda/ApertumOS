@@ -287,6 +287,7 @@ static void kernel() {
     if (prior != ticks || ticks < 4) {
       prior = ticks;
       runtimeClock++;
+      docScrollTick();
       audioPoll();
       repaint |= serviceTick();
     }

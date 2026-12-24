@@ -782,13 +782,18 @@ void key(int k) {
     modal(dialog == TASKS ? NONE : TASKS);
     return;
   }
+  if (!lock && !alt && !super && k==83 && !dialog && !menu &&
+      front()>=A1_END && front()<APP_END && (nativePorts[front()-A1_END].caps&AP_RIGHT_DOCUMENT)) {
+    nativeKey(front(),k,c,ctrl,shift);
+    return;
+  }
   if (!lock && !alt && !super && k==83 && startDeleting(ctrl)) return;
   if (!lock && dialog) {
     handleDialog(k);
     return;
   }
   if (!lock && !dialog && !menu && !alt && !super && k==71) {
-    if (front()>=A1_END && front()<APP_END) { nativeKey(front(),k,c); return; }
+    if (front()>=A1_END && front()<APP_END) { nativeKey(front(),k,c,ctrl,shift); return; }
     if (front()==FILES && !form && pkgView<0 && ctrl) { fileNavigate(0,shift); return; }
 #ifdef APERTUM_VM
     if (front()==BROWSER) {
@@ -824,7 +829,7 @@ void key(int k) {
 
   if (ctrl && !alt && !super && a>=0 && a<APP_END) {
     if (a<BUILTIN && k==15) { cycleTab(a,shift); return; }
-    if (k==17) { closeApp(a); return; }
+    if (k==17) { requestClose(a); return; }
   }
   if(ctrl && (alt || super) && (k==75 || k==77)){
     changeDesk((desk+(k==75?2:1))%3);
@@ -839,7 +844,7 @@ void key(int k) {
     return;
   }
   if (alt && k == 62) {
-    closeApp(a);
+    requestClose(a);
     return;
   }
   if (super && k == 38)
@@ -852,6 +857,11 @@ void key(int k) {
     return;
   }
 
+  if (a==FILES && ctrl && !alt && !super && k==18 && !form && pkgView<0 && !menu) {
+    if (trashView || selection<0 || selection>=items ||
+        !nativeLaunch(NATIVE_EDITOR,focusList[selection])) notify("Выберите доступный текстовый файл");
+    return;
+  }
   if (a==FILES && fileShortcut(k,ctrl,shift,alt,super)) return;
   if (k >= 59 && k <= 64) {
     openLocal(k - 59);
@@ -861,6 +871,10 @@ void key(int k) {
   if (k == 68) {
     lock = passlen ? 3 : 1;
     menu = 0;
+    return;
+  }
+  if (k==15 && !ctrl && a>=A1_END && a<APP_END && (nativePorts[a-A1_END].caps&AP_RIGHT_DOCUMENT)) {
+    nativeKey(a,k,c,ctrl,shift);
     return;
   }
   if (k == 15) {
@@ -889,7 +903,7 @@ void key(int k) {
     return;
   }
   if (k == 1 && a >= BUILTIN) {
-    closeApp(a);
+    requestClose(a);
     return;
   }
   if (k == 1) {
@@ -952,7 +966,7 @@ void key(int k) {
     running ^= 1;
   if (a == FILES)
     fileKey(k, c);
-  if (a>=A1_END && a<APP_END) nativeKey(a,k,c);
+  if (a>=A1_END && a<APP_END) nativeKey(a,k,c,ctrl,shift);
   else if (a >= BUILTIN && a < A1_END)
     processKey(&proc[a], c ? (B)c : 256 + k);
   if (a == SET && c >= '1' && c <= '5') settingsSelect(c-'1');

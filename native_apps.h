@@ -11,13 +11,14 @@ NATIVE_EMBED(monitor);
 NATIVE_EMBED(finder);
 NATIVE_EMBED(graph);
 NATIVE_EMBED(talk);
+NATIVE_EMBED(editor);
 #include "native/search_api.h"
 static void searchDispose(NativePort *);
 enum { NATIVE_SLOTS=APP_END-A1_END };
 _Static_assert(NATIVE_SLOTS<=NATIVE_BATCH,"one ticket per runnable task");
 static NativeTask nativeTasks[NATIVE_SLOTS];
 static U nativeCalls,nativeSwitches,nativeFaults;
-static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики","Канал связи","Результат задания"};
+static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики","Канал связи","Результат задания","Редактор"};
 
 // Include private tables, lazy data, native text and read-only snapshots.
 // Shared interpreter, supervisor mappings and shell surfaces are excluded.
@@ -33,6 +34,7 @@ static void nativeUsage(ApSnapshot *list) {
       NativeTask *t=nativeTasks+(a-A1_END);
       list->privatePages[j]=userResident(t->space)+t->imagePages+
                             nativePorts[a-A1_END].snapshotPages+
+                            (nativePorts[a-A1_END].document.draft ? APT_MAP+APT_PAGES : 0)+
                             (nativePorts[a-A1_END].surface.pixels ? APG_PAGES*2 : 0);
     }
     j++;
@@ -49,6 +51,7 @@ static void nativeRelease(int a) {
   NativeTask *t=&nativeTasks[a-A1_END];
   NativePort *p=&nativePorts[a-A1_END];
   channelCut(a);
+  documentDrop(p);
   searchDispose(p);
   nativeSurfaceDrop(&p->surface,p->space);
   if (p->snapshot) nativeSnapshotSize(p,0);
@@ -57,7 +60,7 @@ static void nativeRelease(int a) {
 }
 
 static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial) {
-  if (!userReady() || currentUid<0 || kind>NATIVE_APX_CHANNEL ||
+  if (!userReady() || currentUid<0 || kind>NATIVE_APX_WRITER ||
       ((kind>=NATIVE_APX)!=(pkg!=0))) return 0;
   if (kind==NATIVE_VIEWER && ((U)inode>=INBOX || nodes[inode].type!=TXT || hidden(inode)))
     return 0;
@@ -67,6 +70,7 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     NativeTask *t=&nativeTasks[a-A1_END];
     NativePort *p=&nativePorts[a-A1_END];
     NativeImage bin=kind==NATIVE_MONITOR?NATIVE_IMAGE(monitor):NATIVE_IMAGE(journal);
+    if (kind==NATIVE_EDITOR) bin=NATIVE_IMAGE(editor);
     if (kind==NATIVE_TALK) bin=NATIVE_IMAGE(talk);
     if (kind==NATIVE_GRAPH) bin=NATIVE_IMAGE(graph);
     if (kind==NATIVE_FINDER) bin=NATIVE_IMAGE(finder);
@@ -80,6 +84,10 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     p->uid=currentUid;
     p->caps=nativeRights(kind);
     if (p->caps&AP_RIGHT_GRAPHICS) p->space=t->space;
+    if ((p->caps&AP_RIGHT_DOCUMENT) && !documentBind(p,inode,t->space)) {
+      nativeRelease(a);
+      return 0;
+    }
     p->inode=inode;
     p->missing=inode<0;
     if (kind==NATIVE_REPORT) {
@@ -168,7 +176,59 @@ static int channelCommand(char *s) {
   logline(success?(cut?"Channel closed":"Channel connected"):"Need free channel endpoints in this session");
   return 1;
 }
+#include "fresh_output.h"
+static int documentSaveAs(int pid,char *target) {
+  if (pid<=0 || lock || currentUid<0) return 0;
+  for (int a=A1_END;a<APP_END;a++) if (win[a].active && proc[a].pid==(U)pid) {
+    NativePort *p=&nativePorts[a-A1_END];
+    NativeDocument *d=&p->document;
+    U n=d->marks.bytes,dir,serial;
+    char name[256];
+    return p->uid==(U)currentUid && (p->caps&AP_RIGHT_DOCUMENT) &&
+           d->painted && d->draft && n<CAP && documentText(d->draft,n) &&
+           freshTarget(target,&dir,&serial,name) && freshWrite(dir,serial,name,d->draft,n);
+  }
+  return 0;
+}
+static int nativeDocumentCommand(char *s) {
+  if (starts((B *)s,"saveas ")) {
+    char buffer[LINE];
+    copy(buffer,s+7);
+    char *t=buffer;
+    int pid=decimal(word(&t));
+    logline(documentSaveAs(pid,t)?"Draft copied":"Use saveas PID NEWFILE");
+    return 1;
+  }
+  if (eq(s,"edit") || starts((B *)s,"edit ")) {
+    int i=s[4]?resolve(s+5):file;
+    if (!nativeLaunch(NATIVE_EDITOR,i)) logline("Select an editable text file or close a window");
+    return 1;
+  }
+  int write=starts((B *)s,"editwith ");
+  if (!write && !starts((B *)s,"openwith ")) return 0;
+  char buffer[LINE];
+  copy(buffer,s+9);
+  char *t=buffer;
+  int id=installed(word(&t));
+  U kind=write?NATIVE_APX_WRITER:NATIVE_APX_READER;
+  if (*t && apsLaunch(id) && userReady() && apDelay(1)) {
+    Package *p=(Package *)files[id];
+    if (p->magic==APX_MAGIC && p->rights==nativeRights(kind) &&
+        nativeCreate(kind,resolve(t),p,0)) return 1;
+  }
+  logline("Use openwith APP FILE or editwith APP FILE");
+  return 1;
+}
+static void requestClose(int a) {
+  if (a>=A1_END && a<APP_END && nativePorts[a-A1_END].document.dirty) {
+    modal(DISCARD_DRAFT);
+    selected=a;
+    return;
+  }
+  closeApp(a);
+}
 static int nativeCommand(char *s) {
+  if (nativeDocumentCommand(s)) return 1;
   if (channelCommand(s)) return 1;
   U kind;
   int i=-1;
@@ -207,8 +267,12 @@ static void nativeInput(int a,U key) {
   nativeQueue(p,key);
   if (p->pending) process->wake=0;
 }
-static void nativeKey(int a,int k,char c) {
+static void nativeKey(int a,int k,char c,int ctrl,int shift) {
   U key=AP_SCAN+k;
+  if (nativePorts[a-A1_END].caps&AP_RIGHT_DOCUMENT) {
+    if (ctrl) { key|=APT_CONTROL;c=0; }
+    if (shift && !c) key|=APT_SHIFT;
+  }
   if (c) {
     char text[4]={0};
     int pos=0;
@@ -266,7 +330,7 @@ static int nativeSchedule(void) {
       ++process->steps;
       ++nativeCalls;
       q->result=nativeDispatch(p,process,q);
-      if (q->result==AP_OK && (q->op==AP_PRESENT || q->op==AP_BLIT ||
+      if (q->result==AP_OK && (q->op==AP_PRESENT || q->op==AP_DOC_PAINT || q->op==AP_BLIT ||
           q->op==AP_SURFACE_CREATE || q->op==AP_SURFACE_DROP)) repaint=1;
       if (q->op==AP_BLIT && q->result==AP_OK) continue;
       if (!p->pending && q->op!=AP_YIELD && round<4u*process->priority)
@@ -289,6 +353,8 @@ static void nativeWindow(int a,int x,int y) {
     return;
   }
   txt(x+332,y+2,process->paused?0xd54732:muted,process->paused?"Пауза  /  F8":
+      p->caps&AP_RIGHT_DOCUMENT?(p->document.writable?
+        (p->document.dirty?"Черновик  /  Ctrl+S":"Один документ  /  запись"):"Документ  /  только чтение"):
       p->caps&AP_RIGHT_GRAPHICS?"Графическое окно":
       p->caps&AP_RIGHT_CHANNEL?"Канал по запросу  /  APM1":
       p->kind==NATIVE_FINDER?"Личные документы":
@@ -307,6 +373,14 @@ static void nativeWindow(int a,int x,int y) {
     if (p->surface.front && j && j<AP_ROWS-1) continue;
     ApRow *row=&p->view.row[j];
     if (j==9 && (p->kind==NATIVE_JOURNAL || p->kind==NATIVE_TALK)) card(x-1,y+29+j*24,552,24,light);
-    txt(x+4,y+32+j*24,colors[row->color],clipName(row->text,60));
+    int left=x+4,top=y+32+j*24;
+    if (p->document.painted && j>=1 && j<=AP_VISIBLE) {
+      ApMarks *m=&p->document.marks;
+      ApSpan span=m->selection[j-1];
+      if (span.to>span.from) box(left+span.from*9,top-2,(span.to-span.from)*9,22,
+                                  palette?0x494768:0xbad9fa);
+      if (m->caretRow==(U)j-1) box(left+m->caretColumn*9,top-1,1,20,mint);
+    }
+    txt(left,top,colors[row->color],clipName(row->text,60));
   }
 }

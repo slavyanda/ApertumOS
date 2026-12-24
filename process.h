@@ -379,7 +379,8 @@ static void shell(char *line) {
       logline(p->version);
 #ifdef APERTUM_NATIVE
       if (p->magic==APX_MAGIC)
-        logline(p->rights&AP_RIGHT_CHANNEL ? "APX1 / window, keys, user-paired channel" :
+        logline(p->rights&AP_RIGHT_DOCUMENT ? "APX1 / window, keys, selected document" :
+                p->rights&AP_RIGHT_CHANNEL ? "APX1 / window, keys, user-paired channel" :
                 p->rights&AP_RIGHT_GRAPHICS ? "APX1 / window, keys, private pixels" :
                 p->rights&AP_RIGHT_STATE ? "APX1 / window, keys, private storage" :
                 p->rights&AP_RIGHT_IPC ? "APX1 / window, keys, IPC" : "APX1 / window and keys");

@@ -1,0 +1,8 @@
+{
+  "id": "editor",
+  "name": "Editor",
+  "version": "1.0",
+  "author": "Apertum",
+  "description": "Isolated text editor for one explicitly selected document",
+  "document": true
+}

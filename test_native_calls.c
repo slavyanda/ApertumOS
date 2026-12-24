@@ -6,7 +6,7 @@
 typedef unsigned char B;
 typedef unsigned int U;
 typedef unsigned long long L;
-enum { COUNT=12, CAP=131072, INBOX=COUNT-2, ROOT=COUNT, TXT=1, BUILTIN=2, A1_END=6, APP_END=10 };
+enum { COUNT=12, CAP=131072, INBOX=COUNT-2, APPS=COUNT-1, ROOT=COUNT, TXT=1, BUILTIN=2, A1_END=6, APP_END=10 };
 static char files[COUNT][CAP];
 typedef struct { char name[256]; U type,parent,flags; } Node;
 static Node nodes[COUNT];
@@ -340,6 +340,82 @@ static void channelTests(void) {
   puts("PASS APM1 token lifetime, identity, queue pressure, wakeups, clearing and Cyrillic");
 }
 
+static U saveDraft(NativePort *p,U rev,U bytes) {
+  request=(ApCall){.version=AP_VERSION,.op=AP_DOC_SAVE,.arg={rev,bytes}};
+  return nativeDispatch(p,&process,&request);
+}
+static void documentTests(void) {
+  assert(documentText((const B *)"a\tb\r\n",5) && !documentText((const B *)"x\0z",3));
+  assert(!documentText((const B *)"\xd0\t\x9f",3));
+  NativePort drag={0};
+  nativeQueue(&drag,APT_POINT|3);
+  for (int j=0;j<800;j++) nativeQueue(&drag,APT_POINT|APT_DRAG|APT_SHIFT|(j%54));
+  assert(drag.count==2 && nativeDequeue(&drag)==(APT_POINT|3));
+  assert(nativeDequeue(&drag)==(APT_POINT|APT_DRAG|APT_SHIFT|(799%54)));
+  int i=create(ROOT,"selected.txt",TXT);
+  assert(i>0);
+  copy(files[i],"base");
+  currentUid=1;
+  NativePort p=port(NATIVE_APX_READER,-1);
+  assert(!documentBind(&p,-1,&space) && documentBind(&p,i,&space));
+  for (noMemory=1;noMemory<=2;noMemory++)
+    assert(invoke(&p,AP_DOC_LOAD,0,NULL)==AP_FULL && !allocated[0] && !allocated[1]);
+  noMemory=0;
+  assert(invoke(&p,AP_DOC_LOAD,0,NULL)==AP_OK);
+  ApDocument *info=(ApDocument *)request.data;
+  assert(info->page==APT_PAGE && info->revision==1 && !info->writable && info->bytes==4);
+  assert(space.pt[APT_PAGE]==((L)p.document.draft|nxBit|7));
+  for (U j=0;j<512;j++) if (j<APT_PAGE || j>=APT_PAGE+APT_MAP) assert(!space.pt[j]);
+  copy((char *)p.document.draft,"attempt");
+  assert(saveDraft(&p,1,7)==AP_DENIED && eq(files[i],"base"));
+  assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED && invoke(&p,AP_TOP,0,NULL)==AP_DENIED);
+  documentDrop(&p);
+  p=port(NATIVE_APX_WRITER,-1);
+  nodes[i].parent=INBOX;
+  assert(!documentBind(&p,i,&space));
+  nodes[i].parent=ROOT;
+  assert(documentBind(&p,i,&space) && invoke(&p,AP_DOC_LOAD,0,NULL)==AP_OK);
+  assert(info->writable && info->bytes==4 && eq((char *)p.document.draft,"base"));
+  assert(saveDraft(&p,0,3)==AP_STALE && saveDraft(&p,1,CAP)==AP_BAD);
+  assert(invoke(&p,AP_DOC_LOAD,0,NULL)==AP_STALE);
+  p.document.draft[0]=0;
+  assert(saveDraft(&p,1,4)==AP_BAD);
+  copy((char *)p.document.draft,"draft");
+  copy(files[i],"other");
+  assert(saveDraft(&p,1,5)==AP_STALE && eq(files[i],"other") && eq((char *)p.document.draft,"draft"));
+  assert(invoke(&p,AP_DOC_LOAD,1,NULL)==AP_OK && info->revision==2);
+  assert(eq((char *)p.document.draft,"other"));
+  copy((char *)p.document.draft,"private");
+  request=(ApCall){.version=AP_VERSION,.op=AP_DOC_PAINT,.arg={2},.bytes=sizeof(ApDocumentView)};
+  ApDocumentView *v=(ApDocumentView *)request.data;
+  v->marks.bytes=7;
+  v->marks.selection[0].to=APT_COLS+1;
+  assert(nativeDispatch(&p,&process,&request)==AP_BAD && !p.document.painted);
+  v->marks.selection[0].to=5;
+  assert(nativeDispatch(&p,&process,&request)==AP_OK && p.document.painted && p.document.dirty);
+  currentUid=0;
+  assert(saveDraft(&p,2,7)==AP_DENIED);
+  currentUid=1;
+  failAt=syncs+2;
+  assert(saveDraft(&p,2,7)==AP_IO && !changed[i] && eq(files[i],"other"));
+  assert(saveDraft(&p,2,7)==AP_BUSY);
+  runtimeClock+=10;
+  assert(saveDraft(&p,2,7)==AP_OK && !p.document.dirty && eq(files[i],"private"));
+  assert(info->revision==3 && !strcmp(info->name,"selected.txt"));
+  runtimeClock+=10;
+  nodes[i].flags=1;
+  assert(saveDraft(&p,3,5)==AP_STALE);
+  nodes[i].flags=0;
+  copy(nodes[i].name,"new.txt");
+  assert(saveDraft(&p,3,5)==AP_STALE);
+  erase(i);
+  assert(create(ROOT,"selected.txt",TXT)==i);
+  assert(saveDraft(&p,3,5)==AP_STALE && !*files[i]);
+  documentDrop(&p);
+  assert(!allocated[0] && !allocated[1]);
+  puts("PASS APT1 file grants, conflicts, failed save, revocation, stale inode and page clearing");
+}
+
 int main(void) {
   currentUid=1;
   copy(fs.profiles.user[1].name,"alex");
@@ -399,7 +475,7 @@ int main(void) {
   assert(nativeDispatch(&p,&process,&request)==AP_BAD);
   for (U kind=NATIVE_APX;kind<=NATIVE_APX_IPC;kind++) {
     p=port(kind,-1);
-    for (U op=AP_OPEN;op<=AP_CHANNEL_CLOSE;op++) {
+    for (U op=AP_OPEN;op<=AP_DOC_PAINT;op++) {
       if (op==AP_YIELD || op==AP_SEND || op==AP_RECEIVE) continue;
       assert(invoke(&p,op,0,NULL)==AP_DENIED);
     }
@@ -416,5 +492,6 @@ int main(void) {
   assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
   testSurface();
   channelTests();
+  documentTests();
   puts("PASS APC1 permissions, stale descriptors, file rollback, input and bounded replies");
 }
