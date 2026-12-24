@@ -16,7 +16,7 @@ typedef struct {
   U queue[NATIVE_EVENTS], head, count;
   UserSpace *space;
   B *snapshot;
-  U snapshotPages;
+  U snapshotPages,reportBytes;
   NativeChannel channel;
   U signal;
   ApView view;
@@ -33,7 +33,7 @@ static U nativeRights(U kind) {
   if (kind==NATIVE_APX_STATE) return common|AP_RIGHT_STATE;
   if (kind==NATIVE_APX_IPC) return common|AP_RIGHT_IPC;
   if (kind==NATIVE_MONITOR) return common|AP_RIGHT_TOP|AP_RIGHT_IPC;
-  if (kind==NATIVE_VIEWER) return common|AP_RIGHT_READ;
+  if (kind==NATIVE_VIEWER || kind==NATIVE_REPORT) return common|AP_RIGHT_READ;
   if (kind==NATIVE_JOURNAL) return common|AP_RIGHT_READ|AP_RIGHT_APPEND;
   return 0;
 }
@@ -85,6 +85,8 @@ static U nativeDequeue(NativePort *p) {
 }
 
 static int nativeFileLive(const NativePort *p) {
+  if (p->kind==NATIVE_REPORT)
+    return p->snapshot && p->reportBytes<p->snapshotPages*PAGE_BYTES;
   int i=p->inode;
   if (p->missing)
     return p->kind==NATIVE_JOURNAL && idByName(ROOT,"journal.txt")<0;
@@ -122,6 +124,10 @@ static U nativeFileOpen(NativePort *p,ApCall *q) {
 }
 static U nativeRead(NativePort *p,ApCall *q) {
   if (!nativeFileLive(p)) return AP_STALE;
+  if (p->kind==NATIVE_REPORT) {
+    q->arg[0]=p->reportBytes;
+    return AP_OK;
+  }
   U n=p->missing ? 0 : (U)length(files[p->inode]);
   if (n>=CAP) return AP_BAD;
   if (!nativeSnapshotSize(p,n+1)) return AP_FULL;

@@ -4,7 +4,7 @@
 // Exactly one request fits the exchange page. A private page per process
 // eliminates concurrent edits while the single BSP handles its call.
 typedef unsigned int ApWord;
-enum { NATIVE_JOURNAL, NATIVE_VIEWER, NATIVE_MONITOR, NATIVE_FINDER, NATIVE_GRAPH, NATIVE_TALK, NATIVE_KINDS };
+enum { NATIVE_JOURNAL, NATIVE_VIEWER, NATIVE_MONITOR, NATIVE_FINDER, NATIVE_GRAPH, NATIVE_TALK, NATIVE_REPORT, NATIVE_KINDS };
 enum {
   AP_VERSION=0x31435041u, AP_PRESENT=1, AP_WAIT, AP_DESCRIBE, AP_OPEN, AP_READ,
   AP_APPEND, AP_CLOSE, AP_TOP, AP_YIELD, AP_SEND, AP_RECEIVE,

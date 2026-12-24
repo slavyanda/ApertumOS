@@ -63,12 +63,16 @@ static int svcHttp(int phase) {
   return 0;
 }
 
+#ifdef APERTUM_NATIVE
+static int flowEnabled(void) { return svcManager.entries[SVC_APPS].info.state==SVC_RUNNING; }
+#endif
 static int svcApps(int phase) {
   if (phase!=SVC_CLOSE && !userReady()) return SVC_MISSING;
   if (phase!=SVC_POLL) return 0;
   int repaint=schedule();
 #ifdef APERTUM_NATIVE
   repaint|=nativeSchedule();
+  repaint|=flowPoll();
 #endif
   return repaint;
 }

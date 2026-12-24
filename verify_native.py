@@ -17,11 +17,11 @@ ROOT=Path(__file__).resolve().parent
 BEAR=Path('.tls/bearssl-0.6')
 SAN=['clang','-O2','-std=gnu17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-sanitize-recover=all']
 C_TESTS="""a1_schedule a1_user afs4 afs_crc curve art browser decimal desktop desktop_selection
-fat file_selection hda kernel_image madt native_calls pages pci_bus present ps2 ramdisk scroll
+fat file_selection flow hda kernel_image madt native_calls pages pci_bus present ps2 ramdisk scroll
 search services shell storage style user_gate video virtio virtio_gpu virtio_net virtqueue webtext windows xhci""".split()
 GUESTS={
     'core': ['smp','user_mode','user_mode --bench','native','cpu','snapshot','multitask',
-             'ipc','ipc --cores 4','native_ipc','channel','native_apps','calc'],
+             'ipc','ipc --cores 4','native_ipc','flow','channel','native_apps','calc'],
     'accounts':['account afs3','account afs4','account live','svc','aps','apx','switch','search','state','graph','share','directory afs3','directory afs4','policy'],
     'network':['svc_net '+model for model in
                ['e1000','e1000-82544gc','e1000-82545em','e1000e','virtio']],
@@ -44,6 +44,9 @@ def host_tasks(work):
         exe=work/define
         yield [*SAN,'-D'+define,'test_'+name+'.c','-o',exe]
         yield [exe]
+    exe=work/'flow-jobs'
+    yield [*SAN,'-DAPERTUM_ASYNC','-DAPERTUM_FLOW_TEST','test_afs4.c','-o',exe]
+    yield [exe]
     yield ['cc','-fno-builtin','-Icompat','test_bsd.c','-o',work/'bsd']
     yield [work/'bsd']
     yield ['make','-s','-C',BEAR,'lib']
@@ -65,6 +68,7 @@ def tasks(group,work,disk):
             yield [sys.executable,'async_test.py',model,'--cores','1' if model=='ahci' else '4',
                    '--disk',disk]
             yield [sys.executable,'apu_test.py',disk,'--kind',model]
+            yield [sys.executable,'quota_test.py','--disk',disk,'--kind',model]
     else:
         for case in GUESTS[group]:
             name,*args=case.split()

@@ -95,7 +95,7 @@ static int streamDestination(int dir,char *name) {
 static int streamStart(int src,int dir,char *name,L length,B pattern) {
   if (streamActive() || !mounted || !afs4 || !systemDrive || systemDrive->failed ||
       currentUid<0 || length<CAP || (src<0 && dir<0)) return 0;
-  if (dir>=0 && (currentUid || !streamDestination(dir,name))) return 0;
+  if (dir>=0 && (!profileSpace() || !streamDestination(dir,name))) return 0;
   if (src>=0 && (src>=INBOX || nodes[src].type!=A4_STREAM || hidden(src))) return 0;
   if (!syncVolume()) return 0;
   A4Range source={0},dest={0};
@@ -103,7 +103,7 @@ static int streamStart(int src,int dir,char *name,L length,B pattern) {
     source=a4Now[physicalSlot(src)];
     if (!source.first || source.bytes!=length) return 0;
   }
-  if (dir>=0 && !a4Find(-1,length,&dest)) return 0;
+  if (dir>=0 && (!a4StreamAllowed(length) || !a4Find(-1,length,&dest))) return 0;
   a4Pinned[0]=source;
   a4Pinned[1]=dest;
   stream=(Stream){.state=STREAM_BUSY,.uid=currentUid,.start=ticks,.lastDraw=ticks,
@@ -130,7 +130,7 @@ static int streamReferences(void) {
 static int streamPublish(void) {
   if (stream.src>=0 && stream.crc!=stream.expected) return 0;
   if (stream.dir<0) return 1;
-  if (!syncVolume() || !streamReferences()) return 0;
+  if (!syncVolume() || !streamReferences() || !a4StreamAllowed(stream.length)) return 0;
   int j=create(stream.dir,stream.name,A4_STREAM);
   if (j<0) return 0;
   a4Now[j]=a4Pinned[1];

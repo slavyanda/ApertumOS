@@ -31,6 +31,34 @@ static int a4Valid(Node *t, A4Range *map, L sectors) {
   return 1;
 }
 
+#ifdef APERTUM_USER_MODE
+// AID2 grants a separate large-file budget. File count remains subject to
+// the ordinary entry quota. Count allocated 4 KiB blocks, including trash.
+static int a4ProfileValid(Index *s,A4Range *map) {
+  L used[PROFILE_COUNT]={0};
+  for (int i=1;i<INBOX;i++) if (s->node[i].type==A4_STREAM) {
+    U uid=ownerOf(&s->profiles,i);
+    if (!uid) continue;
+    if (uid>=PROFILE_COUNT || s->profiles.tag!=PROFILE_WIDE) return 0;
+    used[uid]+=a4Blocks(map[i].bytes);
+    if (used[uid]>(L)s->profiles.streamMiB[uid]*2048) return 0;
+  }
+  return 1;
+}
+static L a4StreamUsed(U uid) {
+  L used=0;
+  for (int i=1;i<INBOX;i++) if (lastFs.node[i].type==A4_STREAM &&
+      ownerOf(&lastFs.profiles,i)==uid) used+=a4Blocks(a4Last[i].bytes);
+  return used*512;
+}
+static int a4StreamAllowed(L bytes) {
+  if (!currentUid) return 1;
+  if ((U)currentUid>=PROFILE_COUNT || fs.profiles.tag!=PROFILE_WIDE) return 0;
+  L limit=(L)fs.profiles.streamMiB[currentUid]<<20;
+  return bytes<=limit && a4StreamUsed(currentUid)<=limit-a4Blocks(bytes)*512;
+}
+#endif
+
 // Search down from the backup GPT. Protect both the committed generation
 // and earlier reservations in this transaction, including on an I/O retry.
 static A4Range a4Pinned[2]; // in-flight source and unpublished output
@@ -85,6 +113,9 @@ static void a4Space(void) {
 // generates a test file. A negative destination does a read-only CRC pass.
 static int a4Stream(int src, int dst, L size, B pattern) {
   static B buf[CAP];
+#ifdef APERTUM_USER_MODE
+  if (dst>=0 && !a4StreamAllowed(size)) return 0;
+#endif
   if (!afs4 || !mounted || (dst>=0 && !a4Reserve(dst,size))) return 0;
   if (src<0) memset(buf,pattern,CAP);
   U crc=0;

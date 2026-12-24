@@ -64,13 +64,13 @@ static int profileValid(Index *s) {
   Profiles *p=&s->profiles;
   if (!(s->magic&PROFILE_BIT)) return p->tag==0;
   if ((p->tag!=PROFILE_TAG && p->tag!=PROFILE_WIDE) || !p->user[0].name[0] ||
-      p->quota[0] || p->disabled[0]) return 0;
+      p->quota[0] || p->disabled[0] || p->streamMiB[0]) return 0;
   for (U j=0;j<sizeof p->reserved;j++) if (p->reserved[j]) return 0;
   int capacity=profileCapacity(p);
   for (int u=0;u<PROFILE_COUNT;u++) {
     char *name=p->user[u].name;
-    if (p->disabled[u]>1 || p->quota[u]>INBOX ||
-        ((!*name || capacity==4) && (p->disabled[u] || p->quota[u]))) return 0;
+    if ((!afs4 && p->streamMiB[u]) || p->disabled[u]>1 || p->quota[u]>INBOX ||
+        ((!*name || capacity==4) && (p->disabled[u] || p->quota[u] || p->streamMiB[u]))) return 0;
     if (!*name) continue;
     if (u>=capacity) return 0;
     if (!validLogin(name)) return 0;

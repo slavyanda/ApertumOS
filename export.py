@@ -23,33 +23,35 @@ DIRECTORY_SECTOR = 448
 DIRECTORY_BYTES = 4096
 
 
-def profile_owners(index, entries, current, extra=None):
+def profile_owners(index, entries, current, extra=None, native=False):
     wide = extra is not None
     if current not in entries:
         return None
     if wide:
         if (len(extra) != DIRECTORY_BYTES or extra[:4] != b'AID2' or any(index[40:512])
-                or any(extra[3228:])):
+                or any(extra[3356:])):
             return None
         record, base, home, count = extra, 4, 2820, 32
         owners = list(extra[2052:2820])
         disabled = extra[3068:3100]
         quotas = struct.unpack_from('<32I', extra, 3100)
-        if disabled[0] or quotas[0] or any(uid >= count for uid in owners):
+        streams = struct.unpack_from('<32I', extra, 3228)
+        if (disabled[0] or quotas[0] or streams[0] or (not native and any(streams))
+                or any(uid >= count for uid in owners)):
             return None
     else:
         if index[36:40] != b'APU1':
             return None
         record, base, home, count = index, 40, 488, 4
         owners = [(index[296+i//4] >> (2*(i%4))) & 3 for i in range(768)]
-        disabled = quotas = (0,) * count
+        disabled = quotas = streams = (0,) * count
     users = {}
     for uid in range(count):
         field = record[base+64*uid:base+16+64*uid]
         if disabled[uid] > 1 or quotas[uid] > 766:
             return None
         if not field[0]:
-            if disabled[uid] or quotas[uid]:
+            if disabled[uid] or quotas[uid] or streams[uid]:
                 return None
             continue
         name, sep, _ = field.partition(b'\0')
@@ -66,7 +68,9 @@ def profile_owners(index, entries, current, extra=None):
                 '<I4B', record, home+8*(uid-1))
             if (note not in entries or owners[note] != uid or entries[note][1:3] != (768, 1)
                     or entries[note][5] or max(theme, palette, background) > 2 or options > 15
-                    or owners.count(uid) > (quotas[uid] or 128)):
+                    or owners.count(uid) > (quotas[uid] or 128)
+                    or sum((e[4]+4095)//4096 for i,e in entries.items()
+                           if e[2] == 6 and owners[i] == uid) > streams[uid]*256):
                 return None
     for i, uid in enumerate(owners):
         if uid not in users or (uid and i not in entries):
@@ -177,7 +181,7 @@ def snapshot(raw, which, *, locations=False):
                     for i, k in ((0, 1), (766, 2), (767, 2)))):
             return None
     if profiled:
-        directory = profile_owners(index, entries, current, extra)
+        directory = profile_owners(index, entries, current, extra, native)
         if not directory:
             return None
         owners, owner_ids = directory

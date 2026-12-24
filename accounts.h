@@ -122,27 +122,41 @@ static int accountAdmin(char *s) {
     return 1;
   }
   if (!starts((B *)s,"users disable ") && !starts((B *)s,"users enable ") &&
-      !starts((B *)s,"users quota ")) return 0;
+      !starts((B *)s,"users quota ") && !starts((B *)s,"users storage ")) return 0;
   char text[LINE];
   copy(text,s+6);
   char *t=text,*op=word(&t),*name=word(&t),*value=word(&t);
-  int quota=eq(op,"quota");
+  int quota=eq(op,"quota"), storage=eq(op,"storage");
   int uid=1;
   while (uid<PROFILE_COUNT && !eq(name,fs.profiles.user[uid].name)) ++uid;
-  if (!*name || uid==PROFILE_COUNT || *t || (!quota && *value)) {
+  if (!*name || uid==PROFILE_COUNT || *t || (!quota && !storage && *value)) {
     logline("Specify an existing standard user");
     return 1;
   }
   if (!syncVolume()) { logline("Storage error");return 1; }
   int n=0;
   for (int j=1;j<INBOX;j++) if (ownerOf(&lastFs.profiles,j)==(U)uid) ++n;
+  if (storage && !afs4) { logline("Large files require AFS4");return 1; }
+  if (storage && !*value) {
+    a4Log("Large file bytes  ",a4StreamUsed(uid));
+    a4Log("Limit MiB         ",fs.profiles.streamMiB[uid]);
+    return 1;
+  }
   if (quota && !*value) {
     logCount("Used entries    ",n);
     logCount("Maximum entries ",profileLimit(&fs.profiles,uid));
     return 1;
   }
   if (fs.profiles.tag!=PROFILE_WIDE) { logline("AID2 required / users expand");return 1; }
-  if (quota) {
+  if (storage) {
+    int limit=decimal(value);
+    if (limit<0 || (L)limit>(a4Top(systemDrive->sectors)-A4_START)/2048 ||
+        ((L)limit<<20)<a4StreamUsed(uid)) {
+      logline("Limit must cover usage and fit the AFS4 data area");
+      return 1;
+    }
+    fs.profiles.streamMiB[uid]=limit;
+  } else if (quota) {
     int limit=decimal(value);
     if (limit<n || limit>INBOX || limit<=0) {
       logline("Limit must cover current usage and fit the volume");
@@ -150,7 +164,9 @@ static int accountAdmin(char *s) {
     }
     fs.profiles.quota[uid]=limit;
   } else fs.profiles.disabled[uid]=eq(op,"disable");
-  logline(saveDirectory()?"Directory updated":"Directory update failed");
+  int ok=saveDirectory();
+  if (ok && fs.profiles.disabled[uid]) flowDropUser(uid);
+  logline(ok?"Directory updated":"Directory update failed");
   return 1;
 }
 
@@ -181,6 +197,20 @@ static int accountCommand(char *s) {
       cursor=0;
       line[0]=0;
       if (!sessionSuspend()) logline("Cannot suspend / check disk and memory");
+    }
+    return 1;
+  }
+  if (eq(s,"quota")) {
+    if (!profiled() || currentUid<=0) logline("Administrator / shared free space");
+    else {
+      U used=1;
+      for (int i=1;i<INBOX;i++) used+=!!nodes[i].type;
+      a4Log("Entries used      ",used);
+      a4Log("Entry limit       ",profileLimit(&fs.profiles,currentUid));
+      if (afs4) {
+        a4Log("Large file bytes  ",a4StreamUsed(currentUid));
+        a4Log("Limit MiB         ",fs.profiles.streamMiB[currentUid]);
+      }
     }
     return 1;
   }

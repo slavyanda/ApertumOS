@@ -17,7 +17,7 @@ enum { NATIVE_SLOTS=APP_END-A1_END };
 _Static_assert(NATIVE_SLOTS<=NATIVE_BATCH,"one ticket per runnable task");
 static NativeTask nativeTasks[NATIVE_SLOTS];
 static U nativeCalls,nativeSwitches,nativeFaults;
-static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики","Канал связи"};
+static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики","Канал связи","Результат задания"};
 
 // Include private tables, lazy data, native text and read-only snapshots.
 // Shared interpreter, supervisor mappings and shell surfaces are excluded.
@@ -72,13 +72,24 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     if (kind==NATIVE_FINDER) bin=NATIVE_IMAGE(finder);
     if (pkg) bin=(NativeImage){(const B *)(pkg+1),pkg->count};
     if (!nativeStart(t,bin)) return 0;
-    if (initial) copy((char *)t->space->package,(char *)initial);
+    if (initial && kind!=NATIVE_REPORT) {
+      if ((U)length((char *)initial)>=sizeof t->space->package) { nativeRelease(a);return 0; }
+      copy((char *)t->space->package,(char *)initial);
+    }
     p->kind=kind;
     p->uid=currentUid;
     p->caps=nativeRights(kind);
     if (p->caps&AP_RIGHT_GRAPHICS) p->space=t->space;
     p->inode=inode;
     p->missing=inode<0;
+    if (kind==NATIVE_REPORT) {
+      p->space=t->space;
+      U n=initial?length((char *)initial):CAP;
+      if (n>=CAP || !nativeSnapshotSize(p,n+1)) { nativeRelease(a);return 0; }
+      memcpy(p->snapshot,initial,n);
+      for (U j=0;j<n;j++) if (p->snapshot[j]==13 || p->snapshot[j]==9) p->snapshot[j]=32;
+      p->reportBytes=n;
+    }
     if (p->caps&AP_RIGHT_READ) {
       if (inode>=0) p->serial=nodeSerial[inode];
       if (!nativeFileLive(p)) {

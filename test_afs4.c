@@ -95,6 +95,11 @@ static void change(char *s) {
   strcpy(files[0],s);
   changed[0]=1;
 }
+#ifdef APERTUM_ASYNC
+static void complete(void);
+#else
+static void complete(void) {}
+#endif
 static void profilesTest(Drive *d) {
   assert(ssdFormat(d,201));
   restart(d);
@@ -229,6 +234,40 @@ static void profilesTest(Drive *d) {
   assert(recovered && generation==latest-1 && !selectProfile(31) && selectProfile(0));
   assert(!strcmp(files[0],"admin note") && selectProfile(3) && files[0][0]=='3');
   puts("PASS AID2, 32 profiles, access, limits, 4 interrupted migrations and CRC fallback");
+  assert(selectProfile(30) && !a4StreamAllowed(CAP));
+  fsCmd("mkfile","blocked","1","t");
+  complete();
+  assert(resolve("blocked")==-1);
+  assert(selectProfile(0));
+  fs.profiles.streamMiB[30]=2;
+  assert(syncVolume() && selectProfile(30));
+  assert(a4StreamAllowed(2<<20) && !a4StreamAllowed((2<<20)+1));
+  assert(!a4StreamAllowed(~0ULL));
+  fsCmd("mkfile","data","1","t");
+  complete();
+  int id=resolve("data");
+  assert(id>0 && a4StreamUsed(30)==1<<20 && ownerOf(&lastFs.profiles,id)==30);
+  fsCmd("cp","data","other","");
+  complete();
+  int second=resolve("other");
+  assert(second>0 && a4StreamUsed(30)==2<<20 && !a4StreamAllowed(CAP));
+  assert(a4Last[id].first!=a4Last[second].first);
+  assert(a4Stream(id,-1,1<<20,0));
+  assert(recycle(second) && syncVolume() && !a4StreamAllowed(CAP));
+  fsCmd("mkfile","over","1","z");
+  complete();
+  assert(resolve("over")==-1);
+  assert(selectProfile(0) && privateSlot(id) && resolve("data")==-1);
+  testFs=lastFs;
+  testFs.profiles.streamMiB[30]=1;
+  assert(!a4ProfileValid(&testFs,a4Last));
+  assert(selectProfile(30));
+  purge(second);
+  assert(syncVolume() && a4StreamUsed(30)==1<<20 && a4StreamAllowed(1<<20));
+  restart(d);
+  assert(selectProfile(30) && resolve("data")==id && a4Stream(id,-1,1<<20,0));
+  assert(selectProfile(4) && !a4StreamAllowed(1<<20) && privateSlot(id));
+  puts("PASS AID2 stream quota, high UID, copy, trash, release, private data and cold boot");
 }
 #ifdef APERTUM_ASYNC
 static void complete(void) {
@@ -327,6 +366,8 @@ static void asyncTest(Drive *d) {
 #include "test_aps_driver.h"
 #elif defined(APERTUM_APU_TEST)
 #include "test_apu_driver.h"
+#elif defined(APERTUM_FLOW_TEST)
+#include "test_flow_driver.h"
 #endif
 int main(void) {
   Drive *d=driveAdd("test",0,fake,sectors,2048);
@@ -351,6 +392,8 @@ int main(void) {
   return testAps(d);
 #elif defined(APERTUM_APU_TEST)
   return testApu(d);
+#elif defined(APERTUM_FLOW_TEST)
+  return testFlow(d);
 #endif
   a4Space();
   assert(!a4Reserve(1,~0ULL));

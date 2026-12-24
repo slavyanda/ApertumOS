@@ -320,6 +320,7 @@ static int svcAdmin(void) { return currentUid==0; }
 #include "netcmd.h"
 #include "browser.h"
 #include "native_apps.h"
+#include "flow_service.h"
 #include "services.h"
 #include "session.h"
 #include "accounts.h"
@@ -338,7 +339,7 @@ void command() {
   hist = min(hist + 1, 12);
   indexh = -1;
   logline(line);
-  if (nativeCommand(line) || accountCommand(line) || shareCommand(line) ||
+  if (flowCommand(line) || nativeCommand(line) || accountCommand(line) || shareCommand(line) ||
       serviceCommand(line) || networkCommand(line)) {
     cursor = line[0] = 0;
     return;

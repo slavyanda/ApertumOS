@@ -49,7 +49,7 @@ def inspect(disk, native):
             # A syntactically valid CRC cannot make malformed owner tables valid.
             size = A4_SIZE if native else AFS3.index_size
             saved_crc = raw[index+28:index+32]
-            for at, val in [(3068, 1), (3069, 2), (2052, 32), (3117, 3), (3228, 7)]:
+            for at, val in [(3068, 1), (3069, 2), (2052, 32), (3117, 3), (3356, 7)]:
                 old = raw[start+at]
                 raw[start+at] = val
                 assert snapshot(raw, i, locations=True) is None

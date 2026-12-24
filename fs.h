@@ -30,7 +30,8 @@ typedef struct {
   Home home[PROFILE_COUNT-1];
   B disabled[PROFILE_COUNT];
   U quota[PROFILE_COUNT];
-  B reserved[868];
+  U streamMiB[PROFILE_COUNT];
+  B reserved[740];
 } Profiles;
 _Static_assert(sizeof(ProfileHeader)==476 && sizeof(Profiles)==PROFILE_SECTORS*512 &&
                PROFILE_EXTRA+PROFILE_SECTORS<=512, "AID2 profile directory");
@@ -110,7 +111,8 @@ static int legal(char *s) {
 }
 static int create(int dir, char *name, int type) {
 #ifdef APERTUM_USER_MODE
-  if (!profileSpace() || (currentUid && type==A4_STREAM)) return -1;
+  if (!profileSpace() || (currentUid && type==A4_STREAM &&
+      (!afs4 || fs.profiles.tag!=PROFILE_WIDE || !fs.profiles.streamMiB[currentUid]))) return -1;
 #endif
   if (!legal(name) || idByName(dir, name) >= 0)
     return -1;
@@ -237,6 +239,9 @@ static int readIndex(int which) {
         !transfer(META+A4_STRIDE*which+A4_MAP, a4Probe, A4_MAP_SECTORS, 0) ||
         crcMore(indexCrc(&testFs), a4Probe, sizeof a4Probe) != testFs.crc ||
         !a4Valid(testFs.node, a4Probe, systemDrive->sectors)) return -1;
+#ifdef APERTUM_USER_MODE
+    if (!a4ProfileValid(&testFs,a4Probe)) return -1;
+#endif
     maxType = A4_STREAM;
   } else
 #endif
@@ -376,6 +381,9 @@ static int syncVolume() {
     image->magic = A4_MAGIC | extension;
     image->crc = crcMore(indexCrc(image),a4Now,sizeof a4Now);
     if (!a4Valid(image->node,a4Now,systemDrive->sectors) ||
+#ifdef APERTUM_USER_MODE
+        !a4ProfileValid(image,a4Now) ||
+#endif
         !transfer(META+A4_STRIDE*next+A4_MAP,a4Now,A4_MAP_SECTORS,1)) {
       ioError=1;
       return 0;
@@ -598,6 +606,10 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
     int d=destination(a,&name);
     if (!afs4 || !mounted || !mib || !directory(d) || d==INBOX || d==APPS) goto fail;
 #ifdef APERTUM_ASYNC
+    if (currentUid && !a4StreamAllowed(mib<<20)) {
+      logline("Large file allowance exceeded / quota");
+      return;
+    }
     if (!streamStart(-1,d,name,mib<<20,*rest)) goto fail;
 #else
     int j=create(d,name,A4_STREAM);
@@ -616,6 +628,7 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
   if (eq(cmd, "ls") && directory(i)) {
     for (int j = 0; j < COUNT; j++)
       if (nodes[j].type && !nodes[j].flags && nodes[j].parent == (U)i) {
+        if (nodes[j].type==APP && nodes[j].name[0]=='@') continue;
         char row[260];
         copy(row, nodes[j].type == DIR ? "[D] " : "    ");
         copy(row + 4, nodes[j].name);
@@ -676,6 +689,10 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
         goto fail;
 #ifdef APERTUM_ASYNC
       if (nodes[i].type==A4_STREAM) {
+        if (currentUid && !a4StreamAllowed(a4Now[physicalSlot(i)].bytes)) {
+          logline("Large file allowance exceeded / quota");
+          return;
+        }
         if (!streamStart(i,d,name,a4Now[physicalSlot(i)].bytes,0)) goto fail;
         return;
       }

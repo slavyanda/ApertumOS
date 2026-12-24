@@ -66,6 +66,7 @@ void modal(int mode) {
 }
 #ifdef APERTUM_NATIVE
 static int anotherSession(void);
+static void flowDropUser(int);
 #endif
 void endSession() {
   if (profiled() && !syncVolume()) { modal(FAILED); return; }
@@ -73,6 +74,9 @@ void endSession() {
   streamForget();
   recordedUid=-1;
   memset(&recordedView,0,sizeof recordedView);
+#endif
+#ifdef APERTUM_NATIVE
+  flowDropUser(currentUid);
 #endif
   svcSessionReset();
   fileClipboard.count=0;
