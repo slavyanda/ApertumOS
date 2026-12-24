@@ -82,7 +82,7 @@ static int a4Stream(int src, int dst, L size, B pattern) {
   for (L offset=0; offset<size; offset+=CAP) {
     U n = size-offset>CAP ? CAP : (U)(size-offset);
     U count=(n+511)/512;
-    if (src>=0 && !blockIO(systemDrive,a4Now[src].first+offset/512,count,buf,0)) return 0;
+    if (src>=0 && !blockIO(systemDrive,a4Now[physicalSlot(src)].first+offset/512,count,buf,0)) return 0;
     crc=crcMore(crc,buf,n);
     if (dst>=0 && !blockIO(systemDrive,a4Now[dst].first+offset/512,count,buf,1)) return 0;
   }

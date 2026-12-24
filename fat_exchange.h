@@ -288,6 +288,9 @@ static int fatText(U size) {
 }
 
 static void usbFiles(char *cmd) {
+#ifdef APERTUM_USER_MODE
+  if (!svcAdmin()) { logline("Administrator required"); return; }
+#endif
   int list = eq(cmd,"usb ls"), get = starts((B *)cmd,"usb get ");
   if (!list && !get && !starts((B *)cmd,"usb put ")) {
     logline("usb ls | usb get NAME.TXT | usb put NAME.TXT");

@@ -4,7 +4,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from disk import expand, kind
+from disk import AFS3, expand, kind
 from export import snapshot
 from inbox import stage
 
@@ -45,6 +45,36 @@ def test_disk_migration():
         stage(modern, [path])
         start = (12288 + 5120 + 768 * 512) * 512 + 64
         assert modern[start:start + len(payload)] == payload
+
+
+    # Profiled AFS3. Duplicate paths are legal across users. A matching
+    # CRC alone must not make a malformed account table acceptable.
+    base = AFS3.index_offset(1)
+    index = memoryview(modern)[base:base+AFS3.index_size]
+    index[3] |= 128
+    index[36:40] = b'APU1'
+    index[40:46] = b'alice\0'
+    index[104:108] = b'bob\0'
+    index[296] = 1 << 4
+    struct.pack_into('<I', index, 488, 2)
+    AFS3.node.pack_into(index, 512+2*AFS3.node.size, b'welcome.txt', 768, 1, 0, 0, 0, 0)
+
+    def read():
+        struct.pack_into('<I', index, 28, 0)
+        struct.pack_into('<I', index, 28, zlib.crc32(index))
+        return snapshot(modern, 1)
+    names = read()[1]
+    assert names['bob/welcome.txt'] == names['alice/welcome.txt'] == b''
+    assert names['alice/inbox/note.txt'] == copies[1]
+    for offset, value in [(296, 0), (296, 0x11), (488, 255), (492, 3), (104, ord('/')),
+                          (36, 0), (3, 0x33), (297, 0x80)]:
+        previous = index[offset]
+        index[offset] = value
+        assert read() is None
+        index[offset] = previous
+    index[104:110] = b'alice\0'
+    assert read() is None
+    print('PASS migration, staging, per-profile paths and invalid profile metadata')
 
 
 if __name__ == '__main__':

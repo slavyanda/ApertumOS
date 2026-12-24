@@ -1,0 +1,132 @@
+// QEMU-only EFI test. Built in a temporary directory by user_mode_test.py.
+// Run exactly the Native allocator, mappings, IDT, and A1 path after handoff.
+typedef unsigned char B;
+typedef unsigned int U;
+typedef unsigned long long L;
+int _fltused;
+void *memset(void *p, int v, L n) {
+  B *b = p;
+  while (n--) *b++ = v;
+  return p;
+}
+void *memcpy(void *p, const void *q, L n) {
+  B *b = p;
+  const B *a = q;
+  while (n--) *b++ = *a++;
+  return p;
+}
+static inline void out(U port, B v) {
+  asm volatile("outb %0,%w1" ::"a"(v), "Nd"(port));
+}
+// Stand in for a framebuffer outside guest RAM. Never dereferenced.
+static U *video = (void *)0x60000000000ULL, pitch = 1, H = 1;
+#include "pages.h"
+#include "paging.h"
+#include "timer.h"
+#include "user_mode.h"
+
+static void report(const char *s) {
+  while (*s) out(0xe9, *s++);
+}
+static void number(U n) {
+  if (n > 9) number(n / 10);
+  out(0xe9, '0' + n % 10);
+}
+__attribute__((noreturn)) static void finish(U line) {
+  if (line) {
+    report("FAIL line "); number(line);
+    report(" self-test "); number(userTestError);
+    report(" trap "); number(userTestTrap);
+    report(" error "); number(userFaultBits);
+  }
+  report("\n");
+  out(0x501, line ? 0x11 : 0x10);
+  for (;;) asm volatile("cli\n hlt");
+}
+#define CHECK(test) do { if (!(test)) finish(__LINE__); } while (0)
+
+// These artificial faults exist only in the test EFI. Each probe writes to
+// its exchange page first. A failed slice must not copy that write back.
+static void testTermination(void) {
+  U before = frameFree;
+  B *code = newPages(1, 1, PAGE_LIMIT);
+  CHECK(code);
+  for (int timeout = 0; timeout < 2; timeout++) {
+    // movb $42,(%rcx) followed by ud2 or an endless branch to itself.
+    B probe[] = {0xc6,0x01,42, timeout ? 0xeb : 0x0f, timeout ? 0xfe : 0x0b};
+    memcpy(code, probe, sizeof probe);
+    userSlots[0] = userCreate(code, 1);
+    CHECK(userSlots[0]);
+    B reply = 7;
+    L start = ticks;
+    CHECK(userRun(0, &reply, 1) == (timeout ? 32 : 6));
+    if (timeout) CHECK(ticks - start >= 10);
+    CHECK(reply == 7 && !userSlots[0] && !userSavedStack);
+  }
+  CHECK(dropPages(code) && before == frameFree);
+}
+
+static void kernel(void) {
+  timer_init();
+  userInit();
+  A1Exchange q = {.budget = A1_MAX_STEPS};
+  struct { Package package; Ins code[4]; } p = {
+    .package = {.size = sizeof p, .count = 4},
+    .code = {{20,1,0,0,0}, {8,1,0,0,1}, {19,1,0,0,0}, {9,0,0,0,0}}
+  };
+  if (!nxBit) {
+    CHECK(!userSelfTest() && !userReady() && userTestError == 1);
+    CHECK(!userLoad(0, &p, sizeof p) && userRun(0, &q, sizeof q) == USER_DENIED);
+    report("PASS NX unavailable, A1 disabled");
+    finish(0);
+  }
+  CHECK(userSelfTest() && userReady());
+  U before = frameFree;
+  CHECK(userRun(0, &q, sizeof q) == USER_DENIED);
+  CHECK(!userLoad(-1, &p, sizeof p) && !userLoad(USER_SLOTS, &p, sizeof p));
+  CHECK(!userLoad(0, &p, USER_PACKAGE*PAGE_BYTES + 1));
+  for (int i = 0; i < USER_SLOTS; i++) {
+    p.code[1].k = i + 1;
+    CHECK(userLoad(i, &p, sizeof p));
+  }
+  CHECK(userRun(0, &q, PAGE_BYTES + 1) == USER_DENIED);
+  // All slots read and write the same user virtual address. Each advances
+  // its own counter by a different amount with no state in kernel registers.
+  for (int j = 1; j <= 256; j++) {
+    if (j == 128) CHECK(userSelfTest());
+    for (int i = 0; i < USER_SLOTS; i++) {
+      q.reg[1] = ~0u;
+      CHECK(userRun(i, &q, sizeof q) == 0);
+      CHECK(q.reg[1] == j*(i+1)*(q.budget/4) && q.used == q.budget);
+      CHECK(q.status == A1_MORE && q.pc == 0);
+    }
+  }
+  userReset(0);
+  testTermination();
+  CHECK(userRun(1, &q, sizeof q) == 0 && q.reg[1] == 257*2*(q.budget/4));
+  for (int i = 0; i < USER_SLOTS; i++) {
+    userReset(i);
+    userReset(i);
+  }
+  CHECK(memoryCheck() && frameFree == before);
+  report("PASS CPL3, private CR3, A1, faults, PIT timeout, cleanup");
+  finish(0);
+}
+
+typedef L (*Fn)(void *, ...);
+static B map[512*1024] __attribute__((aligned(8)));
+L boot(void *image, void *table) {
+  Fn *bs = *(Fn **)((B *)table + 96);
+  for (int i = 0; i < 4; i++) {
+    L len = sizeof map, key, step;
+    U ver;
+    CHECK(!bs[7](&len, map, &key, &step, &ver));
+    if (!bs[29](image, key)) {
+      asm volatile("cli");
+      CHECK(memoryInit(map, len, step));
+      enterKernel((L)kernelRoot, stackBase + (STACK_PAGES+1)*PAGE_BYTES,
+                  &gdtr, kernel);
+    }
+  }
+  finish(__LINE__);
+}

@@ -13,7 +13,8 @@ static int printable(char *s, int cap) {
 }
 static int verified(Package *p, U size) {
   if (size < 264 || size > 32768 || p->magic != 0x314b5041 || p->size != size ||
-      p->arch != 1 || p->minOS > 50 || p->rights != 1 || p->deps || !p->count ||
+      p->arch != 1 || ((p->minOS > 50 || p->rights != 1) && !a1HasIPC(p)) ||
+      p->deps || !p->count ||
       p->count > 2048 || 256 + p->count * 8 > size)
     return 0;
   U crc = p->crc;
@@ -29,24 +30,8 @@ static int verified(Package *p, U size) {
           (s > p->id && ((*s >= '0' && *s <= '9') || *s == '_' || *s == '-'))))
       return 0;
   Ins *code = (Ins *)(p + 1);
-  for (U j = 0; j < p->count; j++) {
-    Ins i = code[j];
-    if (i.op > 23 || i.r >= 16 || i.d >= 16)
-      return 0;
-    if ((i.op >= 2 && i.op <= 6) && i.x >= 16)
-      return 0;
-    if (i.op >= 9 && i.op <= 12 && i.k >= p->count)
-      return 0;
-    if (i.op >= 15 && i.op <= 17 && i.d >= 6)
-      return 0;
-    if (i.op == 15 && (i.k < 256 + p->count * 8 || i.k >= size ||
-                       !printable((char *)p + i.k, min(size - i.k, 55))))
-      return 0;
-    if ((i.op == 17 || i.op == 18) && !i.k)
-      return 0;
-    if (i.op == 14 && i.k > 8640000)
-      return 0;
-  }
+  for (U j = 0; j < p->count; j++)
+    if (!a1ValidIns(p, code[j])) return 0;
   return 1;
 }
 static int okPkg(int j) {
@@ -202,14 +187,30 @@ static int removePkg(int j) {
   listDir();
   return 1;
 }
+// PID zero denotes an empty receive. Preserve uniqueness across wraparound.
+static U allocatePid(void) {
+  for (;;) {
+    U pid = nextPid++;
+    if (!pid) continue;
+    int a = BUILTIN;
+    while (a < APP_END && proc[a].pid != pid) a++;
+    if (a == APP_END) return pid;
+  }
+}
 static int spawn(int j) {
   if (!okPkg(j) || nodes[j].type != APP)
     return 0;
   for (int a = BUILTIN; a < APP_END; a++)
     if (!win[a].active) {
       Process *p = proc + a;
-      memset(p, 0, sizeof *p);
-      p->pid = nextPid++;
+      releaseProcess(a);
+#ifdef APERTUM_USER_MODE
+      if (!userLoad(a - BUILTIN, files[j], nodes[j].size)) {
+        a1Faults++;
+        return 0;
+      }
+#endif
+      p->pid = allocatePid();
       p->priority = 2;
       p->seed = rnd() + p->pid;
       memcpy(p->code, files[j], nodes[j].size);
@@ -326,7 +327,8 @@ static void shell(char *line) {
       logline(p->name);
       logline(p->author);
       logline(p->version);
-      logline("A1 / display and keyboard / unsigned");
+      logline(a1HasIPC(p) ? "A1 / display, keyboard, IPC / unsigned" :
+                             "A1 / display and keyboard / unsigned");
       return;
     }
     logline("pkg search | list | install | remove | info | verify");

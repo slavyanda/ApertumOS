@@ -144,6 +144,8 @@ void machinePower(int off) {
 int clamp(int, int, int);
 #include "virtio_input.h"
 #include "timer.h"
+#define APERTUM_USER_MODE
+#include "user_mode.h"
 #include "block.h"
 #include "disk_pci.h"
 #include "xhci.h"
@@ -178,6 +180,8 @@ static void kernel() {
     svgaInit();
   ps2();
   timer_init();
+  userInit();
+  userSelfTest();
   xInit();
   if (xh.running) xPorts();
   storagePCI();
@@ -189,8 +193,7 @@ static void kernel() {
   viPending.y = my;
   viInit();
   int psButtons = 0;
-  if (ethernetInit())
-    startDhcp();
+  servicesInit();
   int last = -1, dirty = 1;
   for (;;) {
     int ox = mx, oy = my, commit = 0;
@@ -242,8 +245,7 @@ static void kernel() {
     if (prior != ticks || ticks < 4) {
       prior = ticks;
       runtimeClock++;
-      repaint |= schedule();
-      repaint |= netPoll();
+      repaint |= serviceTick();
     }
     int sec = rtc(0);
     static L lastAnimation;

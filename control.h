@@ -15,7 +15,7 @@ static void closeApp(int a) {
     return;
   }
   if (a >= BUILTIN) {
-    memset(proc + a, 0, sizeof(Process));
+    releaseProcess(a);
     title[a] = "A1";
   }
   if (a == CALC)
@@ -65,6 +65,8 @@ void modal(int mode) {
   if (mode == TASKS) taskList();
 }
 void endSession() {
+  if (profiled() && !syncVolume()) { modal(FAILED); return; }
+  svcSessionReset();
   fileClipboard.count=0;
   // Closing extra slots first prevents a promotion during logout.
   for (int i = windowCount - 1; i >= 0; i--)
@@ -80,7 +82,8 @@ void endSession() {
   passlen = plen = firstlen = 0;
   error = "";
   modal(NONE);
-  openapp(HOME);
+  if (profiled()) accountLogout();
+  else openapp(HOME);
 }
 void powerChoice(int i) {
   if (i == 0) {

@@ -54,6 +54,10 @@ static void pointerAt(int x, int y, int buttons) {
     }
   }
   if (!dialog && click && my>=dockY) { taskbarClick(); return; }
+#ifdef APERTUM_VM
+  if (!dialog && click && popup==ACCOUNT_PANEL) { accountsPanel(1); return; }
+  if (!dialog && click && popup==SERVICE_PANEL) { servicePanel(1); return; }
+#endif
   if (!dialog && click && popup==RUN_PANEL) { runPanel(1); return; }
   if (!dialog && click && popup==QUICK_PANEL) { quickPanel(1); return; }
   if (!dialog && click && (popup==VIEW_PANEL || popup==ALT_PANEL)) { workspaceView(1); return; }

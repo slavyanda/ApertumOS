@@ -40,7 +40,7 @@ static void pasteFiles(void) {
     return;
   }
   int available=0;
-  for (int i=1;i<INBOX;i++) if (!nodes[i].type) available++;
+  for (int i=1;i<INBOX;i++) if (!nodes[i].type && !privateSlot(i)) available++;
   if (!cut && n>available) { notice="Нет места для новых записей"; return; }
   for (int i=0;i<n;i++) {
     int id=fileClipboard.id[i];

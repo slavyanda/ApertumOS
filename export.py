@@ -4,6 +4,7 @@ from disk import (AFS2, AFS3, SECTORS, A4_SIZE, A4_START, a4_index,
                   check_afs4, is_afs4)
 from pathlib import Path
 import mmap
+import re
 import struct
 import sys
 import tempfile
@@ -11,6 +12,41 @@ import zipfile
 import zlib
 
 CHUNK = 1 << 20
+
+
+PROFILE_BIT = 0x80000000
+
+
+def profile_owners(index, entries, current):
+    if index[36:40] != b'APU1' or current not in entries:
+        return None
+    users = {}
+    for uid in range(4):
+        field = index[40+64*uid:56+64*uid]
+        if not field[0]:
+            continue
+        name, sep, _ = field.partition(b'\0')
+        if not sep or not re.fullmatch(rb'[a-z][a-z0-9_-]{0,14}', name):
+            return None
+        users[uid] = name.decode('ascii')
+    if 0 not in users or len(set(users.values())) != len(users):
+        return None
+    owners = [(index[296+i//4] >> (2*(i%4))) & 3 for i in range(768)]
+    if owners[0] or owners[766] or owners[767] or owners[current]:
+        return None
+    for uid in users:
+        if uid:
+            note, theme, palette, background, options = struct.unpack_from(
+                '<I4B', index, 488+8*(uid-1))
+            if (note not in entries or owners[note] != uid or entries[note][1:3] != (768, 1)
+                    or entries[note][5] or max(theme, palette, background) > 2 or options > 15):
+                return None
+    for i, uid in enumerate(owners):
+        if uid not in users or (uid and i not in entries):
+            return None
+        if i in entries and entries[i][1] < 766 and owners[entries[i][1]] != uid:
+            return None
+    return [users[uid] for uid in owners]
 
 
 def snapshot(raw, which, *, locations=False):
@@ -27,7 +63,10 @@ def snapshot(raw, which, *, locations=False):
     index = bytearray(raw[start:start+size])
     magic, generation, current, theme, speed, ru, _, crc = struct.unpack_from('<8I', index)
     struct.pack_into('<I', index, 28, 0)
-    if magic != signature or zlib.crc32(index) != crc:
+    profiled = layout is AFS3 and magic == (signature | PROFILE_BIT)
+    if (magic != signature and not profiled) or zlib.crc32(index) != crc:
+        return None
+    if layout is AFS3 and not profiled and any(index[36:40]):
         return None
     entries = {}
     ranges = []
@@ -69,6 +108,9 @@ def snapshot(raw, which, *, locations=False):
                     i not in entries or entries[i][1:3] != (768, k)
                     for i, k in ((0, 1), (766, 2), (767, 2)))):
             return None
+    owners = profile_owners(index, entries, current) if profiled else None
+    if profiled and not owners:
+        return None
     result = {}
     for i, (name, parent, kind, offset, n, flags, check) in entries.items():
         seen = set()
@@ -89,6 +131,8 @@ def snapshot(raw, which, *, locations=False):
                 return None
         if flags:
             continue
+        if profiled:
+            name = owners[i]+'/'+name
         if kind == 2:
             name += '/'
         if kind == 4:

@@ -1,37 +1,51 @@
-// A1 virtual instruction set. One instruction cannot loop or perform host I/O.
+#include "a1_engine.h"
+
+enum { A1_QUEUE_SIZE = 8 };
+typedef struct { U sender, word; } A1Message;
 typedef struct {
-  U magic, size, crc, arch, minOS, rights, deps, count;
-  char id[24], name[24], author[24], version[16], description[72];
-  B reserved[64];
-} Package;
+  U count;
+  A1Message items[A1_QUEUE_SIZE];
+} A1Mailbox;
+
 typedef struct {
-  B op, d, r, x;
-  U k;
-} Ins;
-_Static_assert(sizeof(Package) == 256 && sizeof(Ins) == 8, "ABI");
-typedef struct {
-  U pid, pc, reg[16], ram[16384], key, priority, seed, steps;
+  U pid, pc, reg[16], key, priority, seed, steps;
+#ifndef APERTUM_USER_MODE
+  U ram[16384]; // PC Preview and host tests only.
+#endif
   L wake; // Deadline when running, remaining sleep ticks while paused.
   int halted, paused;
+  A1Mailbox inbox;
   B code[32768];
   char output[6][55];
   U bar[6];
 } Process;
 static Process proc[APP_END];
-static void unsignedStr(char *s, U n) {
-  int j = 0;
-  do {
-    s[j++] = '0' + n % 10;
-    n /= 10;
-  } while (n);
-  s[j] = 0;
-  for (int i = 0; i < j / 2; i++) {
-    char c = s[i];
-    s[i] = s[j - i - 1];
-    s[j - i - 1] = c;
+static L runtimeClock;
+static U a1Quanta, a1Faults;
+
+// All queues are kernel-owned and scoped to live processes. Remove both
+// incoming mail and any outstanding messages from the departing sender.
+static void a1Disconnect(Process *p) {
+  memset(&p->inbox, 0, sizeof p->inbox);
+  if (!p->pid) return;
+  for (int a = BUILTIN; a < APP_END; a++) {
+    A1Mailbox *m = &proc[a].inbox;
+    U keep = 0;
+    for (U j = 0; j < m->count; j++)
+      if (m->items[j].sender != p->pid) m->items[keep++] = m->items[j];
+    while (m->count > keep) m->items[--m->count] = (A1Message){0};
   }
 }
-static L runtimeClock;
+
+static inline void releaseProcess(int a) {
+  if (a < BUILTIN || a >= APP_END) return;
+#ifdef APERTUM_USER_MODE
+  userReset(a - BUILTIN);
+#endif
+  a1Disconnect(&proc[a]);
+  memset(&proc[a], 0, sizeof proc[a]);
+}
+
 static void processKey(Process *p, U key) {
   if (!p->paused && !p->halted) p->key = key;
 }
@@ -45,121 +59,131 @@ static void toggleProcessPause(Process *p) {
   p->paused = !p->paused;
 }
 
+// Treat all returned bytes as untrusted. No handle, address, wall-clock
+// deadline, priority, window or package can be specified by the interpreter.
+static int a1ValidReply(const Process *p, const A1Exchange *q, U budget) {
+  const Package *pkg = (const Package *)p->code;
+  if (q->ticks != (U)runtimeClock || q->budget != budget ||
+      q->used > budget || (!q->used && q->status != A1_FAULT) ||
+      q->status > A1_CALL || (q->status == A1_MORE && q->used != budget) ||
+      q->pc > pkg->count || pkg->count > 2048 ||
+      (q->key && q->key != p->key) || q->delay > A1_MAX_SLEEP ||
+      (q->delay && q->status != A1_SLEEP))
+    return 0;
+  if (q->status == A1_EXIT || q->status == A1_SLEEP ||
+      q->status == A1_YIELD || q->status == A1_CALL) {
+    if (!q->pc) return 0;
+    Ins i = ((const Ins *)(pkg + 1))[q->pc - 1];
+    if ((q->status == A1_EXIT && i.op != 0) ||
+        (q->status == A1_SLEEP && (i.op != 14 || i.k != q->delay)) ||
+        (q->status == A1_YIELD && i.op != 23) ||
+        (q->status == A1_CALL &&
+         (!p->pid || i.op < A1_PID || !a1ValidIns(pkg, i))))
+      return 0;
+  }
+  for (int j = 0; j < 6; j++) {
+    if (q->bar[j] > 481) return 0;
+    U k = 0;
+    while (k < 55 && q->output[j][k]) {
+      B c = q->output[j][k++];
+      if (c < 32 || c > 126) return 0;
+    }
+    if (k == 55) return 0;
+  }
+  return 1;
+}
+
+// Dispatch only after complete reply validation. Re-read the instruction
+// from the immutable kernel copy, even for the output register numbers.
+static void a1Call(Process *p) {
+  const Package *pkg = (const Package *)p->code;
+  Ins i = ((const Ins *)(pkg + 1))[p->pc - 1];
+  if (i.op == A1_PID) {
+    p->reg[i.d] = p->pid;
+  } else if (i.op == A1_SEND) {
+    U target = p->reg[i.r], word = p->reg[i.x];
+    p->reg[i.d] = 0;
+    for (int a = BUILTIN; a < APP_END; a++) {
+      Process *to = proc + a;
+      if (!win[a].active || to->halted || !target || to->pid != target ||
+          !a1HasIPC((const Package *)to->code))
+        continue;
+      A1Mailbox *m = &to->inbox;
+      if (m->count == A1_QUEUE_SIZE) return;
+      m->items[m->count++] = (A1Message){p->pid, word};
+      p->reg[i.d] = 1;
+      return;
+    }
+  } else {
+    A1Mailbox *m = &p->inbox;
+    A1Message msg = {0};
+    if (m->count) {
+      msg = m->items[0];
+      for (U j = 1; j < m->count; j++) m->items[j - 1] = m->items[j];
+      m->items[--m->count] = (A1Message){0};
+    }
+    p->reg[i.d] = msg.sender;
+    p->reg[i.r] = msg.word;
+  }
+}
+
 static int schedule(void) {
   int dirty = 0;
   for (int a = BUILTIN; a < APP_END; a++) {
     Process *p = proc + a;
     if (!win[a].active || p->halted || p->paused || p->wake > runtimeClock)
       continue;
-    Package *pkg = (Package *)p->code;
-    for (U budget = p->priority * 256; budget; budget--) {
-      if (p->pc >= pkg->count)
-        goto faulted;
-      Ins i = ((Ins *)(pkg + 1))[p->pc++];
-      p->steps++;
-      U d = i.d, r = p->reg[i.r], x = i.x, k = i.k, *v = p->reg;
-      switch (i.op) {
-      case 0:
-        closeApp(a);
+
+    if (!p->priority || p->priority > 4) goto faulted;
+    U budget = p->priority * 256;
+    A1Exchange q;
+    memset(&q, 0, sizeof q);
+    q.ticks = (U)runtimeClock;
+    q.budget = budget;
+    q.pc = p->pc;
+    q.key = p->key;
+    q.seed = p->seed;
+    memcpy(q.reg, p->reg, sizeof q.reg);
+    memcpy(q.output, p->output, sizeof q.output);
+    memcpy(q.bar, p->bar, sizeof q.bar);
+#ifdef APERTUM_USER_MODE
+    if (userRun(a - BUILTIN, &q, sizeof q)) goto faulted;
+#else
+    a1Step(&q, p->ram, (const Package *)p->code);
+#endif
+    if (!a1ValidReply(p, &q, budget)) goto faulted;
+    p->steps += q.used;
+    if (q.status == A1_FAULT) goto faulted;
+    a1Quanta++;
+    if (q.status == A1_EXIT) {
+      closeApp(a);
+      dirty = 1;
+      continue;
+    }
+    p->pc = q.pc;
+    p->key = q.key;
+    p->seed = q.seed;
+    memcpy(p->reg, q.reg, sizeof p->reg);
+    if (q.status == A1_CALL) a1Call(p);
+    if (q.status == A1_SLEEP) p->wake = runtimeClock + q.delay;
+    for (int j = 0; j < 6; j++) {
+      if (p->bar[j] != q.bar[j] ||
+          memcmp(p->output[j], q.output[j], sizeof p->output[j])) {
+        p->bar[j] = q.bar[j];
+        copy(p->output[j], q.output[j]);
         dirty = 1;
-        goto done;
-      case 1:
-        v[d] = k;
-        break;
-      case 2:
-        v[d] = r + v[x];
-        break;
-      case 3:
-        v[d] = r - v[x];
-        break;
-      case 4:
-        v[d] = r * v[x];
-        break;
-      case 5:
-        if (!v[x])
-          goto faulted;
-        v[d] = r / v[x];
-        break;
-      case 6:
-        if (!v[x])
-          goto faulted;
-        v[d] = r % v[x];
-        break;
-      case 7:
-        v[d] = r;
-        break;
-      case 8:
-        v[d] += k;
-        break;
-      case 9:
-        p->pc = k;
-        break;
-      case 10:
-        if (!v[d])
-          p->pc = k;
-        break;
-      case 11:
-        if (v[d])
-          p->pc = k;
-        break;
-      case 12:
-        if (v[d] == x)
-          p->pc = k;
-        break;
-      case 13:
-        v[d] = p->key;
-        p->key = 0;
-        break;
-      case 14:
-        p->wake = runtimeClock + k;
-        goto done;
-      case 15:
-        copy(p->output[d], (char *)pkg + k);
-        p->bar[d] = 0;
-        dirty = 1;
-        break;
-      case 16:
-        unsignedStr(p->output[d], r);
-        p->bar[d] = 0;
-        dirty = 1;
-        break;
-      case 17:
-        p->bar[d] = 1 + (r >= k ? 480 : (L)480 * r / k);
-        dirty = 1;
-        break;
-      case 18:
-        p->seed = p->seed * 1664525 + 1013904223;
-        v[d] = (p->seed >> 8) % k;
-        break;
-      case 19:
-        if (r >= 16384)
-          goto faulted;
-        p->ram[r] = v[d];
-        break;
-      case 20:
-        if (r >= 16384)
-          goto faulted;
-        v[d] = p->ram[r];
-        break;
-      case 21:
-        memset(p->output, 0, sizeof p->output);
-        memset(p->bar, 0, sizeof p->bar);
-        dirty = 1;
-        break;
-      case 22:
-        v[d] = runtimeClock;
-        break;
-      case 23:
-        goto done;
-      default:
-        goto faulted;
       }
     }
     continue;
+
   faulted:
+#ifdef APERTUM_USER_MODE
+    userReset(a - BUILTIN);
+#endif
+    a1Disconnect(p);
+    a1Faults++;
     p->halted = 1;
     dirty = 1;
-  done:;
   }
   return dirty;
 }

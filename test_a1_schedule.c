@@ -18,6 +18,7 @@ static Process *load(int id,const Ins *code,U count) {
   memset(p,0,sizeof *p);
   Package *pkg=(Package *)p->code;
   pkg->count=count;
+  pkg->size=sizeof *pkg + count*sizeof *code;
   memcpy(pkg+1,code,count*sizeof *code);
   win[id].active=1;
   p->priority=1;

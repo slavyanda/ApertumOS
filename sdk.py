@@ -1,7 +1,7 @@
 """Apertum A1 assembler. Only the standard Python library is needed."""
 import json,re,struct,sys,zlib
 from pathlib import Path
-OPS="exit set add sub mul div mod mov inc jump jz jnz jeq key sleep text number bar random store load clear clock yield".split()
+OPS="exit set add sub mul div mod mov inc jump jz jnz jeq key sleep text number bar random store load clear clock yield pid send recv".split()
 def pack(p):
     def field(key,n):
         b=p[key].encode("ascii")
@@ -13,9 +13,16 @@ def pack(p):
         if isinstance(ins,str):labels[ins]=len(code)
         else:code.append(ins)
     if not 0<len(code)<=2048:raise ValueError('code length')
-    out=bytearray(struct.pack('<8I24s24s24s16s72s64x',0x314b5041,0,0,1,50,1,0,len(code),field('id',24),field('name',24),field('author',24),field('version',16),field('description',72)))
+    ipc=any(ins[0] in ('pid','self','send','recv') for ins in code)
+    min_os,rights=(51,3) if ipc else (50,1)
+    out=bytearray(struct.pack('<8I24s24s24s16s72s64x',0x314b5041,0,0,1,min_os,rights,0,len(code),field('id',24),field('name',24),field('author',24),field('version',16),field('description',72)))
     for ins in code:
         op,d,r,x,arg=(ins+[0]*4)[:5]
+        if op=='self':op='pid'
+        if op in ('pid','send','recv'):
+            if len(ins)>5 or arg or not 0<=x<16:raise ValueError(ins)
+            if op=='pid' and (r or x):raise ValueError(ins)
+            if op=='recv' and (d==r or x):raise ValueError(ins)
         if op=='text':
             pos=256+8*len(code)+len(strings)
             strings.extend(arg.encode('ascii')+b'\0');arg=pos

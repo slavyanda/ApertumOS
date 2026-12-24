@@ -1,3 +1,4 @@
+#include "native_version.h"
 static const BootChoice vmBootChoices[] = {
 #ifdef APERTUM_LIVE
   {'1', BOOT_USB, "Live desktop", "Try ApertumOS without saving changes"},

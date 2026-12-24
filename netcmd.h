@@ -1,4 +1,7 @@
 static void netReport(void) {
+#ifdef APERTUM_VM
+  if (nic && !svcNetEnabled()) { netLog("Network disabled. Use svc status net"); return; }
+#endif
   netLog(phase[net.state]);
   if (!nic) {
     netLog("Enable Intel PRO/1000 MT Desktop");
@@ -18,6 +21,9 @@ static void netReport(void) {
 }
 static void netStart(char *url, int kind) {
   char *error;
+#ifdef APERTUM_VM
+  if (!svcHttpEnabled()) { error="HTTP disabled. Use svc status http"; goto failed; }
+#endif
   if (net.state != READY) {
     error = net.local ? "Busy: net cancel" : "Waiting for network: net";
     goto failed;
@@ -89,6 +95,10 @@ static int networkCommand(char *s) {
   if (eq(s, "net"))
     netReport();
   else if (eq(s, "net renew")) {
+#ifdef APERTUM_VM
+    if (!svcAdmin()) { netLog("Administrator required"); return 1; }
+    if (!svcNetEnabled()) { netLog("Network disabled. Use svc status net"); return 1; }
+#endif
     if (nic && net.state <= READY)
       startDhcp();
     else
@@ -156,6 +166,9 @@ static void networkPanel(int click) {
     txt(midX + 332, 73, mint, "СЕТЬ    /    INTEL PRO 1000");
     txt(midX + 332, 108, white,
         !nic                ? "Адаптер не найден"
+#ifdef APERTUM_VM
+        : !svcNetEnabled()  ? "Служба net остановлена"
+#endif
         : !(REG(8) & 2)     ? "Кабель отключён"
         : !net.local        ? "Получение адреса"
         : net.state > READY ? "Передача данных"

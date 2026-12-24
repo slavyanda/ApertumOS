@@ -21,6 +21,9 @@ static int ssdEligible(Drive *d) {
          d->sectors>=SSD_MIN && d->sectors<=(1ULL<<48);
 }
 static void ssdOpen(void) {
+#ifdef APERTUM_USER_MODE
+  if (!svcAdmin()) { notify("Требуются права администратора"); return; }
+#endif
   ssdStage=SSD_LIST;
   ssdChoice=ssdCount=0;
   for (int i=0;i<DRIVE_LIMIT;i++)

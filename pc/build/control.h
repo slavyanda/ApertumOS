@@ -15,7 +15,7 @@ static void closeApp(int a) {
     return;
   }
   if (a >= BUILTIN) {
-    memset(proc + a, 0, sizeof(Process));
+    releaseProcess(a);
     title[a] = "A1";
   }
   if (a == CALC)

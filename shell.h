@@ -113,7 +113,12 @@ static void settings(int x,int y) {
     settingRow(u,v+48,"Скорость указателя","Выберите скорость",-1);
     button(u,v+120,200,"Обычная",speed==1);
     button(u+208,v+120,200,"Быстрая",speed!=1);
+#ifdef APERTUM_USER_MODE
+    button(u,v+182,300,passlen?"Заблокировать":"Пароль сеанса",0);
+    button(u,v+230,300,"Учётные записи",0);
+#else
     button(u,v+182,300,passlen?"Заблокировать":"Задать пароль",0);
+#endif
   }
   txt(x,y+272,muted,"1-4  Раздел");
 }
@@ -139,6 +144,9 @@ static void settingsClick(int x,int y) {
     if(hit(u,v+120,200,34))speed=1;
     if(hit(u+208,v+120,200,34))speed=2;
     if(hit(u,v+182,300,34))lock=passlen?3:1;
+#ifdef APERTUM_USER_MODE
+    if(hit(u,v+230,300,34))accountsOpen();
+#endif
   }
 }
 #include "calendar.h"

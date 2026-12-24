@@ -38,7 +38,8 @@ with open('font.h','w') as f:
  from pc.build.ui_font import add_ui_font
  add_ui_font(f, sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf')
 def run(*a): subprocess.run([z,*a],check=True)
-flags=[]
+subprocess.run([sys.executable,'build_user.py'],check=True)
+flags=[f'-DA1_USER_HASH={sha256(Path("a1_user.bin").read_bytes()).hexdigest()}']
 if live:
  run('cc','-target','x86_64-windows-gnu','-c','payload.s','-o','payload.obj')
  flags.append('-DAPERTUM_LIVE')
@@ -81,9 +82,9 @@ if live:
  else:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
-             'README.TXT': b'ApertumOS Native 09 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
+             'README.TXT': b'ApertumOS Native 10 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
              'LICENSE.TXT': Path('LICENSE').read_bytes(),
              'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
              'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
              'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
-  Path('ApertumOS-Native09-USB.img').write_bytes(make_image(entries))
+  Path('ApertumOS-Native10-USB.img').write_bytes(make_image(entries))

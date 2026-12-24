@@ -118,6 +118,10 @@ static void runItem(void) {
   for (int i=0;i<n;i++)
     if (name[i]>='A' && name[i]<='Z') name[i]+='a'-'A';
   if (n>4 && eq(name+n-4,".exe")) name[n-4]=0;
+#ifdef APERTUM_VM
+  if (eq(name,"users") || eq(name,"netplwiz")) { accountsOpen(); return; }
+  if (eq(name,"services.msc") || eq(name,"svc")) { serviceCommand("svc"); return; }
+#endif
   for (U i=0;i<sizeof aliases/sizeof aliases[0];i++)
     if (eq(name,aliases[i].name)) {
       popup=0; launchId(aliases[i].app); return;
@@ -304,6 +308,11 @@ static int workspaceKey(int k,char c) {
   int super=keyboard.super, alt=keyboard.alt, ctrl=keyboard.ctrl, shift=keyboard.shift;
   if (shortcutKey(k)) return 1;
   if (k==1 && popup) { popup=0; return 1; }
+#ifdef APERTUM_VM
+  if (popup==ACCOUNT_PANEL) { accountsKey(k,keyCharacter(k,0)); return 1; }
+  if (popup==SERVICE_PANEL) return 1;
+  if (super && k==38) { lock=passlen ? 3 : 1; return 1; }
+#endif
   if (super) {
     if (k==15) { openView(VIEW_PANEL); return 1; }
     if (k==19) { runOpen(); return 1; }

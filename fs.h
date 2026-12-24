@@ -18,9 +18,20 @@ typedef struct {
   char name[256];
   U parent, type, size, bank, crc, flags;
 } Node;
+#ifdef APERTUM_USER_MODE
+typedef struct { char name[16]; U salt[4]; B verifier[32]; } Account;
+typedef struct { U note; B theme,palette,background,options; } Home;
+typedef struct { U tag; Account user[4]; B owner[COUNT/4]; Home home[3]; } Profiles;
+_Static_assert(sizeof(Profiles)==476, "profile extension");
+#endif
 typedef struct {
   U magic, gen, current, theme, speed, ru, batch, crc;
-  B palette, background, solid, still, pad[476];
+  B palette, background, solid, still;
+#ifdef APERTUM_USER_MODE
+  Profiles profiles;
+#else
+  B pad[476];
+#endif
   Node node[COUNT];
 } Index;
 _Static_assert(sizeof(Index) == 421 * 512, "index");
@@ -30,6 +41,13 @@ static Index fs, lastFs, testFs;
 static int trashView;
 static int cwd = ROOT, selection, focusList[COUNT], items;
 static B changed[COUNT];
+#ifdef APERTUM_USER_MODE
+#include "profiles.h"
+#else
+#define privateSlot(i) 0
+#define physicalSlot(i) (i)
+#define PROFILE_BIT 0u
+#endif
 #ifdef APERTUM_AFS4
 #include "afs4.h"
 #endif
@@ -76,10 +94,13 @@ static int legal(char *s) {
   return 1;
 }
 static int create(int dir, char *name, int type) {
+#ifdef APERTUM_USER_MODE
+  if (!profileSpace() || (currentUid && type==A4_STREAM)) return -1;
+#endif
   if (!legal(name) || idByName(dir, name) >= 0)
     return -1;
   for (int i = 1; i < INBOX; i++)
-    if (!nodes[i].type) {
+    if (!nodes[i].type && !privateSlot(i)) {
       nodes[i] = (Node){.type = type, .parent = dir};
       copy(nodes[i].name, name);
       memset(files[i], 0, CAP);
@@ -190,7 +211,7 @@ static int readIndex(int which) {
   U maxType = BIN;
 #ifdef APERTUM_AFS4
   if (afs4) {
-    if (testFs.magic != A4_MAGIC ||
+    if ((testFs.magic & ~PROFILE_BIT) != A4_MAGIC ||
         !transfer(META+A4_STRIDE*which+A4_MAP, a4Probe, A4_MAP_SECTORS, 0) ||
         crcMore(indexCrc(&testFs), a4Probe, sizeof a4Probe) != testFs.crc ||
         !a4Valid(testFs.node, a4Probe, systemDrive->sectors)) return -1;
@@ -199,11 +220,14 @@ static int readIndex(int which) {
 #endif
   {
     if (!testFs.magic && !testFs.gen && !testFs.crc) return 0;
-    if (testFs.magic != 0x33534641 || indexCrc(&testFs) != testFs.crc) return -1;
+    if ((testFs.magic & ~PROFILE_BIT) != 0x33534641 || indexCrc(&testFs) != testFs.crc) return -1;
   }
   if (testFs.theme > 2 || testFs.speed < 1 || testFs.speed > 2 ||
       testFs.ru > 1 || testFs.current >= COUNT)
     return -1;
+#ifdef APERTUM_USER_MODE
+  if (!profileValid(&testFs)) return -1;
+#endif
   Node *t = testFs.node;
   if (t[0].parent != ROOT || t[INBOX].parent != ROOT ||
       t[APPS].parent != ROOT || t[0].type != TXT ||
@@ -256,6 +280,9 @@ static int readIndex(int which) {
   return 1;
 }
 static int syncVolume() {
+#ifdef APERTUM_USER_MODE
+  if (currentUid<0) return 1; // Login screen. No writer has a session.
+#endif
   if (!mounted)
     return 0;
   fs.theme = theme;
@@ -273,6 +300,7 @@ static int syncVolume() {
   int dirty = 0;
   for (int i = 0; i < COUNT; i++)
     if (changed[i] && nodes[i].type && nodes[i].type != DIR) {
+      int id=physicalSlot(i);
       Node *t = nodes + i;
       if (t->type == TXT)
         t->size = length(files[i]);
@@ -282,8 +310,8 @@ static int syncVolume() {
       if (afs4) {
         U count = (t->size+511)/512;
         memset(files[i]+t->size,0,count*512-t->size);
-        if (!a4Reserve(i,t->size) ||
-            (count && !blockIO(systemDrive,a4Now[i].first,count,files[i],1))) {
+        if (!a4Reserve(id,t->size) ||
+            (count && !blockIO(systemDrive,a4Now[id].first,count,files[i],1))) {
           ioError=1;
           return 0;
         }
@@ -291,44 +319,59 @@ static int syncVolume() {
         continue;
       }
 #endif
-      t->bank = 1 - lastFs.node[i].bank;
+      t->bank = 1 - lastFs.node[id].bank;
       if (t->size &&
-          !transfer(extent(i, t->bank), files[i], (t->size + 511) / 512, 1)) {
+          !transfer(extent(id, t->bank), files[i], (t->size + 511) / 512, 1)) {
         ioError = 1;
         return 0;
       }
       dirty = 1;
     }
-  if (!dirty && same(&fs, &lastFs, sizeof fs)) {
+  Index *image=&fs;
+#ifdef APERTUM_USER_MODE
+  image=profileImage();
+  if (!image) { ioError=1; return 0; }
+  dirty |= mirrorProfile;
+#endif
+  if (!dirty && same(image, &lastFs, sizeof fs)) {
     ioError = 0;
     return 1;
   }
-  fs.magic = 0x33534641;
-  fs.gen = generation + 1;
-  fs.crc = indexCrc(&fs);
+  U extension=image->magic & PROFILE_BIT;
+  image->magic = 0x33534641 | extension;
+  image->gen = generation + 1;
+  image->crc = indexCrc(image);
   int next = slot == 0 ? 1 : 0;
 #ifdef APERTUM_AFS4
   if (afs4) {
-    fs.magic = A4_MAGIC;
-    fs.crc = crcMore(indexCrc(&fs),a4Now,sizeof a4Now);
-    if (!a4Valid(fs.node,a4Now,systemDrive->sectors) ||
+    image->magic = A4_MAGIC | extension;
+    image->crc = crcMore(indexCrc(image),a4Now,sizeof a4Now);
+    if (!a4Valid(image->node,a4Now,systemDrive->sectors) ||
         !transfer(META+A4_STRIDE*next+A4_MAP,a4Now,A4_MAP_SECTORS,1)) {
       ioError=1;
       return 0;
     }
   }
 #endif
-  if (!transfer(META + 512 * next + 1, fs.node, 420, 1) ||
-      !transfer(META + 512 * next, &fs, 1, 1)) {
+  if (!transfer(META + 512 * next + 1, image->node, 420, 1) ||
+      !transfer(META + 512 * next, image, 1, 1)) {
     ioError = 1;
     return 0;
   }
 #ifdef APERTUM_AFS4
   if (afs4) memcpy(a4Last,a4Now,sizeof a4Last);
 #endif
-  generation = fs.gen;
+  generation = image->gen;
   slot = next;
-  memcpy(&lastFs, &fs, sizeof fs);
+  memcpy(&lastFs, image, sizeof fs);
+#ifdef APERTUM_USER_MODE
+  if (image!=&fs) {
+    fs.profiles=image->profiles;
+    fs.gen=image->gen;
+    fs.magic=image->magic;
+    fs.crc=image->crc;
+  }
+#endif
   memset(changed, 0, COUNT);
   ioError = 0;
   return 1;
@@ -491,9 +534,9 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
 #ifdef APERTUM_AFS4
   if (eq(cmd,"stat") || eq(cmd,"verify")) {
     if (!afs4 || !mounted || i<0 || i>=COUNT || nodes[i].type==DIR) goto fail;
-    L bytes=a4Now[i].bytes;
+    L bytes=a4Now[physicalSlot(i)].bytes;
     a4Log("Bytes  ",bytes);
-    a4Log("LBA    ",a4Now[i].first);
+    a4Log("LBA    ",a4Now[physicalSlot(i)].first);
     if (eq(cmd,"verify"))
       logline(a4Stream(i,-1,bytes,0) ? "CRC OK" : "CRC or read error");
     return;

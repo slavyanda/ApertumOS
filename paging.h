@@ -55,7 +55,10 @@ static void allowNX(void) {
   nxBit = 1ULL << 63;
 }
 
-static L gdt[] = {0, 0x00af9a000000ffffULL, 0x00cf92000000ffffULL};
+// Ring 0 code/data (08,10), ring 3 code/data (1b,23 with RPL), and the
+// two-slot 64-bit TSS descriptor (28) installed after the IDT is live.
+static L gdt[] = {0, 0x00af9a000000ffffULL, 0x00cf92000000ffffULL,
+                  0x00affa000000ffffULL, 0x00cff2000000ffffULL, 0, 0};
 static struct __attribute__((packed)) { unsigned short limit; L base; } gdtr =
   {sizeof gdt - 1, (L)gdt};
 

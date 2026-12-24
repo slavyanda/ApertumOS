@@ -1,0 +1,28 @@
+{
+  "id": "ipc",
+  "name": "A1 IPC",
+  "author": "ApertumOS",
+  "version": "1.0",
+  "description": "Check delivery and sender identity through the kernel mailbox",
+  "code": [
+    ["self", 0],
+    ["jz", 0, 0, 0, "fail"],
+    ["set", 1, 0, 0, 42],
+    ["send", 2, 0, 1],
+    ["jz", 2, 0, 0, "fail"],
+    ["recv", 3, 4],
+    ["sub", 5, 0, 3],
+    ["jnz", 5, 0, 0, "fail"],
+    ["jeq", 4, 0, 42, "ok"],
+    "fail",
+    ["text", 0, 0, 0, "FAIL"],
+    ["jump", 0, 0, 0, "idle"],
+    "ok",
+    ["text", 0, 0, 0, "PASS"],
+    ["number", 1, 3],
+    ["number", 2, 4],
+    "idle",
+    ["sleep", 0, 0, 0, 100],
+    ["jump", 0, 0, 0, "idle"]
+  ]
+}

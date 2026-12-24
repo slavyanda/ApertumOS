@@ -12,13 +12,16 @@ __attribute__((naked)) void tick_irq(void) {
 }
 __attribute__((naked)) void spurious(void) { asm volatile("iretq"); }
 __attribute__((naked)) void fault(void) { asm volatile("cli\n1: hlt\njmp 1b"); }
-static void timer_init() {
+// Call with interrupts disabled. Only the explicit user return gate is DPL3.
+static void setGate(U vector, void (*handler)(void), U flags) {
+  L a = (L)handler;
   unsigned short cs;
   asm volatile("mov %%cs,%0" : "=r"(cs));
-  for (int i = 0; i < 256; i++) {
-    L a = (L)(i == 32 ? tick_irq : i == 39 ? spurious : fault);
-    gates[i] = (Gate){a, cs, 0x8e00, a >> 16, a >> 32, 0};
-  }
+  gates[vector] = (Gate){a, cs, flags, a >> 16, a >> 32, 0};
+}
+static void timer_init() {
+  for (int i = 0; i < 256; i++)
+    setGate(i, i == 32 ? tick_irq : i == 39 ? spurious : fault, 0x8e00);
   struct __attribute__((packed)) {
     unsigned short limit;
     L base;

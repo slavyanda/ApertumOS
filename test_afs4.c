@@ -22,6 +22,7 @@ static void out(U port,U v) { (void)port; (void)v; abort(); }
 static U dword(B *p) { U v; memcpy(&v,p,4); return v; }
 static L qword(B *p) { L v; memcpy(&v,p,8); return v; }
 #define APERTUM_AFS4
+#define APERTUM_USER_MODE
 #include "block.h"
 #include "volume.h"
 #include "fs.h"
@@ -67,6 +68,86 @@ static void restart(Drive *d) {
 static void change(char *s) {
   strcpy(files[0],s);
   changed[0]=1;
+}
+static void profilesTest(Drive *d) {
+  assert(ssdFormat(d,201));
+  restart(d);
+  assert(mounted && afs4 && !profiled());
+  change("admin note");
+  fsCmd("mkdir","private","","");
+  int folder=resolve("private");
+  assert(folder>0);
+  fsCmd("write",(char[]){"private/memo"},"admin","");
+  assert(syncVolume());
+  fs.profiles.tag=PROFILE_TAG;
+  strcpy(fs.profiles.user[0].name,"alice");
+  assert(syncVolume());
+  for (int u=1;u<4;u++) {
+    int i=1;
+    while (i<INBOX && (nodes[i].type || privateSlot(i))) ++i;
+    assert(i<INBOX);
+    fs.profiles.home[u-1]=(Home){.note=i};
+    strcpy(fs.profiles.user[u].name,u==1 ? "bob" : u==2 ? "chris" : "dave");
+    assert(syncVolume());
+    assert(!nodes[i].type && privateSlot(i));
+  }
+  assert(profileValid(&lastFs));
+  for (int u=1;u<=3;u++) {
+    assert(selectProfile(u));
+    assert(!files[0][0] && resolve("private")==-1 && !files[folder][0]);
+    assert(!nodes[folder].type && privateSlot(folder));
+    assert(create(ROOT,"stream",A4_STREAM)==-1);
+    change("my personal note");
+    files[0][0]='0'+u;
+    fsCmd("mkdir","private","","");
+    assert(resolve("private")!=folder);
+    fsCmd("write",(char[]){"private/memo"},"guest","");
+    assert(syncVolume());
+    int memo=resolve("private/memo");
+    assert(memo>0 && ownerOf(&lastFs.profiles,memo)==(U)u);
+    assert(recycle(memo) && syncVolume());
+    assert(restore(memo) && syncVolume());
+    fsCmd("verify","welcome.txt","","");
+    assert(!strcmp(result,"CRC OK"));
+    assert(a4Now[physicalSlot(0)].first!=a4Now[0].first);
+    U before=generation;
+    assert(syncVolume() && generation==before);
+    for (U fault=1;fault<=4;fault++) {
+      writes=0; failWrite=fault;
+      change("torn write");
+      assert(!syncVolume() && ioError);
+      failWrite=0;
+      restart(d);
+      assert(mounted && generation==before && selectProfile(u));
+      assert(files[0][0]=='0'+u && !strcmp(files[memo],"guest"));
+    }
+    assert(selectProfile(0));
+    assert(!strcmp(files[0],"admin note") && !strcmp(files[resolve("private/memo")],"admin"));
+    assert(!files[memo][0] && privateSlot(memo));
+  }
+  testFs=lastFs;
+  setOwner(&testFs.profiles,folder,2);
+  assert(!profileValid(&testFs)); // cross-account parent
+  testFs=lastFs;
+  testFs.profiles.home[1].note=testFs.profiles.home[0].note;
+  assert(!profileValid(&testFs));
+  testFs=lastFs;
+  memcpy(testFs.profiles.user[3].name,"abcdefghijklmnop",16);
+  assert(!profileValid(&testFs));
+  testFs=lastFs;
+  strcpy(testFs.profiles.user[3].name,"alice");
+  assert(!profileValid(&testFs));
+  assert(selectProfile(1));
+  assert(!selectProfile(4));
+  int inserted=0;
+  while (profileSpace()) {
+    char name[16];
+    sprintf(name,"test%d",inserted++);
+    assert(create(ROOT,name,DIR)>0);
+  }
+  assert(inserted==PROFILE_LIMIT-3 && create(ROOT,"full",DIR)<0 && syncVolume());
+  assert(selectProfile(0) && create(ROOT,"space",DIR)>0);
+  puts("PASS four profiles, private roots, quotas, 12 torn writes and cross-user metadata");
 }
 int main(void) {
   Drive *d=driveAdd("test",0,fake,sectors,2048);
@@ -140,6 +221,7 @@ int main(void) {
   assert(!mounted && ioError && !syncVolume() && before==d->writes);
   address(A4_BASE,1)[47]^=1;
   assert(!apertureVolume(d));
+  profilesTest(d);
   driveRemove(d);
   puts("PASS AFS4 format/readback, 64-bit LBA, overlap, torn commits, fallback, stream CRC and reuse");
 }

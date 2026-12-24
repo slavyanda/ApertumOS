@@ -461,7 +461,9 @@ static void explorer(int x, int y) {
     txt(x, y + 110, white, desc);
     if (length(p->description) > 61)
       txt(x, y + 130, white, p->description + 61);
-    txt(x, y + 166, muted, "Права   Вывод в окно и ввод с клавиатуры в фокусе");
+    txt(x, y + 166, muted, a1HasIPC(p) ?
+        "Права   Окно, клавиатура и обмен сообщениями A1" :
+        "Права   Вывод в окно и ввод с клавиатуры в фокусе");
     txt(x, y + 196, 0xffcb98, "CRC проверена. Цифровой подписи нет.");
     button(x, y + 245, 214, app ? "Enter   Запустить" : "Enter   Установить",
            1);

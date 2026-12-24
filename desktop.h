@@ -292,6 +292,8 @@ static void changeDesk(int next) {
   menu=desktopMode=0;
   drag=sizing=-1;
 }
+static void svcSessionReset(void);
+static void accountLogout(void);
 #include "control.h"
 void edit(char *, int *, int, int, char, int);
 static const int quick[]={FILES,NOTE,SET,CALC,PAINT,VIEW};
@@ -301,9 +303,16 @@ static void browserStatus(const char *);
 static int browserReceive(const B *, U, int);
 #include "network.h"
 #include "ac97.h"
+static void accountsOpen(void);
 #include "shell.h"
+static int svcHttpEnabled(void);
+static int svcNetEnabled(void);
+static int svcAdmin(void) { return currentUid==0; }
 #include "netcmd.h"
 #include "browser.h"
+#include "services.h"
+#include "session.h"
+#include "accounts.h"
 #ifdef APERTUM_INSTALLER
 #include "ssd_install.h"
 #endif
@@ -317,7 +326,7 @@ void command() {
   hist = min(hist + 1, 12);
   indexh = -1;
   logline(line);
-  if (networkCommand(line)) {
+  if (accountCommand(line) || serviceCommand(line) || networkCommand(line)) {
     cursor = line[0] = 0;
     return;
   }
@@ -374,7 +383,7 @@ void command() {
     else logline(ioError ? "DISK ERROR" : (liveMode ? "Live / AFS3 / RAM only" : "Apertum Data / AFS3 / 256 MiB"));
     int used = 0, deleted = 0;
     for (int i = 0; i < COUNT; i++) {
-      used += !!nodes[i].type;
+      used += !!nodes[i].type || privateSlot(i);
       deleted += !!nodes[i].flags;
     }
     logline("Available entries (768 total):");
@@ -384,6 +393,8 @@ void command() {
     logline("Committed generation:");
     logline(num(generation));
   } else if (eq(line, "help")) {
+    logline("users init NAME | users add NAME | users | passwd");
+    logline("svc | svc list | svc status NAME | svc log | isolation");
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");
     logline("disks volume sync trash calc paint gallery games Alt+Shift: RU/EN");
@@ -408,8 +419,16 @@ void command() {
     openapp(TIMER);
   else if (eq(line, "gui"))
     openapp(HOME);
-  else if (eq(line, "whoami"))
-    logline("local");
+  else if (eq(line, "whoami")) {
+    logline(profiled() ? fs.profiles.user[currentUid].name : "local");
+    logline(svcAdmin() ? "Administrator" : "Standard user");
+  } else if (eq(line, "isolation")) {
+    logline(userReady() ? "A1 ring 3 / CR3 / NX / guard pages OK" : "A1 disabled");
+    logCount("Self-test error  ",userTestError);
+    logCount("Exception vector  ",userTestTrap);
+    logCount("A1 quanta  ",a1Quanta);
+    logCount("A1 faults  ",a1Faults);
+  }
   else if (eq(line, "input")) {
     logline(!psMouseReady ? "PS/2 mouse: no ACK" :
             psMouse.id ? "PS/2 mouse: wheel" : "PS/2 mouse: standard");
@@ -511,7 +530,8 @@ void init() {
   }
   colors();
   accent[0] = mint;
-  imports();
+  if (profiled()) accountLogout();
+  else imports();
   listDir();
   landscape();
   syncVolume();
@@ -562,8 +582,8 @@ void edit(char *s, int *where, int cap, int k, char c, int russian) {
   }
   *where = p;
 }
-#include "session.h"
 void password(int k, char c) {
+  if (accountKey(k,c)) return;
   if (k == 1 && lock != 3) {
     lock = plen = firstlen = 0;
     error = "";
@@ -680,6 +700,7 @@ void key(int k) {
 #ifdef APERTUM_INSTALLER
   if (ssdStage) { ssdKey(k,keyCharacter(k,0)); return; }
 #endif
+  if (lock && (ctrl || alt || super)) return;
   char c=keyCharacter(k,ru && !lock);
   if (!lock && !dialog) {
     if (front()>=APP_END) promote(front());
@@ -938,7 +959,8 @@ void draw(int h, int m, int s, int moving) {
   xCollect();
   copyPixels(buf[0], wall, surfaceBytes / 4);
   xCollect();
-  if (lock) {
+  if (accountPrompt) drawAccount();
+  else if (lock) {
     card(midX + 202, midY + 204, 620, 340, ink);
     text(midX + 232, midY + 238, white,
          lock == 1   ? "Новый пароль"
@@ -953,7 +975,7 @@ void draw(int h, int m, int s, int moving) {
     txt(midX + 742, midY + 356, mint, num(plen));
     txt(midX + 232, midY + 412, 0xffac99, error);
     txt(midX + 232, midY + 460, muted,
-        "Пароль действует до завершения сеанса.");
+        profiled() ? "Введите пароль своей учётной записи." : "Пароль действует до завершения сеанса.");
     if (lock != 3)
       txt(midX + 232, midY + 492, mint, "Esc   Отмена");
   } else {
@@ -979,6 +1001,8 @@ void draw(int h, int m, int s, int moving) {
       networkPanel(0);
     if (popup == DOCK_ACTIONS) dockMenu(0);
     if (popup == FILE_ACTIONS) fileMenu(0);
+    if (popup == ACCOUNT_PANEL) accountsPanel(0);
+    if (popup == SERVICE_PANEL) servicePanel(0);
     if (popup == RUN_PANEL) runPanel(0);
     if (popup == QUICK_PANEL) quickPanel(0);
     if (popup == VIEW_PANEL || popup == ALT_PANEL) workspaceView(0);
