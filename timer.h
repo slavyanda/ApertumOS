@@ -4,14 +4,16 @@ typedef struct __attribute__((packed)) {
   unsigned short low, cs, flags, mid;
   U high, res;
 } Gate;
-static Gate gates[256];
+#define USER_GATE __attribute__((naked,used,section(".gate")))
+static Gate gates[256] __attribute__((aligned(4096)));
+_Static_assert(sizeof gates==4096,"one IDT page");
 static volatile L ticks __attribute__((used));
 __attribute__((naked)) void tick_irq(void) {
   asm volatile("pushq %rax\n incq ticks(%rip)\n movb $32,%al\n outb %al,$32\n "
                "popq %rax\n iretq");
 }
-__attribute__((naked)) void spurious(void) { asm volatile("iretq"); }
-__attribute__((naked)) void fault(void) { asm volatile("cli\n1: hlt\njmp 1b"); }
+USER_GATE void spurious(void) { asm volatile("iretq"); }
+USER_GATE void fault(void) { asm volatile("cli\n1: hlt\njmp 1b"); }
 // Call with interrupts disabled. Only the explicit user return gate is DPL3.
 static void setGate(U vector, void (*handler)(void), U flags) {
   L a = (L)handler;

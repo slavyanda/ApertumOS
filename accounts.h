@@ -1,5 +1,9 @@
 // Passwords are accepted only in the modal keyboard path, never as commands.
 // Reuse the PBKDF2 implementation used by the one-session lock.
+static int sessionSaved(int uid);
+static int sessionRestore(void);
+static int sessionSuspend(void);
+static void sessionInputReset(void);
 enum { AUTH_LOGIN=1, AUTH_NEW, AUTH_CONFIRM, AUTH_OLD };
 static int accountPrompt, targetUid;
 static char targetName[16];
@@ -26,6 +30,7 @@ static void bindLock(void) {
 }
 
 static void accountLogout(void) {
+  sessionInputReset();
   clearPrompt();
   currentUid=-1;
   targetUid=0;
@@ -72,6 +77,10 @@ static int accountLogin(void) {
   bindLock();
   if (!currentUid) imports();
   listDir();
+  if (sessionRestore()) {
+    notify("Сеанс возобновлён");
+    return 1;
+  }
   notify(currentUid ? "Личный профиль открыт" : "Сеанс администратора");
   return 1;
 }
@@ -109,6 +118,16 @@ static int saveAccount(B *digest) {
 }
 
 static int accountCommand(char *s) {
+  if (eq(s,"switch") || eq(s,"switchuser")) {
+    if (!profiled()) logline("Set administrator password with users init NAME");
+    else if (streamActive()) logline("Wait for I/O or use io cancel");
+    else {
+      cursor=0;
+      line[0]=0;
+      if (!sessionSuspend()) logline("Cannot suspend / check disk and memory");
+    }
+    return 1;
+  }
   if (eq(s,"users") || eq(s,"users list")) {
     if (!profiled()) logline("Set administrator password with users init NAME");
     for (int i=0;i<PROFILE_COUNT && profiled();i++) {
@@ -118,6 +137,7 @@ static int accountCommand(char *s) {
       copy(row,i ? "User   " : "Admin  ");
       copy(row+length(row),a->name);
       if (i==currentUid) copy(row+length(row),"  *");
+      else if (sessionSaved(i)) copy(row+length(row),"  suspended");
       logline(row);
     }
     return 1;
@@ -154,10 +174,15 @@ static int accountCommand(char *s) {
 
 static int accountKey(int k,char c) {
   if (!accountPrompt && !profiled()) return 0;
-  // An enrolled workstation locks to the current identity. Tab can only
-  // switch accounts after logout has destroyed all windows and processes.
+  // A locked workstation defaults to the current identity. F2 suspends
+  // the session. Every return, including to the same user, authenticates.
   int mode=accountPrompt;
   if (!mode) targetUid=currentUid;
+  if (!mode && k==60) {
+    clearPrompt();
+    if (!sessionSuspend()) error="Не удалось сменить пользователя. Проверьте ввод-вывод.";
+    return 1;
+  }
   if (mode==AUTH_LOGIN && (k==15 || k==72 || k==80)) {
     do targetUid=(targetUid+(k==72 ? 3 : 1))%PROFILE_COUNT;
     while (!fs.profiles.user[targetUid].name[0]);
@@ -228,6 +253,7 @@ static void drawAccount(void) {
       accountPrompt==AUTH_NEW ? "НОВЫЙ ПАРОЛЬ" : "ПОВТОРИТЕ ПАРОЛЬ");
   text(x+34,y+66,white,login ? fs.profiles.user[targetUid].name : targetName,2);
   txt(x+34,y+118,muted,targetUid ? "Пользователь" : "Администратор");
+  if (login && sessionSaved(targetUid)) txt(x+272,y+118,mint,"Сеанс на паузе");
   card(x+34,y+153,492,50,light);
   for (int i=0;i<plen;i++) txt(x+50+i*12,y+170,white,"*");
   box(x+50+plen*12,y+169,2,20,mint);
@@ -291,6 +317,8 @@ static void accountsPanel(int click) {
     } else if (enabled && hit(x+220,y+432,160,34)) {
       popup=0;
       modal(LOGOUT);
+    } else if (enabled && hit(x+26,y+373,264,34)) {
+      if (!sessionSuspend()) profileHint="Проверьте диск и память";
     } else if (hit(x+438,y+432,194,34)) serviceCommand("svc");
     return;
   }
@@ -308,6 +336,7 @@ static void accountsPanel(int click) {
       txt(x+42,v+10,white,name);
       uiText(x+238,v+9,muted,i ? "Пользователь" : "Администратор");
       if (currentUid==i) uiText(x+494,v+9,mint,"Ваш сеанс");
+      else if (sessionSaved(i)) uiText(x+494,v+9,muted,"На паузе");
     }
   } else {
     card(x+26,y+108,606,134,ink);
@@ -323,7 +352,8 @@ static void accountsPanel(int click) {
     button(x+400,y+321,232,enabled ? "Добавить пользователя" : "Задать пароль",1);
   } else txt(x+28,y+304,muted,admin ? "Создано четыре профиля" :
                    "Новые записи создаёт администратор");
-  txt(x+28,y+376,muted,profileHint);
+  if (enabled) button(x+26,y+373,264,"Сменить пользователя",0);
+  txt(x+(enabled?300:28),y+381,muted,clipName(profileHint,enabled?36:64));
   if (enabled) {
     button(x+26,y+432,184,"Сменить пароль",0);
     button(x+220,y+432,160,"Выйти",0);

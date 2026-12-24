@@ -14,7 +14,7 @@ from pc.build.fat32 import make_image
 import ssd_test as ssd
 
 
-VERSION = '13'
+VERSION = '14'
 PREFIX = 'ApertumOS-Native' + VERSION + '-'
 EFI = 'EFI/BOOT/BOOTX64.EFI'
 

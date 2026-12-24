@@ -1,5 +1,5 @@
-// Fixed layout for programs linked into the Native system. Only embedded,
-// build-validated executables can be started. No disk-supplied entry point.
+// Shared fixed-address ABI for built-in APN1 and signature-checked APX1.
+// No user-selected entry point, dynamic linker or load-time relocations.
 typedef struct {
   NativeRegs regs;
   UserSpace *space;
@@ -45,13 +45,20 @@ static int nativeStart(NativeTask *t,NativeImage bin) {
 // Resume until the process issues a request, yields to IRQ0, returns or
 // faults. The caller owns cleanup. No guest-provided virtual pointers are
 // dereferenced by the kernel on any path, including malformed replies.
-static int nativeResume(NativeTask *t,U budget) {
+static int nativeRunnable(const NativeTask *t,U budget) {
   if (!userReady() || !t->space || !budget || nativeActive || userSavedStack ||
       t->regs.ip-userVA(UV_CODE)>=t->bytes ||
       t->regs.sp<userVA(UV_STACK) || t->regs.sp>=userVA(UV_STACK+USER_STACK))
-    return USER_DENIED;
-  int trap=userResume(t->space,&t->regs,budget);
-  if (trap==NATIVE_CALL) ++t->calls;
+    return 0;
+  return 1;
+}
+static int nativeRecord(NativeTask *t,int trap) {
+  // Reject invalid resumptions before servicing a request. In particular
+  // a damaged user stack or a call past the image cannot commit a write.
+  if (trap==NATIVE_CALL) {
+    if (!nativeRunnable(t,1)) return USER_DENIED;
+    ++t->calls;
+  }
   if (trap==NATIVE_QUANTUM) {
     ++t->preemptions;
     // The timer can interrupt immediately after the final RET, with the
@@ -60,6 +67,46 @@ static int nativeResume(NativeTask *t,U budget) {
   }
   return trap;
 }
+
+static int nativeResume(NativeTask *t,U budget) {
+  if (!nativeRunnable(t,budget)) return USER_DENIED;
+  return nativeRecord(t,userResume(t->space,&t->regs,budget));
+}
+
+#ifdef APERTUM_PARALLEL
+// One entry per slot per round. Each task owns its code, tables, stack,
+// data and call page. No kernel service touches the requests until every
+// assigned CPU has returned to the kernel and published its registers.
+enum { NATIVE_BATCH=12 };
+static U nativeApSlices, nativeApSwitches;
+static void nativeRunGroup(NativeTask *tasks,U ready,int *traps,U budget) {
+  UserJob jobs[NATIVE_BATCH]={0};
+  U local=ready;
+  for (U i=0;i<NATIVE_BATCH;i++) {
+    U bit=1u<<i;
+    if (!(ready&bit)) continue;
+    NativeTask *t=tasks+i;
+    if (!nativeRunnable(t,budget)) {
+      traps[i]=USER_DENIED;
+      local&=~bit;
+      continue;
+    }
+    if (userApCount && (ready>>(i+1)) &&
+        userRemoteSubmit(jobs+i,t->space,t->regs,budget)) {
+      local&=~bit;
+      ++nativeApSlices;
+    }
+  }
+  for (U i=0;i<NATIVE_BATCH;i++) if (local&(1u<<i))
+    traps[i]=nativeResume(tasks+i,budget);
+  for (U i=0;i<NATIVE_BATCH;i++) if (jobs[i].ticket) {
+    int trap=userRemoteRetire(jobs+i);
+    tasks[i].regs=jobs[i].regs;
+    traps[i]=nativeRecord(tasks+i,trap);
+    if (traps[i]==NATIVE_QUANTUM) ++nativeApSwitches;
+  }
+}
+#endif
 
 #define NATIVE_EMBED(name) \
   asm(".section .rdata,\"dr\"\n" \

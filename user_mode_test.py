@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from build_tls import zig
+from gate_check import check_gate
 from pc.build.fat32 import make_image
 
 
@@ -34,6 +35,7 @@ def build(directory, bench=False):
 
 
 def boot(directory, cpu, expected, bench=False, smp=1):
+    check_gate((directory/'test.efi').read_bytes())
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF')).resolve()
     cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-cpu', cpu,
            '-smp', str(smp), '-m', '256', '-display', 'none', '-net', 'none', '-vga', 'std',

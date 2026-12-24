@@ -44,6 +44,27 @@ static int mapDevice(L base, L bytes) {
   return mapPages(base, bytes, nxBit | PTE_UC);
 }
 
+#include "kernel_image.h"
+extern const B __ImageBase[];
+static int kernelSection(void *context,U offset,U bytes,int writable,int executable) {
+  L first=(L)context+offset;
+  for (L page=first;page-first<bytes;page+=PAGE_BYTES) {
+    L *p=pageEntry(page,0);
+    if (!p || !(*p&1) || (*p&PTE_UC) || (*p&0x000ffffffffff000ULL)!=page) return 0;
+    *p=page|1|(writable?PTE_WRITE:0)|(executable?0:nxBit);
+  }
+  return 1;
+}
+static int kernelProtection(void) {
+  L cr0;
+  asm volatile("movq %%cr0,%0":"=r"(cr0));
+  L *code=pageEntry((L)kernelProtection,0);
+  L *data=pageEntry((L)&kernelRoot,0);
+  L *head=pageEntry((L)__ImageBase,0);
+  return (cr0&(1u<<16)) && code && data && head && (*code&(nxBit|7))==1 &&
+         (*data&(nxBit|7))==(nxBit|3) && (*head&(nxBit|7))==(nxBit|1);
+}
+
 static void allowNX(void) {
   U a, b, c, d;
   asm volatile("cpuid" : "=a"(a),"=b"(b),"=c"(c),"=d"(d) : "a"(0x80000000u));
@@ -57,8 +78,8 @@ static void allowNX(void) {
 
 // Ring 0 code/data (08,10), ring 3 code/data (1b,23 with RPL), and the
 // two-slot 64-bit TSS descriptor (28) installed after the IDT is live.
-static L gdt[] = {0, 0x00af9a000000ffffULL, 0x00cf92000000ffffULL,
-                  0x00affa000000ffffULL, 0x00cff2000000ffffULL, 0, 0};
+static L gdt[] = {0, 0x00af9b000000ffffULL, 0x00cf93000000ffffULL,
+                  0x00affb000000ffffULL, 0x00cff3000000ffffULL, 0, 0};
 static struct __attribute__((packed)) { unsigned short limit; L base; } gdtr =
   {sizeof gdt - 1, (L)gdt};
 
@@ -68,6 +89,7 @@ __attribute__((naked,noreturn))
 static void enterKernel(L root, L stack, void *descriptor, void (*entry)(void)) {
   asm volatile("cli\n cld\n lgdt (%r8)\n movq %cr4,%rax\n andq $-129,%rax\n"
                "movq %rax,%cr4\n movq %rcx,%cr3\n movq %rdx,%rsp\n"
+               "movq %cr0,%rax\n orq $65536,%rax\n movq %rax,%cr0\n"
                "pushq $8\n leaq 1f(%rip),%rax\n pushq %rax\n lretq\n"
                "1: movw $16,%ax\n movw %ax,%ds\n movw %ax,%es\n movw %ax,%ss\n"
                "xorq %rbp,%rbp\n subq $32,%rsp\n callq *%r9\n"
@@ -85,7 +107,7 @@ static int memoryInit(const B *memory, L length, L step) {
     memcpy(&r, memory + i, sizeof r);
     // LoaderCode and LoaderData include the running PE and GOP surfaces.
     if (r.type == 1 || r.type == 2) {
-      if (!mapPages(r.base, r.pages << 12, 0)) return 0;
+      if (!mapPages(r.base, r.pages << 12, nxBit)) return 0;
     } else if (r.type == 7 && !(r.flags & (1ULL << 63))) {
       L start = r.base, end = start + (r.pages << 12);
       if (start < (1 << 20)) start = 1 << 20;
@@ -93,6 +115,8 @@ static int memoryInit(const B *memory, L length, L step) {
       if (end > start && !mapPages(start, end-start, nxBit)) return 0;
     }
   }
+  if (((L)__ImageBase&4095) || !imagePermissions(__ImageBase,kernelSection,(void *)__ImageBase))
+    return 0;
   L *guard = pageEntry(stackBase, 0);
   if (!guard) return 0;
   *guard = 0;
@@ -107,7 +131,7 @@ static int memoryCheck(void) {
   L cr3, rsp;
   asm volatile("movq %%cr3,%0\n movq %%rsp,%1" : "=r"(cr3), "=r"(rsp));
   L *zero = pageEntry(0, 0), *guard = pageEntry(stackBase, 0);
-  if (cr3 != (L)kernelRoot || (zero && *zero) || !guard || *guard ||
+  if (!kernelProtection() || cr3 != (L)kernelRoot || (zero && *zero) || !guard || *guard ||
       rsp < stackBase + PAGE_BYTES || rsp >= stackBase + (STACK_PAGES+1)*PAGE_BYTES)
     return 0;
   U before = frameFree;

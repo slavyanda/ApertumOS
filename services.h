@@ -3,7 +3,7 @@
 enum { SERVICE_PANEL=20 };
 enum { SVC_NET, SVC_HTTP, SVC_APPS, SVC_AUTOSAVE,
 #ifdef APERTUM_NATIVE
-       SVC_WEB,
+       SVC_WEB, SVC_SEARCH,
 #endif
        SYSTEM_SERVICES };
 static SvcManager svcManager;
@@ -26,9 +26,11 @@ static void svcClientReset(void) {
   net.peer=net.port=net.sport=net.qid=0;
 }
 
+static void dropSessionWorkers(void);
 static void svcSessionReset(void) {
   svcClientReset();
 #ifdef APERTUM_NATIVE
+  dropSessionWorkers();
   audioSessionReset();
   apuPanelReset();
   settingsPage=0;
@@ -85,6 +87,12 @@ static int svcAutosave(int phase) {
 
 #ifdef APERTUM_NATIVE
 #include "native_web.h"
+#include "search_service.h"
+static void dropSessionWorkers(void) {
+  // Clear the parsing stack, not only the data and input pages. The next
+  // poll creates a fresh worker before accepting another user's request.
+  searchStop(&searchWorker);
+}
 static U webJobs, webFailures;
 static int webPendingFault;
 static int svcWeb(int phase) {
@@ -113,6 +121,7 @@ static void servicesInit(void) {
       !svcRegister(&svcManager,SVC_AUTOSAVE,"autosave",0,200,svcAutosave)
 #ifdef APERTUM_NATIVE
       || !svcRegister(&svcManager,SVC_WEB,"web",0,1,svcWeb)
+      || !svcRegister(&svcManager,SVC_SEARCH,"search",0,1,svcSearch)
 #endif
       ) {
     logline("Service registration failed");
@@ -156,6 +165,11 @@ static void svcPrint(U id,U operation,int verbose) {
   a4Log("Polls           ",p.polls);
   a4Log("Failures        ",p.failures);
 #ifdef APERTUM_NATIVE
+  if (id==SVC_SEARCH) {
+    a4Log("CPL3 worker PID ",searchWorker.pid);
+    a4Log("CPL3 requests   ",searchRequests);
+    a4Log("Worker faults   ",searchFailures);
+  }
   if (id==SVC_WEB) {
     a4Log("CPL3 requests   ",webJobs);
     a4Log("Worker faults   ",webFailures);
@@ -206,9 +220,9 @@ static int serviceCommand(char *inputLine) {
 }
 
 static void servicePanel(int click) {
-  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц" };
+  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск документов" };
   static char *state[]={ "Остановлена","Ждёт зависимость","Работает","Повтор запуска","Сбой","Недоступна" };
-  int x=(W-780)/2,y=(dockY-440)/2,extra=64*(SYSTEM_SERVICES-4);
+  int extra=64*(SYSTEM_SERVICES-4),x=(W-780)/2,y=max(0,(dockY-440-extra)/2);
   int admin=svcAdmin();
   if (click) {
     if (!hit(x,y,780,440+extra) || hit(x+654,y+18,104,34)) popup=0;

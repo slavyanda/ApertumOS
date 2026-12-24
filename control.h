@@ -64,6 +64,9 @@ void modal(int mode) {
   selected = mode == TASKS ? front() : -1;
   if (mode == TASKS) taskList();
 }
+#ifdef APERTUM_NATIVE
+static int anotherSession(void);
+#endif
 void endSession() {
   if (profiled() && !syncVolume()) { modal(FAILED); return; }
 #ifdef APERTUM_ASYNC
@@ -131,6 +134,9 @@ void handleDialog(int k) {
     return;
   }
   if (dialog == OFF || dialog == RESTART) {
+#ifdef APERTUM_NATIVE
+    if (anotherSession() && currentUid!=0) return;
+#endif
     int off = dialog == OFF;
     modal(FAILED);
 #ifdef APERTUM_ASYNC
@@ -189,7 +195,16 @@ void drawDialog() {
                            : "Файлы сохранятся. Блокировка сбросится.");
     if (dialog == LOGOUT)
       txt(midX + 298, midY + 319, white,
+#ifdef APERTUM_NATIVE
+          profiled()?"Окна закроются. Пароль сохранится.":
+#endif
           "Пароль и состояние приложений будут сброшены.");
+#ifdef APERTUM_NATIVE
+    if ((dialog==OFF || dialog==RESTART) && anotherSession())
+      txt(midX+298,midY+319,white,currentUid?"Другие сеансы. Нужен администратор.":
+          "Закроются и приостановленные сеансы.");
+    if (!((dialog==OFF || dialog==RESTART) && anotherSession() && currentUid))
+#endif
     if (dialog != FAILED)
       button(midX + 298, midY + 420, 202, "Enter   Подтвердить", 1);
   }

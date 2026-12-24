@@ -18,7 +18,7 @@ from inbox import stage
 
 from storage_test import LIVE, Monitor, desktop, line, verify_word, make_image, fat_check
 
-USB = 'ApertumOS-Native13-USB.img'
+USB = 'ApertumOS-Native14-USB.img'
 MIB = 1 << 20
 WIDE = bytes(range(256))*300
 SAMPLE = bytes(range(256))*8192+b'final partial sector'
@@ -101,7 +101,7 @@ def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False, ps2
         if kind=='fat32-live':
             assert live and flash.parent==tmp
             cmd+=['-device','usb-storage,id=portable,drive=flash,bus=xhci.0,bootindex=1']
-    dev = ('virtio-blk-pci,disable-legacy=on,drive=disk,serial=APERTUM-VB13' if kind == 'virtio'
+    dev = ('virtio-blk-pci,disable-legacy=on,drive=disk,serial=APERTUM-VB14' if kind == 'virtio'
            else 'nvme,drive=disk,serial=NVME04' if kind == 'nvme'
            else 'ide-hd,drive=disk,bus=ide.0,serial=SATA04')
     if bridged:
@@ -218,7 +218,7 @@ def validate(disk, initial=False, wide=False):
             return raw[off:off+length]
         if initial:
             assert generation == 2 and len(items) == 6
-            assert contents('welcome.txt').startswith(b'ApertumOS Native 13')
+            assert contents('welcome.txt').startswith(b'ApertumOS Native 14')
             return
         assert contents('proof') == b'passed' and items['proof'][0] > 256*MIB
         off, size = items['big']

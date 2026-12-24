@@ -45,6 +45,8 @@ __attribute__((noreturn)) static void finish(U line) {
 }
 #define CHECK(test) do { if (!(test)) finish(__LINE__); } while (0)
 
+#include "test_gate_efi.h"
+
 // These artificial faults exist only in the test EFI. Each probe writes to
 // its exchange page first. A failed slice must not copy that write back.
 static void testTermination(void) {
@@ -175,6 +177,11 @@ static void kernel(void) {
     finish(0);
   }
   CHECK(userSelfTest() && userReady());
+  checkGate(&userBsp);
+  L cr4;
+  asm volatile("movq %%cr4,%0":"=r"(cr4));
+  CHECK((cr4&((1u<<16)|(1u<<8)|(1u<<22)|(1u<<2)))==4);
+  report("PASS isolated transition page, IDT and per-CPU stack, no kernel identity map\n");
   U before = frameFree;
   CHECK(userRun(0, &q, sizeof q) == USER_DENIED);
   CHECK(!userLoad(-1, &p, sizeof p) && !userLoad(USER_SLOTS, &p, sizeof p));
@@ -194,6 +201,13 @@ static void kernel(void) {
       CHECK(q.reg[1] == j*(i+1)*(q.budget/4) && q.used == q.budget);
       CHECK(q.status == A1_MORE && q.pc == 0);
     }
+  }
+  for (int slot=0;slot<USER_SLOTS;slot++) {
+    L *root=userSlots[slot]->root;
+    CHECK(testWalk(root,(L)&userBsp)==((L)&userBsp|nxBit|3));
+    CHECK(!testWalk(root,(L)kernelRoot) && !testWalk(root,(L)userSlots[slot]));
+    for (int peer=0;peer<USER_SLOTS;peer++)
+      CHECK(!testWalk(root,(L)userBacking(userSlots[peer],UV_RAM)));
   }
   userReset(0);
   testTermination();

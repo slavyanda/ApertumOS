@@ -128,6 +128,11 @@ static int openNoteHere(void) {
 static void newWindow(int a) {
 #ifdef APERTUM_NATIVE
   if (a>=A1_END && a<APP_END) {
+    Package *pkg=(Package *)proc[a].code;
+    if (pkg->magic==APX_MAGIC) {
+      if (!spawn(installed(pkg->id))) notify("Не удалось запустить приложение");
+      return;
+    }
     NativePort *p=&nativePorts[a-A1_END];
     if (proc[a].halted || (p->kind==NATIVE_VIEWER && !nativeFileLive(p)) ||
         !nativeLaunch(p->kind,p->inode)) notify("Не удалось открыть второе окно");

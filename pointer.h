@@ -165,6 +165,13 @@ static void pointerAt(int x, int y, int buttons) {
       u += (w - 640) / 2;
       v += (h - 420) / 2;
     }
+#ifdef APERTUM_NATIVE
+    if (a>=A1_END && a<APP_END && nativePorts[a-A1_END].kind==NATIVE_FINDER &&
+        hit(u+4,v+80,548,AP_VISIBLE*24)) {
+      nativeInput(a,AP_CLICK|(U)((my-v-80)/24));
+      return;
+    }
+#endif
     if (a == CALC)
       calculator(u, v, 1);
     if (a == PAINT)

@@ -18,7 +18,8 @@ def build(directory):
     run(sys.executable, ROOT / 'build_user.py')
     compile_program(ROOT/'native/probe.c', directory/'probe.apn')
     compile_program(ROOT/'native/web.c', directory/'web.apn')
-    code = [(directory/name).read_bytes() for name in ('a1_user.bin', 'probe.apn', 'web.apn')]
+    compile_program(ROOT/'native/search.c', directory/'search.apn')
+    code = [(directory/name).read_bytes() for name in ('a1_user.bin', 'probe.apn', 'web.apn', 'search.apn')]
     run(zig, 'cc', '-target', 'x86_64-windows-gnu', '-ffreestanding',
         '-fno-stack-protector', '-mno-red-zone', '-fno-builtin', '-O2',
         '-DUSER_HASH=' + sha256(b''.join(code)).hexdigest(),

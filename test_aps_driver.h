@@ -24,6 +24,9 @@ static U activeRevision(int id) {
   assert(apsFile(id,&r,&a) && apsLaunch(id));
   return r.revision;
 }
+#ifdef APERTUM_APX_TEST
+#include "test_apx_driver.h"
+#endif
 static int testAps(Drive *d) {
   int first=importTest("one.aps"),second=importTest("two.aps"),third=importTest("three.aps");
   int wrong=importTest("other.aps"),plain=importTest("plain.ospkg"),bad=importTest("bad.aps");
@@ -35,6 +38,8 @@ static int testAps(Drive *d) {
   B *bytes=(B *)files[first],pin[32];
   assert(apsHex(key,pin) && !apsHex("deadbeef",pin));
   ApsRecord r;
+  apxStatus();
+  assert(apsImport(bytes,size,0) && !apsImport(bytes,size,1));
   assert(apsRead(bytes,size,&r) && r.payload<size && r.revision==11);
   for (U j=0;j<size;j++)
     if (j!=r.payload) assert(!apsRead(bytes,j,&r));
@@ -92,6 +97,9 @@ static int testAps(Drive *d) {
   apsMount();
   assert(apsPolicy.mode==APS_REVOKED && !apsLaunch(id) && !apsInstall(plain));
   assert(apsSetPolicy(first,key,0) && apsLaunch(id));
+#ifdef APERTUM_APX_TEST
+  testApx(d,key,first,id);
+#endif
   files[idByName(APPS,apsName)][0]^=1;
   apsMount();
   assert(apsPolicy.mode==APS_INVALID && !apsLaunch(id) && !apsInstall(plain));

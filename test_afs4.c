@@ -268,7 +268,7 @@ static void asyncTest(Drive *d) {
   puts("PASS asynchronous AFS4, pins, interleaved commit, cancellation, stale nodes, flush and torn publish");
 }
 #endif
-#ifdef APERTUM_APS_TEST
+#if defined(APERTUM_APS_TEST) || defined(APERTUM_APX_TEST)
 #include "test_aps_driver.h"
 #elif defined(APERTUM_APU_TEST)
 #include "test_apu_driver.h"
@@ -292,7 +292,7 @@ int main(void) {
   restart(d);
   assert(mounted && afs4 && generation==2 && !recovered);
   assert(a4Now[0].first>0xffffffffu);
-#ifdef APERTUM_APS_TEST
+#if defined(APERTUM_APS_TEST) || defined(APERTUM_APX_TEST)
   return testAps(d);
 #elif defined(APERTUM_APU_TEST)
   return testApu(d);

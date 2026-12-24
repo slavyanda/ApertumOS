@@ -4,6 +4,7 @@
 // optional second, independently signed version aligned for the A1 validator.
 // Only A1 bytes (never the trailer or the rollback copy) enter user memory.
 #include "publisher.h"
+#include "apx.h"
 enum { APS_EXTRA=16+256+256, APS_MAX=32768+APS_EXTRA };
 typedef struct {
   B *bytes;
@@ -14,7 +15,10 @@ typedef struct {
 static int apsRead(B *data,U size,ApsRecord *out) {
   if (size<264 || size>2*APS_MAX) return 0;
   U n=apsGet(data+4);
-  if (n<264 || n>32768 || n>size || !verified((Package *)data,n)) return 0;
+  if (n<264 || n>32768 || n>size) return 0;
+  if (apxRecord(data)) {
+    if (size==n || !apxVerified((Package *)data,n)) return 0;
+  } else if (!verified((Package *)data,n)) return 0;
   if (size==n) { *out=(ApsRecord){data,n,n,0};return 1; }
   U aligned=(n+3)&~3u;
   if (size<aligned+APS_EXTRA) return 0;
@@ -25,6 +29,10 @@ static int apsRead(B *data,U size,ApsRecord *out) {
       !revision || revision>2147483647 || !(p[16]&128) || !(p[271]&1)) return 0;
   *out=(ApsRecord){data,n,aligned+APS_EXTRA,revision};
   return 1;
+}
+static int apsImport(B *data,U size,int native) {
+  ApsRecord r;
+  return apsRead(data,size,&r) && r.revision && r.length==size && apxRecord(data)==native;
 }
 static void apsPublisher(ApsRecord r,B digest[32]) {
   publisherDigest(r.bytes+r.length-512,digest);

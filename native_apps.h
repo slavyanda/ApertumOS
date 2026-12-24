@@ -2,11 +2,15 @@
 
 NATIVE_EMBED(journal);
 NATIVE_EMBED(monitor);
+NATIVE_EMBED(finder);
+#include "native/search_api.h"
+static void searchDispose(NativePort *);
 enum { NATIVE_SLOTS=APP_END-A1_END };
+_Static_assert(NATIVE_SLOTS<=NATIVE_BATCH,"one ticket per runnable task");
 static NativeTask nativeTasks[NATIVE_SLOTS];
 static NativePort nativePorts[NATIVE_SLOTS];
 static U nativeCalls,nativeSwitches,nativeFaults;
-static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов"};
+static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов"};
 
 // Include private tables, lazy data, native text and read-only snapshots.
 // Shared interpreter, supervisor mappings and shell surfaces are excluded.
@@ -36,13 +40,15 @@ static int nativeRecipient(int a) {
 static void nativeRelease(int a) {
   NativeTask *t=&nativeTasks[a-A1_END];
   NativePort *p=&nativePorts[a-A1_END];
+  searchDispose(p);
   if (p->snapshot) nativeSnapshotSize(p,0);
   nativeDrop(t);
   memset(p,0,sizeof *p);
 }
 
-static int nativeLaunch(U kind,int inode) {
-  if (!userReady() || currentUid<0 || kind>=NATIVE_KINDS) return 0;
+static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial) {
+  if (!userReady() || currentUid<0 || kind>NATIVE_APX_IPC ||
+      ((kind>=NATIVE_APX)!=(pkg!=0))) return 0;
   if (kind==NATIVE_VIEWER && ((U)inode>=INBOX || nodes[inode].type!=TXT || hidden(inode)))
     return 0;
   if (kind==NATIVE_JOURNAL) inode=idByName(ROOT,"journal.txt");
@@ -51,7 +57,10 @@ static int nativeLaunch(U kind,int inode) {
     NativeTask *t=&nativeTasks[a-A1_END];
     NativePort *p=&nativePorts[a-A1_END];
     NativeImage bin=kind==NATIVE_MONITOR?NATIVE_IMAGE(monitor):NATIVE_IMAGE(journal);
+    if (kind==NATIVE_FINDER) bin=NATIVE_IMAGE(finder);
+    if (pkg) bin=(NativeImage){(const B *)(pkg+1),pkg->count};
     if (!nativeStart(t,bin)) return 0;
+    if (initial) copy((char *)t->space->package,(char *)initial);
     p->kind=kind;
     p->uid=currentUid;
     p->caps=nativeRights(kind);
@@ -69,18 +78,44 @@ static int nativeLaunch(U kind,int inode) {
     Process *process=&proc[a];
     process->pid=allocatePid();
     process->priority=2;
-    title[a]=nativeTitles[kind];
-    win[a].x=midX+106+64*(a-A1_END);
-    win[a].y=midY+82+48*(a-A1_END);
+    if (pkg) {
+      // Only a copy of the validated manifest is kept for shell identity.
+      memcpy(process->code,pkg,sizeof *pkg);
+      title[a]=((Package *)process->code)->name;
+    } else title[a]=nativeTitles[kind];
+    int slot=a-A1_END;
+    win[a].x=midX+106+64*(slot%4)+24*(slot/4);
+    win[a].y=midY+82+48*(slot%4)+18*(slot/4);
     openapp(a);
     return 1;
   }
   return 0;
 }
 
+static int nativeLaunch(U kind,int inode) {
+  return kind<NATIVE_KINDS && nativeCreate(kind,inode,0,0);
+}
+// spawn() has just verified the complete record against the administrator's
+// native key. Do not start external code without a working preemption timer.
+static int nativeLaunchPackage(int id) {
+  const Package *p=(const Package *)files[id];
+  U kind=(p->rights&AP_RIGHT_IPC)?NATIVE_APX_IPC:NATIVE_APX;
+  if (p->magic!=APX_MAGIC || p->rights!=nativeRights(kind) ||
+      !userReady() || !apDelay(1)) return 0;
+  return nativeCreate(kind,-1,p,0);
+}
+static int findDocuments(char *term) {
+  U n=length(term);
+  return n<=APD_TERM && nativeText((const B *)term,n,0) &&
+         nativeCreate(NATIVE_FINDER,-1,0,term);
+}
 static int nativeCommand(char *s) {
   U kind;
   int i=-1;
+  if (eq(s,"find") || starts((B *)s,"find ")) {
+    if (!findDocuments(s[4]?s+5:s+4)) logline("Search unavailable / use at most 96 bytes");
+    return 1;
+  }
   if (eq(s,"journal")) kind=NATIVE_JOURNAL;
   else if (eq(s,"monitor") || eq(s,"top")) kind=NATIVE_MONITOR;
   else if (starts((B *)s,"read ")) { kind=NATIVE_VIEWER; i=resolve(s+5); }
@@ -88,6 +123,8 @@ static int nativeCommand(char *s) {
     logline(userReady()?"Native x64 / CPL3 / APC1":"Native x64 disabled");
     logCount("Calls       ",nativeCalls);
     logCount("Preemptions ",nativeSwitches);
+    logCount("AP calls    ",nativeApSlices);
+    logCount("AP preempt  ",nativeApSwitches);
     logCount("Calculator keys  ",calcKeys);
     logCount("Calculators      ",calcContexts);
     logCount("Faults      ",nativeFaults+calcFaults);
@@ -115,41 +152,59 @@ static void nativeKey(int a,int k,char c) {
   nativeInput(a,key);
 }
 
+static void nativeHalt(int a) {
+  a1Disconnect(proc+a);
+  nativeRelease(a);
+  proc[a].halted=1;
+  ++nativeFaults;
+}
+
 static int nativeSchedule(void) {
   if (lock || currentUid<0) return 0;
   int repaint=0;
-  for (int a=A1_END;a<APP_END;++a) {
+  U ready=0;
+  for (U i=0;i<NATIVE_SLOTS;i++) {
+    int a=A1_END+i;
     Process *process=&proc[a];
     if (!win[a].active || process->paused || process->halted || process->wake>runtimeClock)
       continue;
-    NativeTask *t=&nativeTasks[a-A1_END];
-    NativePort *p=&nativePorts[a-A1_END];
-    if (p->uid!=(U)currentUid || !t->space) goto failed;
-    ApCall *q=(ApCall *)t->space->data;
+    NativeTask *t=nativeTasks+i;
+    NativePort *p=nativePorts+i;
+    if (p->uid!=(U)currentUid || !t->space) {
+      nativeHalt(a);
+      repaint=1;
+      continue;
+    }
     if (p->pending) {
+      ApCall *q=(ApCall *)t->space->data;
       q->arg[0]=nativeDequeue(p);
       p->pending=0;
     }
-    // A compute-bound guest has at most one PIT tick per pass. Requests
-    // are also bounded when IRQ0 is not being delivered.
-    for (U j=0;j<4*process->priority;++j) {
-      int trap=nativeResume(t,1);
-      if (trap==NATIVE_QUANTUM) { ++nativeSwitches; break; }
-      if (!trap) { closeApp(a); repaint=1; break; }
-      if (trap!=NATIVE_CALL) goto failed;
+    ready|=1u<<i;
+  }
+  // Serve requests in slot order after every round, so a busy program
+  // cannot consume all its synchronous calls before its neighbour runs.
+  for (U round=1;ready && round<=16;round++) {
+    int traps[NATIVE_SLOTS];
+    nativeRunGroup(nativeTasks,ready,traps,1);
+    U next=0;
+    for (U i=0;i<NATIVE_SLOTS;i++) if (ready&(1u<<i)) {
+      int a=A1_END+i;
+      int trap=traps[i];
+      if (trap==NATIVE_QUANTUM) { ++nativeSwitches; continue; }
+      if (!trap) { closeApp(a); repaint=1; continue; }
+      if (trap!=NATIVE_CALL) { nativeHalt(a); repaint=1; continue; }
+      Process *process=proc+a;
+      NativePort *p=nativePorts+i;
+      ApCall *q=(ApCall *)nativeTasks[i].space->data;
       ++process->steps;
       ++nativeCalls;
       q->result=nativeDispatch(p,process,q);
       if (q->op==AP_PRESENT && q->result==AP_OK) repaint=1;
-      if (p->pending || q->op==AP_YIELD) break;
+      if (!p->pending && q->op!=AP_YIELD && round<4u*process->priority)
+        next|=1u<<i;
     }
-    continue;
-  failed:
-    a1Disconnect(process);
-    nativeRelease(a);
-    process->halted=1;
-    ++nativeFaults;
-    repaint=1;
+    ready=next;
   }
   return repaint;
 }
@@ -166,6 +221,9 @@ static void nativeWindow(int a,int x,int y) {
     return;
   }
   txt(x+332,y+2,process->paused?0xd54732:muted,process->paused?"Пауза  /  F8":
+      p->kind==NATIVE_FINDER?"Личные документы":
+      p->kind==NATIVE_APX?"Окно и клавиши":
+      p->kind==NATIVE_APX_IPC?"Окно, клавиши и IPC":
       (p->caps&AP_RIGHT_APPEND)? "Только добавление" : "Только чтение");
   box(x+4,y+25,564,1,light);
   for (int j=0;j<AP_ROWS;++j) {

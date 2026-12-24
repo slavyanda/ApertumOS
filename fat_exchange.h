@@ -329,10 +329,9 @@ static void usbFiles(char *cmd) {
       if (!fatReadFile(&v,&f,-1)) { logline("USB read failed or file too large"); return; }
       int kind=fatText(f.size)?TXT:BIN;
 #ifdef APERTUM_NATIVE
-      if (!memcmp(name+8,"APS",3)) {
-        ApsRecord r;
-        if (!apsRead(fatBuffer,f.size,&r) || !r.revision || r.length!=f.size) {
-          logline("Malformed APS1 package");
+      if (!memcmp(name+8,"APS",3) || !memcmp(name+8,"APX",3)) {
+        if (!apsImport(fatBuffer,f.size,name[10]=='X')) {
+          logline("Malformed signed package");
           return;
         }
         kind=PKG;

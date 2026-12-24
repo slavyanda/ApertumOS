@@ -100,6 +100,10 @@ static void userMap(UserSpace *s,U index,B *p,U pages,L flags) {
   }
 }
 #include "native_calls.h"
+static U searchRequest(NativePort *p,Process *proc,ApCall *q) {
+  assert(p->kind==NATIVE_FINDER && proc && q && q->op==AP_FIND);
+  return AP_OK;
+}
 static void nativeUsage(ApSnapshot *list) {
   list->online=4;
   list->privatePages[0]=14;
@@ -256,5 +260,17 @@ int main(void) {
   request.bytes=0;
   request.version=0;
   assert(nativeDispatch(&p,&process,&request)==AP_BAD);
+  for (U kind=NATIVE_APX;kind<=NATIVE_APX_IPC;kind++) {
+    p=port(kind,-1);
+    for (U op=AP_OPEN;op<=AP_OPEN_RESULT;op++) {
+      if (op==AP_YIELD || op==AP_SEND || op==AP_RECEIVE) continue;
+      assert(invoke(&p,op,0,NULL)==AP_DENIED);
+    }
+    p.caps|=AP_RIGHT_FIND;
+    assert(invoke(&p,AP_FIND,0,NULL)==AP_DENIED);
+  }
+  p=port(NATIVE_FINDER,-1);
+  assert(invoke(&p,AP_FIND,0,NULL)==AP_OK);
+  assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
   puts("PASS APC1 permissions, stale descriptors, file rollback, input and bounded replies");
 }

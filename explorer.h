@@ -457,7 +457,14 @@ static void explorer(int x, int y) {
   if (pkgView >= 0 && okPkg(pkgView)) {
     Package *p = (Package *)files[pkgView];
     int app = nodes[pkgView].type == APP;
-    txt(x, y, mint, app ? "УСТАНОВЛЕНО   /   A1" : "УСТАНОВКА   /   A1");
+    int ipc=a1HasIPC(p);
+#ifdef APERTUM_NATIVE
+    if (p->magic==APX_MAGIC) {
+      ipc=!!(p->rights&AP_RIGHT_IPC);
+      txt(x,y,mint,app?"УСТАНОВЛЕНО   /   APX1   x86-64":"УСТАНОВКА   /   APX1   x86-64");
+    } else
+#endif
+      txt(x, y, mint, app ? "УСТАНОВЛЕНО   /   A1" : "УСТАНОВКА   /   A1");
     text(x, y + 32, white, p->name, 2);
     txt(x, y + 77, muted, p->author);
     txt(x + 245, y + 77, white, p->version);
@@ -467,12 +474,15 @@ static void explorer(int x, int y) {
     txt(x, y + 110, white, desc);
     if (length(p->description) > 61)
       txt(x, y + 130, white, p->description + 61);
-    txt(x, y + 166, muted, a1HasIPC(p) ?
-        "Права   Окно, клавиатура и обмен сообщениями A1" :
+    txt(x, y + 166, muted, ipc ?
+        "Права   Окно, клавиатура и обмен сообщениями" :
         "Права   Вывод в окно и ввод с клавиатуры в фокусе");
     char *sig="CRC проверена. Цифровой подписи нет.";
 #ifdef APERTUM_NATIVE
-    if (p->size!=nodes[pkgView].size) sig="APS1. Подпись проверяется перед установкой и запуском.";
+    if (p->magic==APX_MAGIC)
+      sig=apxPolicy.mode==APS_PINNED?"Проверка ключа APX1 при установке и запуске.":
+                                   "Запуск APX1 закрыт. Нужен ключ администратора.";
+    else if (p->size!=nodes[pkgView].size) sig="APS1. Подпись проверяется перед установкой и запуском.";
     else if (apsPolicy.mode!=APS_OPEN) sig="Запуск пакетов без подписи заблокирован.";
 #endif
     txt(x,y+196,muted,sig);

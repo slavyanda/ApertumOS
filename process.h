@@ -5,9 +5,15 @@ static char *notice = "";
 #include "a1_verify.h"
 #ifdef APERTUM_NATIVE
 #include "aps_policy.h"
-static void stopPackages(char *id) {
-  for (int a=BUILTIN;a<A1_END;a++)
-    if (win[a].active && (!id || eq(((Package *)proc[a].code)->id,id))) closeApp(a);
+static int nativeLaunchPackage(int id);
+static int reservedPid(U pid);
+static L publisherChanges[2];
+static void stopPackages(char *id,int native) {
+  for (int a=BUILTIN;a<APP_END;a++) {
+    Package *p=(Package *)proc[a].code;
+    if (win[a].active && (a<A1_END || p->magic==APX_MAGIC) &&
+        (a>=A1_END)==native && (!id || eq(p->id,id))) closeApp(a);
+  }
 }
 #endif
 static int okPkg(int j) {
@@ -83,10 +89,9 @@ static void imports() {
       }
 #ifdef APERTUM_NATIVE
       int suffix=length(name)-4;
-      if (kind==BIN && suffix>0 && eq(name+suffix,".aps")) {
-        ApsRecord r;
-        if (apsRead(data+header,n,&r) && r.revision && r.length==n) kind=PKG;
-        else logline("Malformed APS1 / imported as data only");
+      if (kind==BIN && suffix>0 && (eq(name+suffix,".aps") || eq(name+suffix,".apx"))) {
+        if (apsImport(data+header,n,eq(name+suffix,".apx"))) kind=PKG;
+        else logline("Malformed package / imported as data only");
       }
 #endif
       int j = create(INBOX, dest, kind);
@@ -125,7 +130,7 @@ static int installed(char *id) { return idByName(APPS, id); }
 static int installPkg(int j) {
 #ifdef APERTUM_NATIVE
   if (!apsInstall(j)) return 0;
-  stopPackages(((Package *)files[j])->id);
+  stopPackages(((Package *)files[j])->id,apxRecord((B *)files[j]));
   return 1;
 #else
   if (!okPkg(j) || nodes[j].type != PKG || !syncVolume())
@@ -162,7 +167,7 @@ static int installPkg(int j) {
 }
 static int removePkg(int j) {
 #ifdef APERTUM_NATIVE
-  if (j>=0 && j<COUNT && eq(nodes[j].name,apsName)) return 0;
+  if (j>=0 && j<COUNT && nodes[j].name[0]=='@') return 0;
 #endif
   if (j < 0 || j >= COUNT || nodes[j].type != APP || !syncVolume())
     return 0;
@@ -188,8 +193,13 @@ static int removePkg(int j) {
 // PID zero denotes an empty receive. Preserve uniqueness across wraparound.
 static U allocatePid(void) {
   for (;;) {
+    // Reserve the high PID range for supervised services.
+    if (nextPid>=0x10000000u) nextPid=100;
     U pid = nextPid++;
     if (!pid) continue;
+#ifdef APERTUM_NATIVE
+    if (reservedPid(pid)) continue;
+#endif
     int a = BUILTIN;
     while (a < APP_END && proc[a].pid != pid) a++;
     if (a == APP_END) return pid;
@@ -198,6 +208,7 @@ static U allocatePid(void) {
 static int spawn(int j) {
 #ifdef APERTUM_NATIVE
   if (!apsLaunch(j)) return 0;
+  if (apxRecord((B *)files[j])) return nativeLaunchPackage(j);
 #else
   if (!okPkg(j) || nodes[j].type != APP) return 0;
 #endif
@@ -308,20 +319,24 @@ static void shell(char *line) {
     int i = installed(b);
 #ifdef APERTUM_NATIVE
     if (eq(a,"policy")) { apsStatus();return; }
-    if (eq(a,"trust") || eq(a,"revoke")) {
-      int revoke=eq(a,"revoke");
+    if (eq(a,"policyx")) { apxStatus();return; }
+    int native=eq(a,"trustx") || eq(a,"revokex");
+    if (native || eq(a,"trust") || eq(a,"revoke")) {
+      int revoke=eq(a,"revoke") || eq(a,"revokex");
+      int source=revoke?-1:inboxItem(b);
       char *pin=revoke?b:word(&t);
-      if (*t || !apsSetPolicy(revoke?-1:inboxItem(b),pin,revoke))
+      if (*t || !(native?apsSetPublisher(source,pin,revoke,1):apsSetPolicy(source,pin,revoke)))
         logline(currentUid?"Administrator required":"Publisher change rejected");
       else {
-        stopPackages(0);
+        ++publisherChanges[native];
+        stopPackages(0,native);
         logline(revoke?"Publisher revoked":"Publisher pinned");
       }
       return;
     }
     if (eq(a,"rollback") || eq(a,"restore")) {
       if (*t || !apsSwitch(i,eq(a,"restore"))) logline("Version switch rejected");
-      else { stopPackages(b);logline("Version activated"); }
+      else { stopPackages(b,apxRecord((B *)files[i]));logline("Version activated"); }
       return;
     }
 #endif
@@ -362,7 +377,12 @@ static void shell(char *line) {
       logline(p->name);
       logline(p->author);
       logline(p->version);
-      logline(a1HasIPC(p) ? "A1 / display, keyboard, IPC" : "A1 / display and keyboard");
+#ifdef APERTUM_NATIVE
+      if (p->magic==APX_MAGIC)
+        logline(p->rights&AP_RIGHT_IPC ? "APX1 / window, keys, IPC" : "APX1 / window and keys");
+      else
+#endif
+        logline(a1HasIPC(p) ? "A1 / display, keyboard, IPC" : "A1 / display and keyboard");
 #ifdef APERTUM_NATIVE
       apsVerify(i);
 #else

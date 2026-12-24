@@ -5,12 +5,13 @@ enum { AP_USER_TIMER=242 };
 static UserCpu userWorkers[SMP_LIMIT-1];
 static U userApCount,userApSlices,userApFaults,userApTimeouts;
 
-__attribute__((naked)) static void userApTimer(void) {
-  // APs use their own local timer. Only the PIT IRQ advances system time.
+USER_GATE static void userApTimer(void) {
   asm volatile("cmpw $0x1b,8(%rsp)\n jne apInterrupt\n"
-               "pushq %rax\n movq 48(%rsp),%rax\n decl 28(%rax)\n popq %rax\n"
-               "jne apInterrupt\n" AP_ACK
-               "pushq $0\n pushq $32\n jmp nativeSuspend");
+               USER_IRQ_ENTER AP_ACK USER_IRQ_BUDGET);
+}
+USER_GATE static void userIpi(void) {
+  asm volatile("cmpw $0x1b,8(%rsp)\n jne apInterrupt\n"
+               USER_IRQ_ENTER AP_ACK USER_IRQ_RETURN);
 }
 
 static void userApInit(void *arg) {
@@ -28,12 +29,13 @@ static void userApInit(void *arg) {
   U end=apRead(0x39);
   apWrite(0x38,0);
   if (!ok || !end || start<=end || start-end<300) return;
-  userCpuInit(cpu);
+  if (!userCpuInit(cpu)) return;
   cpu->timerUnit=(start-end)/3;
 }
 static void userParallelInit(void) {
   if (!userReady() || smpOnline<2 || userApCount) return;
   asm volatile("cli":::"memory");
+  setGate(AP_IPI,userIpi,0x8e00);
   setGate(AP_USER_TIMER,userApTimer,0x8e00);
   asm volatile("sti":::"memory");
   U tickets[SMP_LIMIT]={0};
@@ -49,7 +51,7 @@ typedef struct {
   NativeRegs regs;
   UserSpace *space;
   UserCpu *cpu;
-  U ticket;
+  U ticket,budget;
   int trap;
 } UserJob;
 
@@ -59,7 +61,7 @@ static void userRemoteEnter(void *arg) {
   if (!cpu->timerUnit || cpu->active || cpu->savedStack ||
       cpu->anchor!=cpu || apIdentity()!=apThreads[1+(cpu-userWorkers)].id) return;
   cpu->active=&job->regs;
-  cpu->budget=10;
+  cpu->budget=job->budget;
   apWrite(0x32,0x20000|AP_USER_TIMER); // periodic only while in CPL3
   apWrite(0x38,cpu->timerUnit);
   job->trap=userEnter((L)job->space->root,cpu);
@@ -68,19 +70,24 @@ static void userRemoteEnter(void *arg) {
   cpu->active=0;
 }
 
-static int userRemoteStart(UserJob *job,UserSpace *s,const A1Exchange *q) {
-  if (!s || !userApCount || !userReady()) return 0;
+// Only the BSP submits and retires jobs. An AP cannot be selected again
+// until smpJoin consumes the completion, even if it finishes immediately.
+static int userRemoteSubmit(UserJob *job,UserSpace *s,NativeRegs regs,U budget) {
+  if (!s || !budget || !userApCount || !userReady()) return 0;
   for (U i=1;i<smpOnline;i++) {
     UserCpu *cpu=userWorkers+i-1;
     if (!cpu->timerUnit || apState(apThreads+i)!=AP_READY) continue;
-    memcpy(s->root,kernelRoot,256*sizeof(L));
-    *job=(UserJob){.regs=userPrepare(s,q,sizeof *q),.space=s,.cpu=cpu,.trap=USER_DENIED};
+    memcpy(s->root,cpu->map.root,256*sizeof(L));
+    *job=(UserJob){.regs=regs,.space=s,.cpu=cpu,.trap=USER_DENIED,.budget=budget};
     job->ticket=smpSubmitTo(i,userRemoteEnter,job);
     if (job->ticket) { ++userApSlices; return 1; }
   }
   return 0;
 }
-static int userRemoteFinish(UserJob *job,A1Exchange *q) {
+static int userRemoteStart(UserJob *job,UserSpace *s,const A1Exchange *q) {
+  return s && userRemoteSubmit(job,s,userPrepare(s,q,sizeof *q),10);
+}
+static int userRemoteRetire(UserJob *job) {
   smpJoin(job->ticket);
   job->ticket=0;
   int trap=job->trap;
@@ -97,7 +104,11 @@ static int userRemoteFinish(UserJob *job,A1Exchange *q) {
     trap=userResume(s,&job->regs,cpu->budget);
   }
   if (trap==32) ++userApTimeouts;
-  if (!trap) memcpy(q,s->data,sizeof *q);
+  return trap;
+}
+static int userRemoteFinish(UserJob *job,A1Exchange *q) {
+  int trap=userRemoteRetire(job);
+  if (!trap) memcpy(q,job->space->data,sizeof *q);
   return trap;
 }
 

@@ -152,16 +152,20 @@ enum {
   GAMES,
   BROWSER,
   BUILTIN,
-  A1_END = BUILTIN + 4, APP_END = A1_END + 4
+  A1_END = BUILTIN + 4, APP_END = A1_END + NATIVE_BATCH
 };
 char *title[APP_END] = {"Обзор",     "Файлы",      "Блокнот",     "Терминал",
                   "Настройки", "Секундомер", "Калькулятор", "Paint",
                   "Галерея",   "Игры",       "Браузер",     "A1",
-                  "A1",        "A1",         "A1", "Native", "Native", "Native", "Native"};
+                  "A1",        "A1",         "A1", "Native", "Native", "Native", "Native",
+                  "Native",    "Native",     "Native",     "Native",
+                  "Native",    "Native",     "Native",     "Native"};
 U accent[APP_END] = {0x78efdc, 0xffc674, 0xaab8ff, 0x80dafb, 0xf2a4d5,
                0xbde78b, 0xffad81, 0x83ead4, 0xa9caff, 0xd1afff,
                 0x94d8ff, 0x78efdc, 0xffcb98, 0xffadc8, 0xacebff,
-                0x0d90ad, 0x8c65c7, 0x2aae88, 0x408ae4};
+                0x0d90ad, 0x8c65c7, 0x2aae88, 0x408ae4,
+                0x238bce, 0xb36352, 0xa868ce, 0x309969,
+                0x2454cf, 0x726386, 0x266781, 0xcc7731};
 #include "window_memory.h"
 #include "window_table.h"
 int mx = 850, my = 510, held, drag = -1, dx, dy, menu, speed = 1;
@@ -407,8 +411,8 @@ void command() {
     logline("Committed generation:");
     logline(num(generation));
   } else if (eq(line, "help")) {
-    logline("users init NAME | users add NAME | users | passwd");
-    logline("journal | read FILE | monitor | runtime");
+    logline("users init NAME | users add NAME | users | passwd | switch");
+    logline("journal | read FILE | find TEXT | monitor | runtime");
     logline("svc | svc list | svc status NAME | svc log | isolation");
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");
@@ -427,6 +431,7 @@ void command() {
     logline("mkdir cd pwd touch write append cp mv rm rmdir open");
     logline("pkg search | install | list | info | verify | remove");
     logline("pkg policy | trust FILE PIN | revoke PIN | rollback ID | restore ID");
+    logline("pkg policyx | trustx FILE PIN | revokex PIN");
     logline("run ID   ps   kill PID   nice PID 1..4");
     logline("usb ls | usb get NAME.TXT | usb put NAME.TXT");
   } else if (eq(line, "new"))
@@ -445,7 +450,7 @@ void command() {
   } else if (eq(line,"cpu")) {
     logCount("Enabled in MADT  ",apLayout.available);
     logCount("CPL3 CPUs        ",userReady()?userApCount+1:0);
-    logCount("AP A1 quanta     ",userApSlices);
+    logCount("AP A1 quanta     ",userApSlices-nativeApSlices);
     logCount("AP page faults   ",userApFaults);
     logCount("AP timeouts      ",userApTimeouts);
     logCount("BSP sleeps       ",apSleeps);
@@ -744,6 +749,7 @@ static void terminalKey(int k, char c, int ctrl) {
 #include "keyboard.h"
 #include "workspace.h"
 #include "scrollbars.h"
+#include "suspended.h"
 void key(int k) {
   if (!(k&128)) scrollCapture.kind=0;
   if (!keyPress(k)) {
@@ -1032,7 +1038,7 @@ void draw(int h, int m, int s, int moving) {
     txt(midX + 742, midY + 356, mint, num(plen));
     txt(midX + 232, midY + 412, 0xffac99, error);
     txt(midX + 232, midY + 460, muted,
-        profiled() ? "Введите пароль своей учётной записи." : "Пароль действует до завершения сеанса.");
+        profiled() ? "Введите пароль. F2   Сменить пользователя" : "Пароль действует до завершения сеанса.");
     if (lock != 3)
       txt(midX + 232, midY + 492, mint, "Esc   Отмена");
   } else {

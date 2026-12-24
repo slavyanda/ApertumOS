@@ -1,0 +1,8 @@
+{
+  "id": "units",
+  "name": "Units",
+  "author": "ApertumOS",
+  "version": "1.0",
+  "description": "Compare storage capacity in bytes, KiB, MiB, GiB and SI units.",
+  "ipc": false
+}

@@ -10,7 +10,7 @@ extern const B userProgram[], userProgramEnd[];
 enum {
   USER_SLOTS = 4, USER_RAM = 16, USER_PACKAGE = 8, USER_STACK = 4,
   // Virtual page indices in the first 2 MiB of PML4[256]. Leave gaps around
-  // every mapping. The entire identity map is supervisor-only.
+  // every mapping. Only the transition pages remain in the low half.
   UV_GATE = 1, UV_CODE = 3, UV_DATA = 32, UV_RAM = UV_DATA + 2,
   UV_PACKAGE = UV_RAM + USER_RAM + 1, UV_STACK = UV_PACKAGE + USER_PACKAGE + 1,
   USER_PTE = 5, USER_DENIED = 257
@@ -38,13 +38,14 @@ typedef struct __attribute__((packed)) {
 } UserTSS;
 _Static_assert(sizeof(UserTSS)==104,"x86-64 TSS");
 
+#include "user_gate.h"
 #include "native_context.h"
 
 // RSP0 points to the 16-byte-aligned anchor immediately above the interrupt
 // stack. On a CPL3 trap the CPU pushes 40 bytes. A normalized error and
 // reason put the anchor at [rsp+56]. No user register, FS or GS selects
 // kernel state. Per-core GDTs avoid sharing a busy TSS descriptor.
-typedef struct __attribute__((aligned(64))) UserCpu {
+typedef struct __attribute__((aligned(4096))) UserCpu {
   NativeRegs *volatile active;
   volatile L savedStack,faultAddress;
   volatile U faultBits,budget;
@@ -53,13 +54,19 @@ typedef struct __attribute__((aligned(64))) UserCpu {
   L segments[7];
   B irqStack[2*PAGE_BYTES] __attribute__((aligned(16)));
   struct UserCpu *anchor __attribute__((aligned(16)));
+  L entryKernel,entryUser;
+  GateTables map;
 } UserCpu;
 _Static_assert(__builtin_offsetof(UserCpu,active)==0 &&
                __builtin_offsetof(UserCpu,savedStack)==8 &&
                __builtin_offsetof(UserCpu,faultAddress)==16 &&
                __builtin_offsetof(UserCpu,faultBits)==24 &&
                __builtin_offsetof(UserCpu,budget)==28 &&
-               __builtin_offsetof(UserCpu,anchor)%16==0,"CPL3 transition offsets");
+               __builtin_offsetof(UserCpu,tss.rsp[0])==40 &&
+               __builtin_offsetof(UserCpu,anchor)%16==0 &&
+               __builtin_offsetof(UserCpu,entryKernel)==__builtin_offsetof(UserCpu,anchor)+8 &&
+               __builtin_offsetof(UserCpu,entryUser)==__builtin_offsetof(UserCpu,anchor)+16 &&
+               __builtin_offsetof(UserCpu,map)==3*PAGE_BYTES,"CPL3 transition offsets");
 static UserCpu userBsp;
 #define nativeActive (userBsp.active)
 #define userSavedStack (userBsp.savedStack)
@@ -70,25 +77,26 @@ static UserCpu userBsp;
 // RCX = root, RDX = private CPU record. Integer registers are kernel-owned.
 // TS blocks use of the kernel's x87/SIMD state. The interpreter is compiled
 // with general registers only. Preserve Win64 nonvolatiles across every exit.
-__attribute__((naked,noinline))
+USER_GATE
 static int userEnter(L root,UserCpu *cpu) {
   asm volatile(
     "pushfq\n cli\n cld\n pushq %rbp\n pushq %rbx\n pushq %rdi\n pushq %rsi\n"
     "pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
     "movq %cr0,%rax\n pushq %rax\n movq %rsp,8(%rdx)\n"
-    "orq $8,%rax\n movq %rax,%cr0\n movq %rcx,%cr3\n"
+    "orq $8,%rax\n movq %rax,%cr0\n"
     "jmp nativeRestore");
 }
 
 // Normalized frame: result, error, RIP, CS, RFLAGS, RSP, SS. Never return
 // to an untrusted RIP after an exception or interpret a kernel fault as A1.
-__attribute__((naked,used))
+USER_GATE
 static void userLeave(void) {
   asm volatile(
     "cld\n cmpw $0x1b,24(%rsp)\n jne fault\n"
+    "movq 64(%rsp),%rax\n movq %rax,%cr3\n userUnwind:\n"
     "movq 56(%rsp),%rcx\n cmpq $0,8(%rcx)\n je fault\n"
     "movl 8(%rsp),%eax\n movl %eax,24(%rcx)\n"
-    "movl (%rsp),%edx\n movq kernelRoot(%rip),%rax\n movq %rax,%cr3\n"
+    "movl (%rsp),%edx\n"
     "movw $16,%ax\n movw %ax,%ds\n movw %ax,%es\n movw %ax,%ss\n"
     "movq 8(%rcx),%rsp\n movq $0,8(%rcx)\n"
     "popq %rax\n movq %rax,%cr0\n movl %edx,%eax\n"
@@ -96,18 +104,19 @@ static void userLeave(void) {
     "popq %rsi\n popq %rdi\n popq %rbx\n popq %rbp\n popfq\n retq");
 }
 #define USER_TRAP(name, padding, result) \
-  __attribute__((naked)) static void name(void) { \
+  USER_GATE static void name(void) { \
     asm volatile(padding "pushq $" #result "\n jmp userLeave"); \
   }
 USER_TRAP(userReturn, "pushq $0\n", 0)
 USER_TRAP(userDivide, "pushq $0\n", 256) // vector 0 is distinct from success
 USER_TRAP(userDebug, "pushq $0\n", 1)
+USER_TRAP(userBreakpoint, "pushq $0\n", 3)
 USER_TRAP(userInvalid, "pushq $0\n", 6)
 USER_TRAP(userNoFPU, "pushq $0\n", 7)
 USER_TRAP(userNoSegment, "", 11)
 USER_TRAP(userStackFault, "", 12)
 USER_TRAP(userProtection, "", 13)
-__attribute__((naked)) static void userPageFault(void) {
+USER_GATE static void userPageFault(void) {
   asm volatile("cmpw $0x1b,16(%rsp)\n jne fault\n"
                "pushq %rax\n pushq %rcx\n movq 64(%rsp),%rcx\n"
                "movq %cr2,%rax\n movq %rax,16(%rcx)\n"
@@ -118,12 +127,21 @@ USER_TRAP(userAlignment, "", 17)
 
 // The instruction quota also works without a routed IRQ0. When PIT ticks
 // are available, bound a single call independently of the interpreter.
-__attribute__((naked))
-static void userTimer(void) {
+// A plain IRQ frame starts 40 bytes below the per-CPU anchor. Save RAX
+// before using its two adjacent CR3 slots. Touch kernel data only with
+// kernel CR3 installed. An interrupted kernel already has that root.
+#define USER_IRQ_ENTER \
+  "pushq %rax\n movq 56(%rsp),%rax\n movq %rax,%cr3\n"
+#define USER_IRQ_RETURN \
+  "movq 64(%rsp),%rax\n movq %rax,%cr3\n popq %rax\n iretq\n"
+#define USER_IRQ_BUDGET \
+  "movq 48(%rsp),%rax\n decl 28(%rax)\n jz 3f\n" USER_IRQ_RETURN \
+  "3: popq %rax\n pushq $0\n pushq $32\n jmp nativeSuspend"
+USER_GATE static void userTimer(void) {
   asm volatile("cmpw $0x1b,8(%rsp)\n jne tick_irq\n"
-               "pushq %rax\n movq 48(%rsp),%rax\n decl 28(%rax)\n popq %rax\n jne tick_irq\n"
-               "incq ticks(%rip)\n pushq %rax\n movb $32,%al\n outb %al,$32\n popq %rax\n"
-               "pushq $0\n pushq $32\n jmp nativeSuspend");
+               USER_IRQ_ENTER
+               "incq ticks(%rip)\n movb $32,%al\n outb %al,$32\n"
+               USER_IRQ_BUDGET);
 }
 
 // Take ownership of all paths from CPL3 to CPL0. No firmware-provided
@@ -135,10 +153,25 @@ static void userDisableFastCalls(void) {
   asm volatile("cpuid" : "=a"(a),"=b"(b),"=c"(c),"=d"(d) : "a"(1));
   if (d & (1u << 11))
     asm volatile("wrmsr" :: "a"(0), "d"(0), "c"(0x174));
+  L cr4;
+  asm volatile("movq %%cr4,%0":"=r"(cr4));
+  // Keep the process ABI deterministic. No FSGSBASE, PCE or PKRU state
+  // is shared between applications. Time is available through APC1.
+  cr4=(cr4&~((1ULL<<16)|(1ULL<<8)|(1ULL<<22)))|(1ULL<<2);
+  asm volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0));
+  if (a>=7) {
+    asm volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(7),"c"(0));
+    if (b&(1u<<7)) cr4|=1u<<20; // SMEP
+    if (b&(1u<<20)) cr4|=1u<<21; // SMAP
+    if (c&(1u<<2)) cr4|=1u<<11; // UMIP
+  }
+  asm volatile("movq %0,%%cr4"::"r"(cr4):"memory");
 }
 
 // Called with IF clear, once on each CPU that can enter user mode.
-static void userCpuInit(UserCpu *cpu) {
+static int userCpuInit(UserCpu *cpu) {
+  if (!gateBuild(&cpu->map,(L)userEnter&~4095ULL,(L)gates,(L)cpu)) return 0;
+  cpu->entryKernel=(L)kernelRoot;
   userDisableFastCalls();
   cpu->anchor=cpu;
   cpu->tss.rsp[0]=(L)&cpu->anchor;
@@ -151,6 +184,7 @@ static void userCpuInit(UserCpu *cpu) {
   struct __attribute__((packed)) { unsigned short limit; L base; }
     table={sizeof cpu->segments-1,(L)cpu->segments};
   asm volatile("lgdt %0\n ltr %w1"::"m"(table),"r"(0x28):"memory");
+  return 1;
 }
 
 static void userInit(void) {
@@ -165,9 +199,15 @@ static void userInit(void) {
 
   L flags;
   asm volatile("pushfq\n popq %0\n cli" : "=r"(flags) :: "memory");
-  userCpuInit(&userBsp);
+  if (!userCpuInit(&userBsp)) {
+    dropPages(userImage);
+    userImage=0;
+    asm volatile("pushq %0\n popfq" :: "r"(flags) : "memory","cc");
+    return;
+  }
   setGate(0, userDivide, 0x8e00);
   setGate(1, userDebug, 0x8e00);
+  setGate(3, userBreakpoint, 0xee00);
   setGate(6, userInvalid, 0x8e00);
   setGate(7, userNoFPU, 0x8e00);
   setGate(11, userNoSegment, 0x8e00);
@@ -226,8 +266,8 @@ static inline int userReadRam(UserSpace *s,void *out,U n) {
 }
 static int userResume(UserSpace *s,NativeRegs *regs,U budget) {
   if (nativeActive || userSavedStack || !budget) return USER_DENIED;
-  // Include any new supervisor tables (e.g. BARs added since launch).
-  memcpy(s->root,kernelRoot,256*sizeof(L));
+  // Map only this CPU's transition aperture, even after AP migration.
+  memcpy(s->root,userBsp.map.root,256*sizeof(L));
   userBudget=budget;
   nativeActive=regs;
   int trap;
@@ -353,7 +393,7 @@ static int userInterpreterTest(UserSpace *s) {
 
 static int userSelfTest(void) {
   static const struct { U command, trap, bits; } tests[] = {
-    {1,14,5}, {2,14,7}, {3,14,7}, {4,14,6}, {5,14,21},
+    {1,14,4}, {2,14,7}, {3,14,7}, {4,14,6}, {5,14,21},
     {6,13,0}, {7,6,0}, {8,7,0}, {9,256,0}
   };
   U freeBefore = frameFree;
@@ -383,6 +423,10 @@ static int userSelfTest(void) {
     userTestTrap = userSlice(a, d, sizeof d);
     if (userTestTrap != tests[i].trap || userFaultBits != tests[i].bits) goto done;
   }
+  userTestError = 19;
+  L gateRead[2]={1,(L)gates};
+  userTestTrap=userSlice(a,gateRead,sizeof gateRead);
+  if (userTestTrap!=14 || userFaultBits!=5 || userFaultAddress!=(L)gates) goto done;
   userTestError = 16;
   userDestroy(a);
   a = userCreate(text, 1);

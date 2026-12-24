@@ -75,24 +75,32 @@ def verify_signature(data,pin):
             raise ValueError('Invalid signature')
 
 
-def verify(data,pin):
+def verify_envelope(data,pin,validator):
     if signed_size(data)!=len(data):
         raise ValueError('Unexpected trailing data')
-    name=package_id(data[:struct.unpack_from('<I',data,4)[0]])
+    name=validator(data[:struct.unpack_from('<I',data,4)[0]])
     verify_signature(data,pin)
     return name,HEADER.unpack_from(data,len(data)-FOOTER)[2]
 
 
-def sign(package,key,revision):
-    package_id(package)
+def verify(data,pin):
+    return verify_envelope(data,pin,package_id)
+
+
+def sign_envelope(package,key,revision,validator):
+    validator(package)
     if not 1<=revision<=2147483647:
         raise ValueError('Revision must be in 1..2147483647')
     n=public_key(key)
     data=(package+bytes((-len(package))%4)+HEADER.pack(b'APS1',1,revision,len(package))+n)
     signature=subprocess.check_output(['openssl','dgst','-sha256','-sign',str(key)],input=data)
     result=data+signature
-    verify(result,fingerprint(n))
+    verify_envelope(result,fingerprint(n),validator)
     return result
+
+
+def sign(package,key,revision):
+    return sign_envelope(package,key,revision,package_id)
 
 
 def main():

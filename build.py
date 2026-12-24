@@ -50,7 +50,7 @@ for path in [Path('kernel.c'),*sorted(Path().glob('*.h'))]:
  inputs.update(path.name.encode()+b'\0')
  inputs.update(sha256(path.read_bytes()).digest())
 flags.append('-DAPERTUM_INPUTS='+inputs.hexdigest())
-programs=['web','journal','monitor','calc']
+programs=['web','journal','monitor','calc','finder','search']
 subprocess.run([sys.executable,'build_native.py',*programs],check=True)
 flags.append('-DNATIVE_HASH='+sha256(b''.join(Path(p+'.apn').read_bytes() for p in programs)).hexdigest())
 if live:
@@ -61,6 +61,8 @@ if live:
 run('cc',*flags,'-target','x86_64-windows-gnu','-Icompat','-I.tls/bearssl-0.6/inc','-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-O2','-c','kernel.c','-o','k.obj')
 run('lld-link','/timestamp:0','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:BOOTX64.EFI','k.obj','.tls/bearssl.lib',*(['payload.obj'] if live else []))
 app=Path('BOOTX64.EFI').read_bytes()
+from gate_check import check_gate
+check_gate(app)
 # FAT16, 2 FATs, 32 root sectors
 b=bytearray(8192*512)
 def put(o,fmt,*args): struct.pack_into('<'+fmt,b,o,*args)
@@ -95,9 +97,9 @@ if live:
  else:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
-             'README.TXT': b'ApertumOS Native 13 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
+             'README.TXT': b'ApertumOS Native 14 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
              'LICENSE.TXT': Path('LICENSE').read_bytes(),
              'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
              'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
              'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
-  Path('ApertumOS-Native13-USB.img').write_bytes(make_image(entries))
+  Path('ApertumOS-Native14-USB.img').write_bytes(make_image(entries))

@@ -75,6 +75,9 @@ static int apChange(ApThread *t,U from,U to) {
   return __atomic_compare_exchange_n(&t->state,&from,to,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }
 __attribute__((noreturn)) static void apRun(ApThread *t) {
+  // Leave the temporary SIPI GDT and invalidate this CPU's execution alias
+  // before the boot CPU is allowed to prepare the next handoff.
+  asm volatile("lgdt %0\n invlpg (%1)"::"m"(gdtr),"r"(apLow):"memory");
   struct __attribute__((packed)) { unsigned short limit; L base; }
     idt={sizeof gates-1,(L)gates};
   asm volatile("lidt %0"::"m"(idt):"memory");
@@ -186,6 +189,13 @@ static int apDelay(U n) {
   }
   return 0;
 }
+static int apHandoffMode(int execute) {
+  L *p=pageEntry(apLow,0);
+  if (!p || !(*p&1) || (*p&0x000ffffffffff000ULL)!=apLow) return 0;
+  *p=apLow|1|(execute?0:PTE_WRITE|nxBit);
+  asm volatile("invlpg (%0)"::"r"(apLow):"memory");
+  return 1;
+}
 static int apLaunch(U id) {
   U slot=smpOnline;
   ApThread *t=apThreads+slot;
@@ -200,6 +210,7 @@ static int apLaunch(U id) {
   info->stack=base+(AP_STACK+1)*PAGE_BYTES;
   info->context=(L)t;
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  if (!apHandoffMode(1)) return 0;
   // Never reuse this page or stack after a timeout. A tardy AP must not
   // observe the next CPU's handoff record.
   if (!apSend(id,0xc500) || !apDelay(2) || !apSend(id,0x8500)) return 0;
@@ -209,7 +220,7 @@ static int apLaunch(U id) {
   L start=ticks;
   for (U j=0;j<3000000 && ticks-start<50 && apState(t)==AP_OFFLINE;j++)
     asm volatile("pause");
-  if (apState(t)!=AP_READY) return 0;
+  if (apState(t)!=AP_READY || !apHandoffMode(0)) return 0;
   smpOnline++;
   return 1;
 }
@@ -249,6 +260,7 @@ static void smpStart(void) {
     if (id==self || (!apExtended && id>254)) continue;
     if (!apLaunch(id)) { smpFailed++; break; }
   }
+  if (!smpFailed) memset((void *)apLow,0,PAGE_BYTES);
 }
 
 // A band can finish in any order. Shared inputs are read-only and the

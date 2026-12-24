@@ -107,12 +107,55 @@ static void testTasks(void) {
     CHECK(nativeResume(&a,10)==NATIVE_CALL);
     trap=nativeResume(&a,10);
     if (error==4) {
-      CHECK(trap==NATIVE_CALL && nativeResume(&a,10)==USER_DENIED);
+      CHECK(trap==USER_DENIED && a.calls==2);
     } else CHECK(trap==(error==1?6:14));
     CHECK(!nativeActive && !userSavedStack);
     nativeDrop(&a);
   }
   CHECK(frameFree==before && memoryCheck());
+}
+
+
+#include "search_worker.h"
+
+static void testSearchWorker(void) {
+  U before=frameFree;
+  SearchWorker w={0};
+  CHECK(searchStart(&w,0x10000000) && w.pid==0x10000000 && w.task.calls==1);
+  CHECK(!searchStart(&w,123));
+  memset(webSource,'a',APD_INPUT);
+  webSource[APD_INPUT-1]='b';
+  ApdQuery sent={.method=APD_SCAN,.pid=103,.uid=1,.bytes=APD_INPUT,
+                 .termBytes=6,.term="aaaaab"};
+  CHECK(searchTransaction(&w,&sent,webSource) && sent.result==APD_TEXT &&
+        sent.offset==APD_INPUT-6);
+  for (U j=0;j<APD_INPUT;j++) CHECK(!w.task.space->package[j]);
+  for (U j=0;j<PAGE_BYTES;j++) CHECK(!w.task.space->data[j]);
+  ApdQuery copy=sent;
+  copy.method|=APD_REPLY;
+  CHECK(searchResponse(&copy,&sent));
+  copy.offset++;
+  CHECK(!searchResponse(&copy,&sent));
+  copy.offset--;
+  copy.uid=0;
+  CHECK(!searchResponse(&copy,&sent));
+  copy.uid=1;
+  copy.request++;
+  CHECK(!searchResponse(&copy,&sent));
+  for (U j=0;j<512;j++) {
+    ApdQuery q={.method=APD_SCAN,.pid=102,.uid=2,.name="File.txt",.nameBytes=8,
+                .term="file",.termBytes=4};
+    CHECK(searchTransaction(&w,&q,0) && q.result==APD_NAME && !q.offset);
+  }
+  CHECK(w.task.calls==514 && w.request==514);
+  ApdQuery invalid={.method=~0u};
+  CHECK(!searchTransaction(&w,&invalid,0));
+  searchStop(&w);
+  CHECK(before==frameFree && !w.pid && !w.task.space);
+  CHECK(searchStart(&w,0x10000001) && w.request==1 && w.task.calls==1);
+  searchStop(&w);
+  CHECK(before==frameFree && memoryCheck());
+  report("PASS isolated search daemon, 514 exchanges, reset, invalid response and restart\n");
 }
 
 static void kernel(void) {
@@ -128,6 +171,7 @@ static void kernel(void) {
   CHECK(userSelfTest());
   testTasks();
   testWeb();
+  testSearchWorker();
   CHECK(userSelfTest());
   report("PASS Native CPL3, preemption, resume, syscalls, fault isolation, teardown, web worker");
   finish(0);

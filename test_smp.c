@@ -15,6 +15,17 @@ void *memcpy(void *p, const void *q, L n) {
   while (n--) *b++ = *a++;
   return p;
 }
+void *memmove(void *p, const void *q, L n) {
+  B *a = p;
+  const B *b = q;
+  if ((L)a < (L)b)
+    return memcpy(p, q, n);
+  while (n) {
+    n--;
+    a[n] = b[n];
+  }
+  return p;
+}
 static inline void out(U port, B v) {
   asm volatile("outb %0,%w1" ::"a"(v), "Nd"(port));
 }
@@ -29,7 +40,10 @@ typedef L (*Fn)(void *, ...);
 #include "smp_boot.h"
 #include "smp.h"
 #include "user_mode.h"
+#define APERTUM_PARALLEL
 #include "user_parallel.h"
+#include "native_space.h"
+NATIVE_EMBED(probe);
 
 static void report(const char *s) {
   while (*s) out(0xe9, *s++);
@@ -73,9 +87,74 @@ static void run(void *arg) {
   w->seen=compute(w->next);
 }
 
+#include "test_gate_efi.h"
+static void nativeParallelCheck(void) {
+  static NativeTask tasks[NATIVE_BATCH];
+  int traps[NATIVE_BATCH]={0};
+  U all=(1u<<NATIVE_BATCH)-1u,start=frameFree;
+  U initial=nativeApSlices;
+  for (U i=0;i<NATIVE_BATCH;i++) {
+    CHECK(nativeStart(tasks+i,NATIVE_IMAGE(probe)));
+    *(U *)tasks[i].space->package=i;
+    CHECK(!userBacking(tasks[i].space,UV_RAM));
+  }
+  nativeRunGroup(tasks,all,traps,10);
+  CHECK(nativeApSlices==initial+userApCount);
+  for (U i=0;i<NATIVE_BATCH;i++) {
+    U *q=(U *)tasks[i].space->data;
+    CHECK(traps[i]==NATIVE_CALL && q[0]=='a'+(i&7));
+    q[1]=1;
+    q[2]=i+100;
+  }
+  nativeRunGroup(tasks,all,traps,1);
+  CHECK(nativeApSwitches==userApCount);
+  for (U i=0;i<NATIVE_BATCH;i++) {
+    U *q=(U *)tasks[i].space->data;
+    CHECK(traps[i]==NATIVE_QUANTUM && tasks[i].preemptions==1);
+    q[1]=0;
+    q[3]=i<4?i+1:0;
+  }
+  // Alternate a sparse mask and local-only resumption. Jobs change CPU
+  // with registers and the private user stack still live.
+  nativeRunGroup(tasks,all&~1u,traps,10);
+  CHECK(traps[0]==NATIVE_QUANTUM);
+  nativeRunGroup(tasks,1,traps,10);
+  for (U i=0;i<NATIVE_BATCH;i++) {
+    CHECK(traps[i]==NATIVE_CALL && tasks[i].calls==2);
+    CHECK(*(U *)tasks[i].space->data==2*i+100);
+    CHECK(*(U *)userBacking(tasks[i].space,UV_RAM)==2*i+100);
+    for (U j=0;j<i;j++)
+      CHECK(userBacking(tasks[i].space,UV_RAM)!=userBacking(tasks[j].space,UV_RAM));
+  }
+  nativeRunGroup(tasks,all,traps,10);
+  CHECK(traps[0]==6 && traps[1]==14 && traps[2]==14 && traps[3]==USER_DENIED);
+  for (U i=4;i<NATIVE_BATCH;i++) CHECK(!traps[i]);
+  for (U i=0;i<NATIVE_BATCH;i++) nativeDrop(tasks+i);
+  CHECK(!demandLive && start==frameFree && !userSavedStack && !nativeActive);
+  for (U i=1;i<smpOnline;i++) {
+    UserCpu *c=userWorkers+i-1;
+    CHECK(!c->savedStack && !c->active && c->anchor==c);
+  }
+  CHECK(memoryCheck());
+  report("PASS native simultaneous rounds, timer preemptions, migration and clean fault teardown, tasks ");
+  number(NATIVE_BATCH); report(" AP calls "); number(nativeApSlices-initial); report("\n");
+}
+
 static void parallel(void) {
   userParallelInit();
   CHECK(userApCount==smpOnline-1);
+  checkGate(&userBsp);
+  for (U j=0;j<userApCount;j++) {
+    UserCpu *c=userWorkers+j;
+    checkGate(c);
+    CHECK(!testWalk(c->map.root,(L)&userBsp));
+    CHECK(!testWalk(userBsp.map.root,(L)c));
+    CHECK(!testWalk(c->map.root,apThreads[j+1].stack+4096));
+    if (apMmio) CHECK(!testWalk(c->map.root,(L)apMmio));
+    for (U k=0;k<userApCount;k++) if (k!=j)
+      CHECK(!testWalk(c->map.root,(L)(userWorkers+k)));
+  }
+  report("PASS disjoint CPU entry stacks and protected supervisor gates\n");
   U start=frameFree;
   struct { Package package; Ins code[4]; } p = {
     .package={.size=sizeof p,.count=4},
@@ -135,6 +214,7 @@ static void parallel(void) {
   }
   CHECK(memoryCheck());
   report("PASS private CR3, AP TSS, guards, timer deadline, cleanup\n");
+  nativeParallelCheck();
 }
 
 static void kernel(void) {

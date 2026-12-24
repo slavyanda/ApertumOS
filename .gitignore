@@ -84,3 +84,4 @@ dkms.conf
 *.pem
 *.key
 *.p12
+/ApertumOS-Native14-USB.img

@@ -50,7 +50,7 @@ def compile_program(source, out):
             '-fno-jump-tables', '-mno-red-zone', '-mgeneral-regs-only',
             '-mno-sse', '-mno-sse2', '-mno-mmx', '-fno-vectorize',
             '-fno-slp-vectorize', '-fPIC', '-O2', '-g0', '-Wall', '-Wextra',
-            '-Werror', '-c', source, '-o', obj], check=True)
+            '-Werror', '-I', ROOT/'native', '-c', source, '-o', obj], check=True)
         subprocess.run(zig+['ld.lld', '--no-undefined', '-static',
             '-T', ROOT/'native/layout.ld', '-o', elf, obj], check=True)
         out.write_bytes(image(elf.read_bytes()))

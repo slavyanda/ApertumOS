@@ -54,7 +54,7 @@ def check(folder):
     info=saved[at:at+n]
     fat_check(saved,{b'SAVED   TXT':marker,b'APINFO  TXT':info})
     text=info.decode('ascii')
-    for item in ('ApertumOS Native 13 hardware report v1 / Live RAM','online=2','ring3=1',
+    for item in ('ApertumOS Native 14 hardware report v1 / Live RAM','online=2','ring3=1',
                  'keyboard','pointer','storage','Audio Intel HD Audio','Network unavailable',
                  'PCI buses=1','Disks AHCI=1'):
         assert item in text,(item,text)

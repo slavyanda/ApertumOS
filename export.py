@@ -139,26 +139,31 @@ def snapshot(raw, which, *, locations=False):
         if kind == 4:
             # Preserve the signatures. A combined AFS node contains the
             # active APS1 record followed by at most one alternate record.
-            if name.endswith('/@publisher') and n==40:
+            if name.endswith(('/@publisher','/@native')) and n==40:
                 name+='.pin'
-            elif n>=264 and struct.unpack_from('<I',raw,offset+4)[0]==n:
+            elif n>=264 and raw[offset:offset+4]==b'APK1' and struct.unpack_from('<I',raw,offset+4)[0]==n:
                 name+='.ospkg'
             elif n<=2*APS_MAX:
                 data=raw[offset:offset+n]
                 try:
                     active=signed_size(data)
-                    if active<n and signed_size(data[active:])!=n-active:
-                        raise ValueError('Bad alternate APS1 size')
+                    if data[:4] not in (b'APK1',b'APX1'):
+                        raise ValueError('Unknown package format')
+                    suffix='.apx' if data[:4]==b'APX1' else '.aps'
+                    if active<n and (signed_size(data[active:])!=n-active or
+                                     data[:4]!=data[active:active+4] or
+                                     data[32:56]!=data[active+32:active+56]):
+                        raise ValueError('Bad alternate APS1 record')
                 except ValueError:
                     name+='.invalid'
                 else:
                     if active<n:
-                        alternate=name+'.alternate.aps'
+                        alternate=name+'.alternate'+suffix
                         if alternate in result:
                             raise ValueError('Name collision for '+alternate)
                         result[alternate]=(offset+active,n-active) if locations else data[active:]
                     n=active
-                    name+='.aps'
+                    name+=suffix
             else:
                 name+='.invalid'
         if name in result:

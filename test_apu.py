@@ -28,7 +28,7 @@ def fixtures(folder,source):
 def archives(folder,source):
     image=source.read_bytes()
     path=folder/'test.zip'
-    locator='AP13INFO/APU1.TXT'
+    locator='AP14INFO/APU1.TXT'
     live='EFI/BOOT/BOOTX64.EFI'
     n=len(image)
     def bundle(header,efi=b'MZ-test'+image):

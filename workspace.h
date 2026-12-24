@@ -123,6 +123,14 @@ static void runItem(void) {
     if (!nativeLaunch(eq(name,"journal") ? NATIVE_JOURNAL : NATIVE_MONITOR,-1)) runError=1;
     return;
   }
+  if (eq(name,"find") || starts((B *)name,"find ")) {
+    if (!findDocuments(name[4]?runText+5:runText+4)) runError=1;
+    return;
+  }
+  if (eq(name,"switch") || eq(name,"switchuser")) {
+    if (!sessionSuspend()) runError=1;
+    return;
+  }
   if (eq(name,"users") || eq(name,"netplwiz")) { accountsOpen(); return; }
   if (eq(name,"services.msc") || eq(name,"svc")) { serviceCommand("svc"); return; }
 #endif
@@ -315,6 +323,7 @@ static int workspaceKey(int k,char c) {
 #ifdef APERTUM_VM
   if (popup==ACCOUNT_PANEL) { accountsKey(k,keyCharacter(k,0)); return 1; }
   if (popup==SERVICE_PANEL) return 1;
+  if (super && k==33) { if (!findDocuments("")) notify("Не удалось открыть поиск"); return 1; }
   if (super && k==38) { lock=passlen ? 3 : 1; return 1; }
 #endif
   if (super) {

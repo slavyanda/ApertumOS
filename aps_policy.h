@@ -5,17 +5,21 @@
 // mode. A revoked or malformed record grants no execution privileges.
 enum { APS_OPEN, APS_PINNED, APS_REVOKED, APS_INVALID };
 typedef struct { U tag,mode; B pin[32]; } ApsPolicy;
-static ApsPolicy apsPolicy;
-static char *apsName="@publisher";
-static void apsMount(void) {
-  apsPolicy=(ApsPolicy){0};
-  int j=idByName(APPS,apsName);
-  if (j<0) return;
+static ApsPolicy apsPolicy,apxPolicy;
+static char *apsName="@publisher",*apxName="@native";
+static ApsPolicy apsLoadPolicy(char *name,U tag) {
+  int j=idByName(APPS,name);
   ApsPolicy p={0};
+  if (j<0) return p;
   if (nodes[j].type==APP && nodes[j].size==sizeof p &&
       (!profiled() || !ownerOf(&fs.profiles,j))) memcpy(&p,files[j],sizeof p);
-  if (p.tag==0x31504b41 && (p.mode==APS_PINNED || p.mode==APS_REVOKED)) apsPolicy=p;
-  else apsPolicy.mode=APS_INVALID;
+  if (p.tag!=tag || (p.mode!=APS_PINNED && p.mode!=APS_REVOKED))
+    p=(ApsPolicy){.mode=APS_INVALID};
+  return p;
+}
+static void apsMount(void) {
+  apsPolicy=apsLoadPolicy(apsName,0x31504b41);
+  apxPolicy=apsLoadPolicy(apxName,0x31584b41);
 }
 static int apsFile(int j,ApsRecord *current,ApsRecord *other) {
   *other=(ApsRecord){0};
@@ -28,9 +32,14 @@ static int apsFile(int j,ApsRecord *current,ApsRecord *other) {
   return nodes[j].type==APP && current->revision &&
          apsRead(current->bytes+current->length,extra,other) && other->length==extra &&
          other->revision && other->revision!=current->revision &&
+         apxRecord(current->bytes)==apxRecord(other->bytes) &&
+         (!apxRecord(current->bytes) ||
+          ((Package *)current->bytes)->rights==((Package *)other->bytes)->rights) &&
          eq(id,((Package *)other->bytes)->id);
 }
 static int apsAllowed(ApsRecord r) {
+  if (apxRecord(r.bytes))
+    return r.revision && apxPolicy.mode==APS_PINNED && apsSignature(r,apxPolicy.pin);
   if (!r.revision) return apsPolicy.mode==APS_OPEN;
   return apsPolicy.mode==APS_PINNED && apsSignature(r,apsPolicy.pin);
 }
@@ -65,21 +74,25 @@ static int apsCommit(char *id,const B *data,U size) {
   memset(old,0,sizeof old);
   return ok;
 }
-static int apsSetPolicy(int source,char *hex,int revoke) {
+static int apsSetPublisher(int source,char *hex,int revoke,int native) {
+  ApsPolicy *policy=native?&apxPolicy:&apsPolicy;
   B pin[32];
-  if (currentUid || !apsHex(hex,pin) || apsPolicy.mode==APS_INVALID) return 0;
+  if (currentUid || !apsHex(hex,pin) || policy->mode==APS_INVALID) return 0;
   if (revoke) {
-    if (apsPolicy.mode!=APS_PINNED || __timingsafe_bcmp(pin,apsPolicy.pin,32)) return 0;
+    if (policy->mode!=APS_PINNED || __timingsafe_bcmp(pin,policy->pin,32)) return 0;
   } else {
     ApsRecord r,other;
-    if (apsPolicy.mode==APS_PINNED || !apsFile(source,&r,&other) ||
-        nodes[source].type!=PKG || !apsSignature(r,pin)) return 0;
+    if (policy->mode==APS_PINNED || !apsFile(source,&r,&other) ||
+        nodes[source].type!=PKG || apxRecord(r.bytes)!=native || !apsSignature(r,pin)) return 0;
   }
-  ApsPolicy p={.tag=0x31504b41,.mode=revoke?APS_REVOKED:APS_PINNED};
+  ApsPolicy p={.tag=native?0x31584b41:0x31504b41,.mode=revoke?APS_REVOKED:APS_PINNED};
   memcpy(p.pin,pin,32);
-  if (!apsCommit(apsName,(B *)&p,sizeof p)) return 0;
-  apsPolicy=p;
+  if (!apsCommit(native?apxName:apsName,(B *)&p,sizeof p)) return 0;
+  *policy=p;
   return 1;
+}
+static int apsSetPolicy(int source,char *hex,int revoke) {
+  return apsSetPublisher(source,hex,revoke,0);
 }
 static int apsWrite(ApsRecord active,ApsRecord alternate) {
   static B combined[2*APS_MAX];
@@ -95,7 +108,12 @@ static int apsInstall(int source) {
   if (!apsFile(source,&next,&other) || nodes[source].type!=PKG || !apsAllowed(next)) return 0;
   int j=idByName(APPS,((Package *)next.bytes)->id);
   if (j>=0) {
-    if (!apsFile(j,&old,&other) || nodes[j].type!=APP) return 0;
+    if (!apsFile(j,&old,&other) || nodes[j].type!=APP ||
+        apxRecord(old.bytes)!=apxRecord(next.bytes)) return 0;
+    // Upgrades may not silently add an IPC grant. Remove and explicitly
+    // install a new package if its requested rights change.
+    if (apxRecord(next.bytes) &&
+        ((Package *)old.bytes)->rights!=((Package *)next.bytes)->rights) return 0;
     if (old.revision) {
       // A rollback does not reduce the highest accepted revision.
       if (next.revision<=old.revision || next.revision<=other.revision ||
@@ -132,6 +150,14 @@ static void apsStatus(void) {
     apsPrintKey(apsPolicy.pin);
   }
 }
+static void apxStatus(void) {
+  if (!apxPolicy.mode) logline("APX1 blocked / no native publisher");
+  else if (apxPolicy.mode==APS_INVALID) logline("Invalid native policy / APX1 blocked");
+  else {
+    logline(apxPolicy.mode==APS_PINNED?"Native publisher SHA-256":"Revoked / APX1 blocked");
+    apsPrintKey(apxPolicy.pin);
+  }
+}
 static void apsVerify(int i) {
   ApsRecord r,other;
   if (!apsFile(i,&r,&other)) { logline("Invalid package");return; }
@@ -148,5 +174,5 @@ static void apsVerify(int i) {
   logCount("Alternate       ",other.revision);
   if (!apsAllowed(r)) logline("Signature OK / untrusted publisher");
   else if (other.length && !apsAllowed(other)) logline("Invalid alternate signature");
-  else logline("APS1 signature and publisher OK");
+  else logline(apxRecord(r.bytes)?"APX1 signature and publisher OK":"APS1 signature and publisher OK");
 }

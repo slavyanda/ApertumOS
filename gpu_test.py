@@ -37,7 +37,7 @@ def test(folder,graphics):
         q.keys('esc')
         line(q,'disks')
         output(q,'VirtIO Block',6)
-        output(q,'APERTUM-VB13',5)
+        output(q,'APERTUM-VB14',5)
         output(q,'Active AFS3',3)
         capture(q,graphics+'-disk')
         line(q,'write graphics alive')

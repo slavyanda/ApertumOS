@@ -17,12 +17,12 @@ ROOT=Path(__file__).resolve().parent
 BEAR=Path('.tls/bearssl-0.6')
 SAN=['clang','-O2','-std=gnu17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined']
 C_TESTS="""a1_schedule a1_user afs4 afs_crc art browser decimal desktop desktop_selection
-fat file_selection hda madt native_calls pages pci_bus present ps2 ramdisk scroll
-services shell storage style video virtio virtio_gpu virtio_net virtqueue webtext windows xhci""".split()
+fat file_selection hda kernel_image madt native_calls pages pci_bus present ps2 ramdisk scroll
+search services shell storage style user_gate video virtio virtio_gpu virtio_net virtqueue webtext windows xhci""".split()
 GUESTS={
     'core': ['smp','user_mode','user_mode --bench','native','cpu','snapshot','multitask',
              'ipc','ipc --cores 4','native_ipc','native_apps','calc'],
-    'accounts':['account afs3','account afs4','account live','svc','aps'],
+    'accounts':['account afs3','account afs4','account live','svc','aps','apx','switch','search'],
     'network':['svc_net '+model for model in
                ['e1000','e1000-82544gc','e1000-82545em','e1000e','virtio']],
     'devices':['bridge','gpu all','audio all','hub all','report'],
@@ -47,7 +47,7 @@ def host_tasks(work):
     yield ['cc','-fno-builtin','-Icompat','test_bsd.c','-o',work/'bsd']
     yield [work/'bsd']
     yield ['make','-s','-C',BEAR,'lib']
-    for name in ['aps','apu']:
+    for name in ['aps','apx','apu']:
         exe=work/('test-'+name)
         yield [*SAN,'-DAPERTUM_'+name.upper()+'_TEST','-I',BEAR/'inc','test_afs4.c',
                BEAR/'build/libbearssl.a','-o',exe]

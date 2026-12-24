@@ -1,8 +1,10 @@
 // Kernel end of APC1. The application cannot choose its identity, rights,
 // inode or destination window. User memory is quiescent during dispatch.
 #include "native/api.h"
-enum { NATIVE_EVENTS=64 };
+enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC };
+typedef struct SearchJob SearchJob;
 typedef struct {
+  SearchJob *search;
   U kind, uid, caps, handle, serial, nextHandle;
   int inode, pending, missing;
   U queue[NATIVE_EVENTS], head, count;
@@ -15,6 +17,9 @@ _Static_assert(CAP==AP_FILE_LIMIT && APP_END-BUILTIN<=AP_PROCESSES,"APC1 bounds"
 
 static U nativeRights(U kind) {
   U common=AP_RIGHT_OUTPUT|AP_RIGHT_KEYS|AP_RIGHT_INFO;
+  if (kind==NATIVE_FINDER) return common|AP_RIGHT_FIND;
+  if (kind==NATIVE_APX) return common;
+  if (kind==NATIVE_APX_IPC) return common|AP_RIGHT_IPC;
   if (kind==NATIVE_MONITOR) return common|AP_RIGHT_TOP|AP_RIGHT_IPC;
   if (kind==NATIVE_VIEWER) return common|AP_RIGHT_READ;
   if (kind==NATIVE_JOURNAL) return common|AP_RIGHT_READ|AP_RIGHT_APPEND;
@@ -22,6 +27,7 @@ static U nativeRights(U kind) {
 }
 static U nativePermission(U op) {
   switch (op) {
+    case AP_FIND: case AP_RESULTS: case AP_OPEN_RESULT: return AP_RIGHT_FIND;
     case AP_PRESENT: return AP_RIGHT_OUTPUT;
     case AP_WAIT: return AP_RIGHT_KEYS;
     case AP_DESCRIBE: case AP_YIELD: return AP_RIGHT_INFO;
@@ -174,6 +180,7 @@ static void nativeSnapshot(ApSnapshot *list) {
 
 // The process ID comes from the live slot. File operations check both the
 // session and descriptor on every call, including after a rename or purge.
+static U searchRequest(NativePort *,Process *,ApCall *);
 static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   if (currentUid<0 || (U)currentUid!=p->uid || p->caps!=nativeRights(p->kind))
     return AP_DENIED;
@@ -182,6 +189,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   U right=nativePermission(q->op);
   if (!right) return AP_BAD;
   if (!(p->caps&right)) return AP_DENIED;
+  if (right==AP_RIGHT_FIND) return searchRequest(p,process,q);
   U a=q->arg[0],b=q->arg[1],n=q->bytes;
   if (q->op!=AP_APPEND && q->op!=AP_PRESENT && n) return AP_BAD;
   if (q->op==AP_READ || q->op==AP_APPEND || q->op==AP_CLOSE) {
