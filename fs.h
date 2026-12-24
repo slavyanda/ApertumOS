@@ -21,20 +21,35 @@ typedef struct {
 #ifdef APERTUM_USER_MODE
 typedef struct { char name[16]; U salt[4]; B verifier[32]; } Account;
 typedef struct { U note; B theme,palette,background,options; } Home;
-typedef struct { U tag; Account user[4]; B owner[COUNT/4]; Home home[3]; } Profiles;
-_Static_assert(sizeof(Profiles)==476, "profile extension");
+typedef struct { U tag; Account user[4]; B owner[COUNT/4]; Home home[3]; } ProfileHeader;
+enum { PROFILE_COUNT=32, PROFILE_EXTRA=448, PROFILE_SECTORS=8 };
+typedef struct {
+  U tag;
+  Account user[PROFILE_COUNT];
+  B owner[COUNT];
+  Home home[PROFILE_COUNT-1];
+  B disabled[PROFILE_COUNT];
+  U quota[PROFILE_COUNT];
+  B reserved[868];
+} Profiles;
+_Static_assert(sizeof(ProfileHeader)==476 && sizeof(Profiles)==PROFILE_SECTORS*512 &&
+               PROFILE_EXTRA+PROFILE_SECTORS<=512, "AID2 profile directory");
 #endif
 typedef struct {
   U magic, gen, current, theme, speed, ru, batch, crc;
   B palette, background, solid, still;
 #ifdef APERTUM_USER_MODE
-  Profiles profiles;
+  ProfileHeader identities;
 #else
   B pad[476];
 #endif
   Node node[COUNT];
+#ifdef APERTUM_USER_MODE
+  Profiles profiles; // RAM view. Only AID2 stores it in the extension area.
+#endif
 } Index;
-_Static_assert(sizeof(Index) == 421 * 512, "index");
+enum { INDEX_SECTORS=421 };
+_Static_assert(__builtin_offsetof(Index,node)+sizeof(Node)*COUNT==INDEX_SECTORS*512,"index");
 _Static_assert(STORE + COUNT * 512 < SECTORS - 34, "data bounds");
 static Index fs, lastFs, testFs;
 #define nodes fs.node
@@ -202,13 +217,19 @@ static int extent(int i, int bank) { return STORE + (i * 2 + bank) * 256; }
 static U indexCrc(Index *s) {
   U old = s->crc;
   s->crc = 0;
-  U c = checksum(s, sizeof *s);
+  U c = checksum(s, INDEX_SECTORS*512);
+#ifdef APERTUM_USER_MODE
+  if (s->identities.tag==PROFILE_WIDE) c=crcMore(c,&s->profiles,sizeof s->profiles);
+#endif
   s->crc = old;
   return c;
 }
 static int readIndex(int which) {
   if (!transfer(META + 512 * which, &testFs, 421, 0))
     return -1;
+#ifdef APERTUM_USER_MODE
+  if (!profileRead(&testFs,which)) return -1;
+#endif
   U maxType = BIN;
 #ifdef APERTUM_AFS4
   if (afs4) {
@@ -361,6 +382,13 @@ static int syncVolume() {
     }
   }
 #endif
+#ifdef APERTUM_USER_MODE
+  if (image->identities.tag==PROFILE_WIDE &&
+      !transfer(META+512*next+PROFILE_EXTRA,&image->profiles,PROFILE_SECTORS,1)) {
+    ioError=1;
+    return 0;
+  }
+#endif
   if (!transfer(META + 512 * next + 1, image->node, 420, 1) ||
       !transfer(META + 512 * next, image, 1, 1)) {
     ioError = 1;
@@ -375,6 +403,7 @@ static int syncVolume() {
 #ifdef APERTUM_USER_MODE
   if (image!=&fs) {
     fs.profiles=image->profiles;
+    fs.identities=image->identities;
     fs.gen=image->gen;
     fs.magic=image->magic;
     fs.crc=image->crc;

@@ -112,7 +112,10 @@ static int apuSave(ApuStore *s,ApuJournal next) {
   s->copy=1-s->copy;
   return 1;
 }
-static int apuPE(const B *p,U n) {
+// Keep the first 22 bytes readable by Native 13. Only an installed image
+// declaring AID2 in this signed section supports the 32-user directory.
+enum { APU_BASE_IMAGE=1, APU_AID2=2 };
+static int apuFeatures(const B *p,U n) {
   if (n<4096 || p[0]!='M' || p[1]!='Z') return 0;
   U at=apsGet(p+60);
   if (at<64 || at>n-264 || apsGet(p+at)!=0x4550 ||
@@ -126,7 +129,11 @@ static int apuPE(const B *p,U n) {
     U bytes=apsGet(q+16),offset=apsGet(q+20);
     if (offset>n || bytes>n-offset) return 0;
     if (!memcmp(q,".apu1\0\0\0",8) && bytes>=22 && !memcmp(p+offset,"APERTUM-APU1-INSTALLED",22))
-      found=1;
+    {
+      if (found) return 0;
+      found=APU_BASE_IMAGE;
+      if (bytes>=27 && !memcmp(p+offset+22,"\0AID2",5)) found|=APU_AID2;
+    }
   }
   return found;
 }
@@ -139,7 +146,7 @@ static int apuVerify(U bytes,const B *pin,ApuBank *result) {
   U revision=apsGet(p+8);
   if (apsGet(p)!=0x31555041 || apsGet(p+4)!=1 || apsGet(p+12)!=n ||
       !revision || revision>2147483647 || !publisherVerify(apuImage,bytes,pin) ||
-      !apuPE(apuImage,n)) return 0;
+      !(apuFeatures(apuImage,n)&APU_BASE_IMAGE)) return 0;
   *result=(ApuBank){.bytes=bytes,.revision=revision};
   br_sha256_context h;
   br_sha256_init(&h);

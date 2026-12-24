@@ -55,7 +55,7 @@ int main(void) {
   q.nameBytes=256;
   assert(!searchReply(&q,data));
   q.nameBytes=0;
-  q.uid=4;
+  q.uid=32;
   assert(!searchReply(&q,data));
   puts("PASS APD1 transaction checks, 12500 reference comparisons, UTF-8 and worst prefixes");
 }

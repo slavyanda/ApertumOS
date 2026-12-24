@@ -18,13 +18,39 @@ CHUNK = 1 << 20
 PROFILE_BIT = 0x80000000
 
 
-def profile_owners(index, entries, current):
-    if index[36:40] != b'APU1' or current not in entries:
+USER_LETTERS = '0123456789abcdefghijklmnopqrstuv'
+DIRECTORY_SECTOR = 448
+DIRECTORY_BYTES = 4096
+
+
+def profile_owners(index, entries, current, extra=None):
+    wide = extra is not None
+    if current not in entries:
         return None
+    if wide:
+        if (len(extra) != DIRECTORY_BYTES or extra[:4] != b'AID2' or any(index[40:512])
+                or any(extra[3228:])):
+            return None
+        record, base, home, count = extra, 4, 2820, 32
+        owners = list(extra[2052:2820])
+        disabled = extra[3068:3100]
+        quotas = struct.unpack_from('<32I', extra, 3100)
+        if disabled[0] or quotas[0] or any(uid >= count for uid in owners):
+            return None
+    else:
+        if index[36:40] != b'APU1':
+            return None
+        record, base, home, count = index, 40, 488, 4
+        owners = [(index[296+i//4] >> (2*(i%4))) & 3 for i in range(768)]
+        disabled = quotas = (0,) * count
     users = {}
-    for uid in range(4):
-        field = index[40+64*uid:56+64*uid]
+    for uid in range(count):
+        field = record[base+64*uid:base+16+64*uid]
+        if disabled[uid] > 1 or quotas[uid] > 766:
+            return None
         if not field[0]:
+            if disabled[uid] or quotas[uid]:
+                return None
             continue
         name, sep, _ = field.partition(b'\0')
         if not sep or not re.fullmatch(rb'[a-z][a-z0-9_-]{0,14}', name):
@@ -32,22 +58,22 @@ def profile_owners(index, entries, current):
         users[uid] = name.decode('ascii')
     if 0 not in users or len(set(users.values())) != len(users):
         return None
-    owners = [(index[296+i//4] >> (2*(i%4))) & 3 for i in range(768)]
     if owners[0] or owners[766] or owners[767] or owners[current]:
         return None
     for uid in users:
         if uid:
             note, theme, palette, background, options = struct.unpack_from(
-                '<I4B', index, 488+8*(uid-1))
+                '<I4B', record, home+8*(uid-1))
             if (note not in entries or owners[note] != uid or entries[note][1:3] != (768, 1)
-                    or entries[note][5] or max(theme, palette, background) > 2 or options > 15):
+                    or entries[note][5] or max(theme, palette, background) > 2 or options > 15
+                    or owners.count(uid) > (quotas[uid] or 128)):
                 return None
     for i, uid in enumerate(owners):
         if uid not in users or (uid and i not in entries):
             return None
         if i in entries and entries[i][1] < 766 and owners[entries[i][1]] != uid:
             return None
-    return [users[uid] for uid in owners]
+    return [users[uid] for uid in owners], owners
 
 
 AKV_HEADER=struct.Struct('<4s5I32s24s')
@@ -62,6 +88,25 @@ def state_record(data,name,owner):
             uid==owner and reserved==0 and zlib.crc32(data[AKV_HEADER.size:])==check and
             sep and not any(tail) and re.fullmatch(rb'[a-z][a-z0-9_-]*',identifier) and
             name.endswith('/@state-'+pin.hex()+'-'+identifier.decode('ascii')))
+
+
+ASR_HEADER=struct.Struct('<4s5I64s')
+
+
+def share_record(data,name,owner):
+    if not ASR_HEADER.size<=len(data)<131072:
+        return False
+    tag,sender,receiver,kind,n,check,field=ASR_HEADER.unpack_from(data)
+    label,sep,tail=field.partition(b'\0')
+    try:
+        text=label.decode('utf-8')
+    except UnicodeError:
+        return False
+    return (tag==b'ASR1' and sender==owner and receiver in range(len(USER_LETTERS)) and sender!=receiver and
+            (kind in (1,5) or (kind==3 and sender==0)) and n==len(data)-ASR_HEADER.size and
+            zlib.crc32(data[ASR_HEADER.size:])==check and sep and not any(tail) and
+            bool(text) and '/' not in text and not text.startswith('@') and
+            name.endswith('/@share-'+USER_LETTERS[receiver]+'-'+text))
 
 
 def snapshot(raw, which, *, locations=False):
@@ -79,7 +124,15 @@ def snapshot(raw, which, *, locations=False):
     magic, generation, current, theme, speed, ru, _, crc = struct.unpack_from('<8I', index)
     struct.pack_into('<I', index, 28, 0)
     profiled = layout is AFS3 and magic == (signature | PROFILE_BIT)
-    if (magic != signature and not profiled) or zlib.crc32(index) != crc:
+    extra = None
+    if profiled and index[36:40] == b'AID2':
+        offset = start + DIRECTORY_SECTOR*512
+        extra = raw[offset:offset+DIRECTORY_BYTES]
+        crc_head = zlib.crc32(index[:layout.index_size])
+        computed = zlib.crc32(index[layout.index_size:], zlib.crc32(extra, crc_head))
+    else:
+        computed = zlib.crc32(index)
+    if (magic != signature and not profiled) or computed != crc:
         return None
     if layout is AFS3 and not profiled and any(index[36:40]):
         return None
@@ -123,9 +176,11 @@ def snapshot(raw, which, *, locations=False):
                     i not in entries or entries[i][1:3] != (768, k)
                     for i, k in ((0, 1), (766, 2), (767, 2)))):
             return None
-    owners = profile_owners(index, entries, current) if profiled else None
-    if profiled and not owners:
-        return None
+    if profiled:
+        directory = profile_owners(index, entries, current, extra)
+        if not directory:
+            return None
+        owners, owner_ids = directory
     result = {}
     for i, (name, parent, kind, offset, n, flags, check) in entries.items():
         seen = set()
@@ -155,8 +210,11 @@ def snapshot(raw, which, *, locations=False):
             # active APS1 record followed by at most one alternate record.
             if name.endswith(('/@publisher','/@native')) and n==40:
                 name+='.pin'
+            elif re.search(r'/@share-[0-9a-v]-[^/]+$',name):
+                uid=owner_ids[i] if profiled else 0
+                name+='.asr' if share_record(raw[offset:offset+n],name,uid) else '.invalid'
             elif re.search(r'/@state-[0-9a-f]{64}-[a-z][a-z0-9_-]*$',name):
-                uid=(index[296+i//4] >> (2*(i%4))) & 3 if profiled else 0
+                uid=owner_ids[i] if profiled else 0
                 name+='.akv' if state_record(raw[offset:offset+n],name,uid) else '.invalid'
             elif n>=264 and raw[offset:offset+4]==b'APK1' and struct.unpack_from('<I',raw,offset+4)[0]==n:
                 name+='.ospkg'

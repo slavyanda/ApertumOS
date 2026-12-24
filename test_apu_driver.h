@@ -40,6 +40,15 @@ static int testApu(Drive *d) {
   ApuBank parsed;
   for (U j=0;j<APU_MIN;j++) assert(!apuVerify(j,key,&parsed));
   assert(!apuVerify(APU_LIMIT+1,key,&parsed) && apuVerify(n,key,&parsed));
+  U image=n-APU_TRAILER;
+  assert(apuFeatures(apuImage,image)==(APU_BASE_IMAGE|APU_AID2));
+  U off=0;
+  while (off+27<=image && memcmp(apuImage+off,"APERTUM-APU1-INSTALLED\0AID2",27)) ++off;
+  assert(off+27<=image);
+  apuImage[off+26]^=1;
+  assert(apuFeatures(apuImage,image)==APU_BASE_IMAGE && !apuVerify(n,key,&parsed));
+  apuImage[off+26]^=1;
+  assert(apuVerify(n,key,&parsed));
   for (U j=0;j<8;j++) {
     U offset=(U[]){0,63,512,n-528,n-520,n-512,n-256,n-1}[j];
     apuImage[offset]^=1;

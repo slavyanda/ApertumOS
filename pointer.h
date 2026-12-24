@@ -12,6 +12,16 @@ static void pointerAt(int x, int y, int buttons) {
 #ifdef APERTUM_INSTALLER
   if (ssdStage) { if (click) ssdClick(); return; }
 #endif
+#ifdef APERTUM_NATIVE
+  if (lock) {
+    drag=sizing=-1;
+    drawing=filePressed=edgePreview=0;
+    scrollCapture=(ScrollTarget){0};
+    popup=0;
+    if (click) accountClick();
+    return;
+  }
+#endif
   if (desktopPointer(click,right,b) || scrollMotion(b,right)) return;
   if (!lock && click && (menu || dialog || popup) && scrollPress(panelScroll())) return;
   if (filePressed) {

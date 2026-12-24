@@ -174,6 +174,61 @@ static void profilesTest(Drive *d) {
   assert(inserted==PROFILE_LIMIT-3 && create(ROOT,"full",DIR)<0 && syncVolume());
   assert(selectProfile(0) && create(ROOT,"space",DIR)>0);
   puts("PASS four profiles, private roots, quotas, 12 torn writes and cross-user metadata");
+  assert(syncVolume());
+  U base=generation;
+  for (U fault=1;fault<=4;fault++) {
+    writes=0; failWrite=fault;
+    fs.profiles.tag=PROFILE_WIDE;
+    assert(!syncVolume() && ioError && writes==fault);
+    failWrite=0;
+    restart(d);
+    assert(mounted && generation==base && fs.profiles.tag==PROFILE_TAG && selectProfile(0));
+  }
+  fs.profiles.tag=PROFILE_WIDE;
+  assert(syncVolume() && fs.identities.tag==PROFILE_WIDE && profileCapacity(&fs.profiles)==32);
+  for (int u=4;u<PROFILE_COUNT;u++) {
+    int i=1;
+    while (i<INBOX && (nodes[i].type || privateSlot(i))) ++i;
+    assert(i<INBOX);
+    fs.profiles.home[u-1]=(Home){.note=i};
+    sprintf(fs.profiles.user[u].name,"user_%02d",u);
+    assert(syncVolume());
+  }
+  assert(!selectProfile(32) && selectProfile(31));
+  assert(resolve("private")==-1);
+  change("owner 31");
+  fsCmd("write","memo","highuid","");
+  int memo=resolve("memo");
+  assert(memo>0 && syncVolume());
+  assert(selectProfile(4) && files[0][0]==0 && privateSlot(memo) && resolve("memo")==-1);
+  assert(selectProfile(0));
+  fs.profiles.quota[31]=2;
+  fs.profiles.disabled[31]=1;
+  assert(syncVolume());
+  restart(d);
+  assert(!selectProfile(31) && selectProfile(0));
+  testFs=lastFs;
+  testFs.profiles.quota[31]=1;
+  assert(!profileValid(&testFs));
+  testFs=lastFs;
+  testFs.profiles.disabled[0]=1;
+  assert(!profileValid(&testFs));
+  testFs=lastFs;
+  testFs.profiles.owner[memo]=255;
+  assert(!profileValid(&testFs));
+  testFs=lastFs;
+  testFs.profiles.reserved[0]=1;
+  assert(!profileValid(&testFs));
+  fs.profiles.disabled[31]=0;
+  assert(syncVolume() && selectProfile(31));
+  assert(!strcmp(files[0],"owner 31") && !strcmp(files[memo],"highuid"));
+  assert(!profileSpace() && create(ROOT,"excess",DIR)<0);
+  U latest=generation;
+  address(A4_BASE+A4_META+A4_STRIDE*slot+PROFILE_EXTRA+6,1)[30]^=1;
+  restart(d);
+  assert(recovered && generation==latest-1 && !selectProfile(31) && selectProfile(0));
+  assert(!strcmp(files[0],"admin note") && selectProfile(3) && files[0][0]=='3');
+  puts("PASS AID2, 32 profiles, access, limits, 4 interrupted migrations and CRC fallback");
 }
 #ifdef APERTUM_ASYNC
 static void complete(void) {

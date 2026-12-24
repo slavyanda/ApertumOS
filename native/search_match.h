@@ -50,7 +50,7 @@ static int searchReply(ApdQuery *q,const unsigned char *data) {
     if (q->uid || q->pid || q->bytes || q->nameBytes || q->termBytes) return 0;
   } else if (q->method==APD_SCAN) {
     SearchPattern pattern;
-    if (!q->pid || q->uid>=4 || q->bytes>APD_INPUT || q->nameBytes>=sizeof q->name ||
+    if (!q->pid || q->uid>=32 || q->bytes>APD_INPUT || q->nameBytes>=sizeof q->name ||
         !searchCompile(&pattern,q->term,q->termBytes)) return 0;
     ApWord at=searchOffset(&pattern,data,q->bytes);
     if (at!=~0u) {

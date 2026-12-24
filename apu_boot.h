@@ -1,7 +1,7 @@
 #include "apu_store.h"
 // Only the installed EFI has this marker, allowing the offline signer and
 // loader to distinguish it from Live media and the installer.
-__attribute__((section(".apu1"),used)) const char apuMarker[]="APERTUM-APU1-INSTALLED";
+__attribute__((section(".apu1"),used)) const char apuMarker[]="APERTUM-APU1-INSTALLED\0AID2";
 typedef struct {
   U revision;
   void *parent,*system,*device,*path,*reserved;

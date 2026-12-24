@@ -85,11 +85,77 @@ static int accountLogin(void) {
   return 1;
 }
 
-// Mirror credential changes through the normal alternate-slot commit. An
-// interrupted second write leaves the new, already verified generation live.
+static int profileTrial(void);
+// Directory and role changes are committed through the same two generation
+// path as a password change. A failed first write keeps the previous view.
+static int saveDirectory(void) {
+  if (!syncVolume()) {
+    fs.profiles=lastFs.profiles;
+    return 0;
+  }
+  mirrorProfile=1;
+  int ok=syncVolume();
+  mirrorProfile=0;
+  if (!ok) logline("Warning! Second credential copy failed. Check disk.");
+  return 1;
+}
+
+static int accountAdmin(char *s) {
+  if (!profiled()) return 0;
+  if (eq(s,"users capacity")) {
+    logCount("Profile capacity  ",profileCapacity(&fs.profiles));
+    logline(fs.profiles.tag==PROFILE_WIDE?"AID2 extended profiles":"Four-user format / users expand for details");
+    return 1;
+  }
+  if (eq(s,"users expand") || eq(s,"users expand confirm")) {
+    if (fs.profiles.tag==PROFILE_WIDE) { logline("Already using AID2");return 1; }
+    if (profileTrial()) { logline("Confirm the trial and reboot before migration");return 1; }
+    if (eq(s,"users expand")) {
+      logline("AID2 enables 32 profiles, access controls and quotas.");
+      logline("Back up first. Older kernels cannot open this volume.");
+      logline("One-way migration. Type users expand confirm to continue.");
+    } else if (!syncVolume()) logline("Storage error");
+    else {
+      fs.profiles.tag=PROFILE_WIDE;
+      logline(saveDirectory()?"AID2 enabled / 32 profiles":"Directory update failed");
+    }
+    return 1;
+  }
+  if (!starts((B *)s,"users disable ") && !starts((B *)s,"users enable ") &&
+      !starts((B *)s,"users quota ")) return 0;
+  char text[LINE];
+  copy(text,s+6);
+  char *t=text,*op=word(&t),*name=word(&t),*value=word(&t);
+  int quota=eq(op,"quota");
+  int uid=1;
+  while (uid<PROFILE_COUNT && !eq(name,fs.profiles.user[uid].name)) ++uid;
+  if (!*name || uid==PROFILE_COUNT || *t || (!quota && *value)) {
+    logline("Specify an existing standard user");
+    return 1;
+  }
+  if (!syncVolume()) { logline("Storage error");return 1; }
+  int n=0;
+  for (int j=1;j<INBOX;j++) if (ownerOf(&lastFs.profiles,j)==(U)uid) ++n;
+  if (quota && !*value) {
+    logCount("Used entries    ",n);
+    logCount("Maximum entries ",profileLimit(&fs.profiles,uid));
+    return 1;
+  }
+  if (fs.profiles.tag!=PROFILE_WIDE) { logline("AID2 required / users expand");return 1; }
+  if (quota) {
+    int limit=decimal(value);
+    if (limit<n || limit>INBOX || limit<=0) {
+      logline("Limit must cover current usage and fit the volume");
+      return 1;
+    }
+    fs.profiles.quota[uid]=limit;
+  } else fs.profiles.disabled[uid]=eq(op,"disable");
+  logline(saveDirectory()?"Directory updated":"Directory update failed");
+  return 1;
+}
+
 static int saveAccount(B *digest) {
   if (!syncVolume()) return 0;
-  Profiles old=fs.profiles;
   if (!profiled()) {
     memset(&fs.profiles,0,sizeof fs.profiles);
     fs.profiles.tag=PROFILE_TAG;
@@ -98,23 +164,13 @@ static int saveAccount(B *digest) {
   if (targetUid && !a->name[0]) {
     int i=1;
     while (i<INBOX && (nodes[i].type || privateSlot(i))) ++i;
-    if (i==INBOX) { fs.profiles=old; return 0; }
+    if (i==INBOX) return 0;
     fs.profiles.home[targetUid-1]=(Home){.note=i};
   }
   copy(a->name,targetName);
   memcpy(a->salt,enrollmentSalt,sizeof enrollmentSalt);
   memcpy(a->verifier,digest,32);
-  if (!syncVolume()) {
-    fs.profiles=old;
-    eraseSecret(&old,sizeof old);
-    return 0;
-  }
-  eraseSecret(&old,sizeof old);
-  mirrorProfile=1;
-  int ok=syncVolume();
-  mirrorProfile=0;
-  if (!ok) logline("Warning! Second credential copy failed. Check disk.");
-  return 1;
+  return saveDirectory();
 }
 
 static int accountCommand(char *s) {
@@ -137,6 +193,7 @@ static int accountCommand(char *s) {
       copy(row,i ? "User   " : "Admin  ");
       copy(row+length(row),a->name);
       if (i==currentUid) copy(row+length(row),"  *");
+      else if (fs.profiles.disabled[i]) copy(row+length(row),"  disabled");
       else if (sessionSaved(i)) copy(row+length(row),"  suspended");
       logline(row);
     }
@@ -151,6 +208,7 @@ static int accountCommand(char *s) {
     accountPrompt=AUTH_OLD;
   } else {
     if (!svcAdmin()) { logline("Administrator required"); return 1; }
+    if (!change && accountAdmin(s)) return 1;
     char *prefix=profiled() ? "users add " : "users init ";
     char *name=s+length(prefix);
     if (!starts((B *)s,prefix) || !validLogin(name)) {
@@ -158,12 +216,17 @@ static int accountCommand(char *s) {
       logline("Use 1-15 lowercase letters, digits, - or _");
       return 1;
     }
-    for (targetUid=0;targetUid<PROFILE_COUNT;targetUid++) {
+    int limit=profileCapacity(&fs.profiles);
+    for (targetUid=0;targetUid<limit;targetUid++) {
       char *used=fs.profiles.user[targetUid].name;
       if (!profiled() || !*used) break;
       if (eq(used,name)) { logline("Name taken"); return 1; }
     }
-    if (targetUid>=PROFILE_COUNT) { logline("Account limit reached"); return 1; }
+    if (targetUid>=limit) {
+      if (limit==4) logline("Use users expand for up to 32 profiles");
+      logline("Account limit reached");
+      return 1;
+    }
     copy(targetName,name);
     accountPrompt=AUTH_NEW;
   }
@@ -184,7 +247,7 @@ static int accountKey(int k,char c) {
     return 1;
   }
   if (mode==AUTH_LOGIN && (k==15 || k==72 || k==80)) {
-    do targetUid=(targetUid+(k==72 ? 3 : 1))%PROFILE_COUNT;
+    do targetUid=(targetUid+(k==72 ? PROFILE_COUNT-1 : 1))%PROFILE_COUNT;
     while (!fs.profiles.user[targetUid].name[0]);
     clearPrompt();
     return 1;
@@ -197,6 +260,11 @@ static int accountKey(int k,char c) {
     error="";
   }
   if (k!=28) return 1;
+  if (mode==AUTH_LOGIN && fs.profiles.disabled[targetUid]) {
+    clearPrompt();
+    error="Учётная запись отключена администратором";
+    return 1;
+  }
   if (runtimeClock<retryAt[targetUid]) {
     clearPrompt();
     error="Подождите перед повторной попыткой";
@@ -244,6 +312,59 @@ static int accountKey(int k,char c) {
   return 1;
 }
 
+// Authentication remains modal. A click may choose a public identity or
+// submit the current button, never dispatch into the obscured desktop.
+static void accountChoices(int click) {
+  int count=0;
+  for (int i=0;i<PROFILE_COUNT;i++) if (fs.profiles.user[i].name[0]) ++count;
+  if (count<2) return;
+  int first=(targetUid/4)*4, y=((int)H-370)/2+392;
+  int x=((int)W-min(count,4)*188+10)/2;
+  if (count>4) {
+    for (int j=0;j<2;j++) {
+      int pos=j?x+752:x-62;
+      if (click && hit(pos,y+22,52,34)) {
+        int base=(first+(j?4:PROFILE_COUNT-4))%PROFILE_COUNT;
+        while (!fs.profiles.user[base].name[0]) base=(base+(j?1:PROFILE_COUNT-1))%PROFILE_COUNT;
+        targetUid=base;
+        clearPrompt();
+        return;
+      }
+      if (!click) button(pos,y+22,52,j?">":"<",0);
+    }
+  }
+  for (int i=first;i<first+4;i++) {
+    char *name=fs.profiles.user[i].name;
+    if (!name[0]) continue;
+    if (click) {
+      if (hit(x,y,178,78)) {
+        if (targetUid!=i) clearPrompt();
+        targetUid=i;
+        return;
+      }
+    } else {
+      surface(x,y,178,78,i==targetUid?light:ink,1);
+      if (i==targetUid) box(x+15,y+70,148,3,mint);
+      txt(x+16,y+12,white,name);
+      uiText(x+16,y+38,fs.profiles.disabled[i]?(palette?0xffb5a3:0xad281a):sessionSaved(i)?mint:muted,
+             fs.profiles.disabled[i]?"Отключена":sessionSaved(i)?"Сеанс на паузе":i?"Пользователь":"Администратор");
+    }
+    x+=188;
+  }
+}
+static void accountClick(void) {
+  int x=(W-560)/2, y=(H-370)/2;
+  if (accountPrompt) {
+    if (hit(x+352,y+264,174,34)) accountKey(28,0);
+    else if (accountPrompt==AUTH_LOGIN) accountChoices(1);
+    else if (hit(x+34,y+264,160,34)) accountKey(1,0);
+    return;
+  }
+  if (profiled() && lock==3) {
+    if (hit(midX+232,midY+466,268,34)) accountKey(60,0);
+    else if (hit(midX+612,midY+466,176,34)) accountKey(28,0);
+  }
+}
 static void drawAccount(void) {
   int x=(W-560)/2, y=(H-370)/2;
   int login=accountPrompt==AUTH_LOGIN;
@@ -253,12 +374,17 @@ static void drawAccount(void) {
       accountPrompt==AUTH_NEW ? "НОВЫЙ ПАРОЛЬ" : "ПОВТОРИТЕ ПАРОЛЬ");
   text(x+34,y+66,white,login ? fs.profiles.user[targetUid].name : targetName,2);
   txt(x+34,y+118,muted,targetUid ? "Пользователь" : "Администратор");
-  if (login && sessionSaved(targetUid)) txt(x+272,y+118,mint,"Сеанс на паузе");
+  if (login && fs.profiles.disabled[targetUid]) txt(x+272,y+118,(palette?0xffb5a3:0xad281a),"Вход отключён");
+  else if (login && sessionSaved(targetUid)) txt(x+272,y+118,mint,"Сеанс на паузе");
   card(x+34,y+153,492,50,light);
   for (int i=0;i<plen;i++) txt(x+50+i*12,y+170,white,"*");
   box(x+50+plen*12,y+169,2,20,mint);
-  txt(x+34,y+221,error[0] ? 0xffac99 : muted,error[0] ? error : "EN    8-32 символа    Enter для подтверждения");
-  txt(x+34,y+272,white,login ? "Tab   Выбрать учётную запись" : "Esc   Отмена");
+  txt(x+34,y+221,error[0] ? (palette?0xffb5a3:0xad281a) : muted,error[0] ? error : "EN    8-32 символа    Enter для подтверждения");
+  if (login) {
+    txt(x+34,y+272,white,"Tab   Выбрать учётную запись");
+    accountChoices(0);
+  } else button(x+34,y+264,160,"Esc   Отмена",0);
+  button(x+352,y+264,174,login?"Войти":"Подтвердить",1);
   txt(x+34,y+315,muted,liveMode ? "Live    Профили хранятся до перезагрузки" :
       "Личные файлы и настройки хранятся на диске");
 }
@@ -266,7 +392,9 @@ static void drawAccount(void) {
 // Both Settings and Win+R use the same permission checks as the terminal.
 enum { ACCOUNT_PANEL=21 };
 static char newLogin[16], *profileHint;
+static int accountFirst;
 static void accountsOpen(void) {
+  accountFirst=currentUid>0?currentUid/4*4:0;
   popup=ACCOUNT_PANEL;
   menu=0;
   newLogin[0]=0;
@@ -306,9 +434,21 @@ static void accountsKey(int k,char c) {
 static void accountsPanel(int click) {
   int x=(W-660)/2, y=(dockY-496)/2;
   int enabled=profiled(), admin=svcAdmin();
-  int add=admin && (!enabled || !fs.profiles.user[PROFILE_COUNT-1].name[0]);
+  int capacity=profileCapacity(&fs.profiles);
+  int add=admin && (!enabled || !fs.profiles.user[capacity-1].name[0]);
+  int back=accountFirst>0;
+  int next=enabled && accountFirst+4<capacity && fs.profiles.user[accountFirst+4].name[0];
   if (click) {
     if (!hit(x,y,660,496) || hit(x+526,y+18,108,34)) popup=0;
+    else if (back && hit(x+454,y+60,78,34)) accountFirst-=4;
+    else if (next && hit(x+538,y+60,94,34)) accountFirst+=4;
+    else if (enabled && hit(x+26,y+104,606,172)) {
+      int uid=accountFirst+(my-y-104)/43;
+      if (uid!=currentUid && fs.profiles.user[uid].name[0] && !fs.profiles.disabled[uid]) {
+        if (sessionSuspend()) targetUid=uid;
+        else profileHint="Проверьте диск и память";
+      }
+    }
     else if (add && hit(x+400,y+321,232,34)) addProfile();
     else if (enabled && hit(x+26,y+432,184,34)) {
       accountCommand("passwd");
@@ -328,14 +468,17 @@ static void accountsPanel(int click) {
   txt(x+28,y+70,muted,liveMode ? "Live    Профили исчезнут после перезагрузки" :
       "Файлы каждого пользователя хранятся отдельно");
   if (enabled) {
-    for (int i=0;i<PROFILE_COUNT;i++) {
+    if (back) button(x+454,y+60,78,"Назад",0);
+    if (next) button(x+538,y+60,94,"Дальше",0);
+    for (int i=accountFirst;i<accountFirst+4;i++) {
       char *name=fs.profiles.user[i].name;
       if (!name[0]) continue;
-      int v=y+104+i*43;
+      int v=y+104+(i-accountFirst)*43;
       card(x+26,v,606,38,currentUid==i ? light : ink);
       txt(x+42,v+10,white,name);
       uiText(x+238,v+9,muted,i ? "Пользователь" : "Администратор");
       if (currentUid==i) uiText(x+494,v+9,mint,"Ваш сеанс");
+      else if (fs.profiles.disabled[i]) uiText(x+494,v+9,(palette?0xffb5a3:0xad281a),"Отключена");
       else if (sessionSaved(i)) uiText(x+494,v+9,muted,"На паузе");
     }
   } else {
@@ -350,7 +493,7 @@ static void accountsPanel(int click) {
     txt(x+42,y+329,white,newLogin);
     box(x+42+9*length(newLogin),y+329,2,18,mint);
     button(x+400,y+321,232,enabled ? "Добавить пользователя" : "Задать пароль",1);
-  } else txt(x+28,y+304,muted,admin ? "Создано четыре профиля" :
+  } else txt(x+28,y+304,muted,admin ? (capacity==4?"До 32 профилей    F4   users expand":"Создано 32 профиля") :
                    "Новые записи создаёт администратор");
   if (enabled) button(x+26,y+373,264,"Сменить пользователя",0);
   txt(x+(enabled?300:28),y+381,muted,clipName(profileHint,enabled?36:64));

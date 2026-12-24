@@ -1,10 +1,12 @@
 // AFS3/4 profile extension. Both generations carry their own account table.
 // File 0 is a logical alias of the signed-in user's pinned note. The other
 // visible inode numbers stay physical, including the two directory anchors.
-enum { PROFILE_BIT=0x80000000u, PROFILE_TAG=0x31555041, PROFILE_COUNT=4,
+enum { PROFILE_BIT=0x80000000u, PROFILE_TAG=0x31555041, PROFILE_WIDE=0x32444941,
        PROFILE_LIMIT=128 };
 static int currentUid, mirrorProfile;
-static int profiled(void) { return fs.profiles.tag==PROFILE_TAG; }
+static int profiled(void) { return fs.profiles.tag==PROFILE_TAG || fs.profiles.tag==PROFILE_WIDE; }
+static int profileCapacity(Profiles *p) { return p->tag==PROFILE_WIDE?PROFILE_COUNT:4; }
+static U profileLimit(Profiles *p,int uid) { return p->quota[uid]?p->quota[uid]:PROFILE_LIMIT; }
 // Cache the filtered view only after a confirmed commit. An unchanged
 // keyboard/mouse event needs no reconstruction of other users' metadata.
 static Index recordedView;
@@ -26,20 +28,51 @@ static int validLogin(char *s) {
   }
   return 0;
 }
-static U ownerOf(Profiles *p,int i) {
-  return (p->owner[i/4] >> (2*(i%4)))&3;
+static U ownerOf(Profiles *p,int i) { return p->owner[i]; }
+static void setOwner(Profiles *p,int i,U uid) { p->owner[i]=(B)uid; }
+
+// The original four-user record is retained byte-for-byte until the
+// administrator opts into AID2. New directories are covered by the same
+// generation CRC as the node array and (on AFS4) the allocation map.
+static int profileRead(Index *s,int which) {
+  Profiles *p=&s->profiles;
+  ProfileHeader *h=&s->identities;
+  memset(p,0,sizeof *p);
+  if (!h->tag) return 1;
+  if (h->tag==PROFILE_WIDE) {
+    for (U j=4;j<sizeof *h;j++) if (((B *)h)[j]) return 0;
+    return transfer(META+512*which+PROFILE_EXTRA,p,PROFILE_SECTORS,0) && p->tag==PROFILE_WIDE;
+  }
+  if (h->tag!=PROFILE_TAG) return 0;
+  p->tag=h->tag;
+  memcpy(p->user,h->user,sizeof h->user);
+  memcpy(p->home,h->home,sizeof h->home);
+  for (int i=0;i<COUNT;i++) p->owner[i]=(h->owner[i/4]>>(2*(i%4)))&3;
+  return 1;
 }
-static void setOwner(Profiles *p,int i,U uid) {
-  int shift=2*(i%4);
-  p->owner[i/4]=(p->owner[i/4]&~(3u<<shift)) | (uid<<shift);
+static void profilePack(Index *s) {
+  Profiles *p=&s->profiles;
+  ProfileHeader *h=&s->identities;
+  memset(h,0,sizeof *h);
+  h->tag=p->tag;
+  if (p->tag!=PROFILE_TAG) return;
+  memcpy(h->user,p->user,sizeof h->user);
+  memcpy(h->home,p->home,sizeof h->home);
+  for (int i=0;i<COUNT;i++) h->owner[i/4]|=(B)(p->owner[i]<<(2*(i%4)));
 }
 static int profileValid(Index *s) {
   Profiles *p=&s->profiles;
   if (!(s->magic&PROFILE_BIT)) return p->tag==0;
-  if (p->tag!=PROFILE_TAG || !p->user[0].name[0]) return 0;
+  if ((p->tag!=PROFILE_TAG && p->tag!=PROFILE_WIDE) || !p->user[0].name[0] ||
+      p->quota[0] || p->disabled[0]) return 0;
+  for (U j=0;j<sizeof p->reserved;j++) if (p->reserved[j]) return 0;
+  int capacity=profileCapacity(p);
   for (int u=0;u<PROFILE_COUNT;u++) {
     char *name=p->user[u].name;
+    if (p->disabled[u]>1 || p->quota[u]>INBOX ||
+        ((!*name || capacity==4) && (p->disabled[u] || p->quota[u]))) return 0;
     if (!*name) continue;
+    if (u>=capacity) return 0;
     if (!validLogin(name)) return 0;
     for (int j=0;j<u;j++) if (eq(name,p->user[j].name)) return 0;
     if (!u) continue;
@@ -50,9 +83,12 @@ static int profileValid(Index *s) {
         h.background>2 || h.options>15) return 0;
   }
   if (s->current>=COUNT || ownerOf(p,s->current)) return 0;
+  U used[PROFILE_COUNT]={0};
   for (int i=0;i<COUNT;i++) {
     U uid=ownerOf(p,i), parent=s->node[i].parent;
+    if (uid>=(U)capacity) return 0;
     if (!s->node[i].type) { if (uid) return 0; continue; }
+    if (uid && ++used[uid]>profileLimit(p,uid)) return 0;
     if (!p->user[uid].name[0] || (uid && (!i || i>=INBOX))) return 0;
     if (parent>ROOT || (parent<INBOX && ownerOf(p,parent)!=uid)) return 0;
   }
@@ -70,7 +106,7 @@ static int profileSpace(void) {
   if (!currentUid) return 1;
   int count=1;
   for (int i=1;i<INBOX;i++) count+=!!nodes[i].type;
-  return currentUid>0 && count<PROFILE_LIMIT;
+  return currentUid>0 && (U)count<profileLimit(&fs.profiles,currentUid);
 }
 
 // Build a physical image for CRC and writeback. All hidden nodes come
@@ -110,7 +146,9 @@ static Index *profileImage(void) {
     setOwner(p,i,u);
   }
   next->magic|=PROFILE_BIT;
-  return profileValid(next) ? next : 0;
+  if (!profileValid(next)) return 0;
+  profilePack(next);
+  return next;
 }
 
 // Called only after authentication with the previously committed verifiers.
@@ -118,6 +156,7 @@ static Index *profileImage(void) {
 static int readIndex(int which);
 static int selectProfile(int uid) {
   if ((U)uid>=PROFILE_COUNT || !mounted || !lastFs.profiles.user[uid].name[0] ||
+      lastFs.profiles.disabled[uid] ||
       readIndex(slot)!=1 || !same(&testFs,&lastFs,sizeof testFs)) return 0;
   recordedUid=-1;
   memcpy(&fs,&lastFs,sizeof fs);

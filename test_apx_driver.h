@@ -1,3 +1,70 @@
+#include "share_store.h"
+static void testShares(Drive *d,int package,int bad,int installed) {
+  assert(!shareSend(1,package,"units.apx"));
+  fs.profiles.tag=PROFILE_TAG;
+  strcpy(fs.profiles.user[0].name,"alice");
+  assert(syncVolume());
+  for (int u=1;u<4;u++) {
+    int i=1;
+    while (i<INBOX && (nodes[i].type || privateSlot(i))) ++i;
+    assert(i<INBOX);
+    fs.profiles.home[u-1]=(Home){.note=i};
+    strcpy(fs.profiles.user[u].name,u==1?"bob":u==2?"carol":"dave");
+    assert(syncVolume());
+  }
+  assert(selectProfile(0));
+  assert(!shareSend(0,0,"self") && !shareSend(-1,0,"bad"));
+  assert(!shareSend(1,bad,"bad.apx") && !shareSend(1,installed,"bin"));
+  assert(!shareSend(1,0,"../path") && !shareSend(1,0,"@native"));
+  assert(shareSend(1,package,"units.apx") && !shareSend(1,package,"units.apx"));
+  change("a private memo");
+  assert(syncVolume());
+  for (U fault=1;fault<=4;fault++) {
+    writes=0;failWrite=fault;
+    assert(!shareSend(1,0,"memo") && ioError && writes==fault);
+    failWrite=0;
+    restart(d);
+    apsMount();
+    assert(mounted && selectProfile(1) && !shareGet(0,"memo","leak"));
+    assert(selectProfile(0));
+  }
+  assert(shareSend(1,0,"memo"));
+  int i=idByName(APPS,"@share-1-memo");
+  assert(i>0 && !listed(i) && shareTarget(nodes+i)==1);
+  change("later private changes");
+  assert(syncVolume() && selectProfile(2));
+  assert(!shareGet(0,"memo","no") && !shareGet(0,"units.apx","no"));
+  assert(!shareRevoke(1,"memo") && !shareGet(1,"memo","no"));
+  assert(selectProfile(1) && !nodes[i].type && !files[i][0]);
+  assert(!shareGet(0,"memo","../x") && !shareGet(1,"memo","self"));
+  corruptRead=a4Last[i].first;
+  assert(!shareGet(0,"memo","note"));
+  corruptRead=~0ULL;
+  for (U fault=1;fault<=4;fault++) {
+    writes=0;failWrite=fault;
+    assert(!shareGet(0,"memo","note") && ioError && writes==fault);
+    failWrite=0;
+    restart(d);
+    apsMount();
+    assert(mounted && selectProfile(1) && idByName(INBOX,"note")==-1);
+  }
+  assert(shareGet(0,"memo","note") && !shareGet(0,"memo","note"));
+  int note=idByName(INBOX,"note");
+  assert(note>0 && eq(files[note],"a private memo") && ownerOf(&lastFs.profiles,note)==1);
+  assert(shareGet(0,"units.apx","units.apx"));
+  int received=idByName(INBOX,"units.apx");
+  assert(received>0 && apsInstall(received) && apsLaunch(idByName(APPS,"units")));
+  assert(!shareSend(2,received,"unapproved") && shareSend(2,note,"copy"));
+  assert(selectProfile(0));
+  assert(shareRevoke(1,"memo") && !shareRevoke(1,"memo"));
+  assert(selectProfile(1) && !shareGet(0,"memo","gone") && eq(files[note],"a private memo"));
+  assert(selectProfile(2) && shareGet(1,"copy","note"));
+  assert(eq(files[idByName(INBOX,"note")],"a private memo"));
+  for (U j=0;j<CAP;j++) assert(!shareRecord[j]);
+  assert(selectProfile(0));
+  puts("PASS ASR1 recipient, no overwrite, send and revoke, signed install, corruption and 8 torn commits");
+}
+
 #include "apx_state.h"
 
 static void testState(Drive *d,int id) {
@@ -141,6 +208,7 @@ static void testApx(Drive *d,char *key,int a1,int app) {
   apsMount();
   assert(apxPolicy.mode==APS_REVOKED && apsLaunch(app) && !apsLaunch(id));
   assert(apsSetPublisher(src,key,0,1) && apsLaunch(id));
+  testShares(d,src,bad,id);
   files[idByName(APPS,apxName)][0]^=1;
   apsMount();
   assert(apxPolicy.mode==APS_INVALID && !apsLaunch(id) && apsLaunch(app));

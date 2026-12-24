@@ -22,7 +22,7 @@ search services shell storage style user_gate video virtio virtio_gpu virtio_net
 GUESTS={
     'core': ['smp','user_mode','user_mode --bench','native','cpu','snapshot','multitask',
              'ipc','ipc --cores 4','native_ipc','native_apps','calc'],
-    'accounts':['account afs3','account afs4','account live','svc','aps','apx','switch','search','state','graph'],
+    'accounts':['account afs3','account afs4','account live','svc','aps','apx','switch','search','state','graph','share','directory afs3','directory afs4'],
     'network':['svc_net '+model for model in
                ['e1000','e1000-82544gc','e1000-82545em','e1000e','virtio']],
     'devices':['bridge','gpu all','audio all','hub all','report'],

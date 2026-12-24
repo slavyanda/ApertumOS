@@ -26,7 +26,11 @@ LIVE = 'ApertumOS-0.7.7.1-Live-x86_64.iso'
 
 
 def line(q, command):
-    q.keys(*('dot' if c == '.' else c for c in command), 'ret')
+    send={'.':'dot','/':'slash','-':'minus','_':'shift-minus','=':'equal',
+          '+':'shift-equal','"':'shift-apostrophe',':':'shift-semicolon',
+          '>':'shift-dot','<':'shift-comma','|':'shift-backslash',
+          '*':'shift-8','(':'shift-9',')':'shift-0','^':'shift-6'}
+    q.keys(*(send.get(c,c) for c in command), 'ret')
 
 
 def verify_word(q):

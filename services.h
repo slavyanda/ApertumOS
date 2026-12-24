@@ -3,7 +3,7 @@
 enum { SERVICE_PANEL=20 };
 enum { SVC_NET, SVC_HTTP, SVC_APPS, SVC_AUTOSAVE,
 #ifdef APERTUM_NATIVE
-       SVC_WEB, SVC_SEARCH,
+       SVC_WEB, SVC_SEARCH, SVC_SHARE,
 #endif
        SYSTEM_SERVICES };
 static SvcManager svcManager;
@@ -88,10 +88,12 @@ static int svcAutosave(int phase) {
 #ifdef APERTUM_NATIVE
 #include "native_web.h"
 #include "search_service.h"
+#include "share_service.h"
 static void dropSessionWorkers(void) {
   // Clear the parsing stack, not only the data and input pages. The next
   // poll creates a fresh worker before accepting another user's request.
   searchStop(&searchWorker);
+  shareAnnounced=-1;
 }
 static U webJobs, webFailures;
 static int webPendingFault;
@@ -122,6 +124,7 @@ static void servicesInit(void) {
 #ifdef APERTUM_NATIVE
       || !svcRegister(&svcManager,SVC_WEB,"web",0,1,svcWeb)
       || !svcRegister(&svcManager,SVC_SEARCH,"search",0,1,svcSearch)
+      || !svcRegister(&svcManager,SVC_SHARE,"share",0,100,svcShare)
 #endif
       ) {
     logline("Service registration failed");
@@ -220,7 +223,7 @@ static int serviceCommand(char *inputLine) {
 }
 
 static void servicePanel(int click) {
-  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск документов" };
+  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск документов", "Обмен файлами" };
   static char *state[]={ "Остановлена","Ждёт зависимость","Работает","Повтор запуска","Сбой","Недоступна" };
   int extra=64*(SYSTEM_SERVICES-4),x=(W-780)/2,y=max(0,(dockY-440-extra)/2);
   int admin=svcAdmin();

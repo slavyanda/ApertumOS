@@ -1,6 +1,7 @@
 // The firmware caller is gone before this code is reached. All runtime
 // transfers use the native controller selected by the AFS4 mount.
 #ifdef APERTUM_LIVE
+static int profileTrial(void) { return 0; }
 static void apuCommand(char *input) {
   (void)input;
   logline("Updates require an installed AFS4 system");
@@ -59,6 +60,29 @@ static int apuSystemStore(ApuStore *s) {
          apuRun.serial==s->current.serial && blockIO(systemDrive,1,1,apuSector,0) &&
          apsGet(apuSector+56)==apuRun.serial;
 }
+static int profileTrial(void) {
+  // A rollback, trial or a newly confirmed image can change the next boot.
+  // Never migrate a disk in the middle of that transaction.
+  if (!afs4 || apuRun.tag!=APU_HANDOFF) return 0;
+  ApuStore s;
+  return apuRun.trial || !apuSystemStore(&s) || s.current.trial ||
+         apuRun.slot!=s.current.active || apuRun.generation!=s.current.generation;
+}
+static int apuCompatible(U bytes) {
+  return fs.profiles.tag!=PROFILE_WIDE || (bytes>=APU_MIN && bytes<=APU_LIMIT &&
+         (apuFeatures(apuImage,bytes-APU_TRAILER)&APU_AID2));
+}
+static int apuCompatibleBank(ApuStore *s,U slot) {
+  if (fs.profiles.tag!=PROFILE_WIDE) return 1;
+  if (slot) return apuLoad(s,slot) && apuCompatible(s->current.banks[slot-1].bytes);
+  // Slot zero is the original EFI, outside the two signed banks. apuOpen
+  // has just verified its fixed starting sector and contiguous FAT chain.
+  if (!apuReadSector(s,APU_DATA+2)) return 0;
+  U bytes=apsGet(apuSector+92);
+  return bytes>=4096 && bytes<=(APU_CLUSTERS-5)*512 &&
+         s->io(s->context,APU_DATA+3,(bytes+511)/512,apuImage,0) &&
+         (apuFeatures(apuImage,bytes)&APU_AID2);
+}
 static void apuCommand(char *input) {
   char *t=input;
   word(&t);
@@ -87,7 +111,8 @@ static void apuCommand(char *input) {
     logline("System publisher SHA-256");
     apsPrintKey(pin);
     logCount("USB revision    ",b.revision);
-    if (!s.current.peak) logline("Valid signature / confirm key offline");
+    if (!apuCompatible(n)) logline("This image lacks AID2 profile support");
+    else if (!s.current.peak) logline("Valid signature / confirm key offline");
     else if (__timingsafe_bcmp(pin,s.current.key,32)) logline("Wrong system publisher");
     else logline(b.revision>s.current.peak?"Update available":"Old or current revision");
     return;
@@ -109,6 +134,7 @@ static void apuCommand(char *input) {
     } else if (s.current.peak) memcpy(pin,s.current.key,32);
     else { logline("Use update try PUBLISHER_SHA256");return; }
     U n=apuReadUSB();
+    if (n && !apuCompatible(n)) { logline("This image lacks AID2 profile support");return; }
     ok=n && apuStage(&s,n,pin);
   } else if (eq(cmd,"confirm")) {
     if (apuRun.trial && apuConfirm(&s,apuRun.slot,apuRun.generation))
@@ -116,9 +142,14 @@ static void apuCommand(char *input) {
     else logline("Confirmation refused");
     return;
   } else if (eq(cmd,"rollback")) {
+    if (!apuRun.trial && !apuCompatibleBank(&s,s.current.previous)) {
+      logline("Cannot verify AID2 support for rollback");
+      return;
+    }
     if (!apuRun.trial) ok=apuRollback(&s);
   } else if (eq(cmd,"retry")) {
-    if (!apuRun.trial && apuRun.slot==s.current.active) ok=apuRetry(&s);
+    if (!apuRun.trial && apuRun.slot==s.current.active && s.current.pending &&
+        apuCompatibleBank(&s,s.current.pending)) ok=apuRetry(&s);
   } else {
     logline("update status | key | check | try [PIN]");
     logline("update confirm | retry | rollback");
@@ -180,7 +211,8 @@ static void apuPanelAction(int action) {
     apuPanel.usbRevision=b.revision;
     B key[32];
     publisherDigest(apuImage+n-512,key);
-    apuPanel.detail=!j->peak?"Сверьте ключ издателя в F4 / update check":
+    apuPanel.detail=!apuCompatible(n)?"Эта версия не поддерживает AID2":
+                    !j->peak?"Сверьте ключ издателя в F4 / update check":
                     __timingsafe_bcmp(key,j->key,32)?"Издатель не совпадает с доверенным":
                     b.revision>j->peak?"Доступна новая подписанная версия":"Версия уже использовалась";
   }

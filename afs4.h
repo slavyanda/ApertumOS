@@ -1,8 +1,12 @@
 // The allocation map belongs to an index generation. Unallocated sectors
 // have no on-disk links. Reject inconsistent maps before following any LBA.
-enum { A4_MAP = sizeof(Index)/512, A4_MAP_SECTORS = COUNT*sizeof(A4Range)/512,
+enum { A4_MAP = INDEX_SECTORS, A4_MAP_SECTORS = COUNT*sizeof(A4Range)/512,
        A4_START = A4_BASE + A4_POOL };
 _Static_assert(A4_MAP + A4_MAP_SECTORS <= A4_STRIDE, "AFS4 slot");
+#ifdef APERTUM_USER_MODE
+_Static_assert(A4_MAP+A4_MAP_SECTORS<=PROFILE_EXTRA && PROFILE_EXTRA+PROFILE_SECTORS<=A4_STRIDE,
+               "AID2 must fit after the AFS4 allocation map");
+#endif
 static A4Range a4Now[COUNT], a4Last[COUNT], a4Probe[COUNT];
 static L a4Top(L sectors) { return (sectors-33) & ~7ULL; }
 static L a4Blocks(L bytes) { return ((bytes+4095)>>12)*A4_PAGE; }

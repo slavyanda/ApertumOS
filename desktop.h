@@ -305,13 +305,14 @@ void edit(char *, int *, int, int, char, int);
 static const int quick[]={FILES,NOTE,SET,CALC,PAINT,VIEW};
 #include "native/api.h"
 static int nativeLaunch(U,int);
+static void accountsOpen(void);
+static int serviceCommand(char *inputLine);
 #include "launcher.h"
 #include "webtext.h"
 static void browserStatus(const char *);
 static int browserReceive(const B *, U, int);
 #include "network.h"
 #include "audio.h"
-static void accountsOpen(void);
 #include "shell.h"
 static int svcHttpEnabled(void);
 static int svcNetEnabled(void);
@@ -337,7 +338,8 @@ void command() {
   hist = min(hist + 1, 12);
   indexh = -1;
   logline(line);
-  if (nativeCommand(line) || accountCommand(line) || serviceCommand(line) || networkCommand(line)) {
+  if (nativeCommand(line) || accountCommand(line) || shareCommand(line) ||
+      serviceCommand(line) || networkCommand(line)) {
     cursor = line[0] = 0;
     return;
   }
@@ -411,8 +413,10 @@ void command() {
     logline("Committed generation:");
     logline(num(generation));
   } else if (eq(line, "help")) {
+    logline("users expand | users enable/disable NAME | users quota");
     logline("users init NAME | users add NAME | users | passwd | switch");
     logline("journal | read FILE | find TEXT | plot | monitor | runtime");
+    logline("share list | share send USER FILE | share get FROM FILE");
     logline("svc | svc list | svc status NAME | svc log | isolation");
     logline("net | net test | get URL | pkg online | pkg fetch ID");
     logline("browser [http:// or https:// URL]");
@@ -1037,8 +1041,10 @@ void draw(int h, int m, int s, int moving) {
       txt(midX + 248 + i * 11, midY + 356, white, "*");
     txt(midX + 742, midY + 356, mint, num(plen));
     txt(midX + 232, midY + 412, 0xffac99, error);
-    txt(midX + 232, midY + 460, muted,
-        profiled() ? "Введите пароль. F2   Сменить пользователя" : "Пароль действует до завершения сеанса.");
+    if (profiled() && lock==3) {
+      button(midX+232,midY+466,268,"F2   Сменить пользователя",0);
+      button(midX+612,midY+466,176,"Войти",1);
+    } else txt(midX+232,midY+460,muted,"Пароль действует до завершения сеанса.");
     if (lock != 3)
       txt(midX + 232, midY + 492, mint, "Esc   Отмена");
   } else {

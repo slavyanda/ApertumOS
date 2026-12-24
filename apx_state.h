@@ -10,7 +10,7 @@ typedef struct {
   char id[24];
 } AkvHeader;
 _Static_assert(sizeof(AkvHeader)==80 && AP_TEXT+sizeof(AkvHeader)<=4096,"AKV1 record");
-static L stateNextWrite[4];
+static L stateNextWrite[PROFILE_COUNT];
 
 static void stateName(char *out,const B *pin,const char *id) {
   const char *hex="0123456789abcdef";
@@ -23,7 +23,7 @@ static void stateName(char *out,const B *pin,const char *id) {
   memcpy(out+72,id,24);
 }
 static U stateCall(const Package *app,const B *pin,ApCall *q,L now) {
-  if ((U)currentUid>=4 || app->magic!=APX_MAGIC || app->rights!=(APX_BASIC|AP_RIGHT_STATE) ||
+  if ((U)currentUid>=PROFILE_COUNT || app->magic!=APX_MAGIC || app->rights!=(APX_BASIC|AP_RIGHT_STATE) ||
       !app->id[0] || app->id[23] || apxPolicy.mode!=APS_PINNED ||
       __timingsafe_bcmp(pin,apxPolicy.pin,32)) return AP_DENIED;
   U expected=q->arg[0],bytes=q->bytes;
