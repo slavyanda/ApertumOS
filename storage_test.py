@@ -13,7 +13,7 @@ import zlib
 
 from disk import AFS3, DATA
 from export import snapshot
-from mouse_test import Monitor
+from mouse_test import Monitor, boot_files
 from pc.build.fat32 import make_image
 
 DEVICES = {
@@ -42,9 +42,7 @@ def verify_word(q):
 
 
 def desktop(q, before=None):
-    q.wait('AFS desktop', lambda p: (before is None or q.resets > before)
-           and p((850, 310)) == (18, 101, 197), 45)
-    time.sleep(.8)
+    boot_files(q, before)
     q.keys('f4')
 
 

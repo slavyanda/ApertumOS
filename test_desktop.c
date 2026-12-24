@@ -40,14 +40,20 @@ static void modifiers(void) {
   assert(keyCharacter(41,1)==96 && keyCharacter(39,1)==';');
   keyPress(56); // Shift, then Alt
   keyPress(56);
-  assert(ru);
+  assert(!ru);
   keyPress(170);
+  assert(ru);
   keyPress(184);
   keyPress(100); // right Alt, then right Shift
   keyPress(54);
-  assert(!ru);
+  assert(ru);
   keyPress(228);
   keyPress(182);
+  assert(!ru);
+  keyPress(56); keyPress(42);
+  assert(keyPress(15));
+  keyPress(143); keyPress(170); keyPress(184);
+  assert(!ru);
   keyPress(58);
   keyPress(186);
   assert(!keyboard.caps);

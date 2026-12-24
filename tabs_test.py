@@ -2,6 +2,7 @@
 import mmap
 from pathlib import Path
 import tempfile
+from mouse_test import boot_files
 import time
 
 from desktop_test import BLUE, click
@@ -27,7 +28,7 @@ def check(q, disk):
                p((x+9*col, y)) == BLUE and p((x+9*col, y+17)) == BLUE)
 
     q.key_delay = .33
-    q.wait('boot to Files', lambda p: p((850, 310)) == BLUE, 45)
+    boot_files(q)
     time.sleep(.8)
     q.wait('initially no second tab', lambda p: p((672, 219)) != BLUE)
     click(q, 555, 355)
@@ -108,8 +109,8 @@ def check(q, disk):
     def original(p):
         return p((425, 270)) == BLUE and p((570, 169)) == BLUE
     q.wait('z.txt still opens in the moved frame', original)
-    click(q, 286, 761, 'right')
-    click(q, 260, 605)  # second Files frame
+    click(q, 655, 772, 'right')
+    click(q, 640, 621)  # second Files frame
     q.wait('new Files frame at root', lambda p: p((850, 303)) == BLUE)
     q.keys('ret')
     q.wait('welcome opens in the second frame', lambda p:

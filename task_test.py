@@ -49,15 +49,15 @@ def check(q):
     task_page(q, 12, True, False)
     print('PASS 17 windows, PgDn, previous/next buttons and wheel', flush=True)
 
-    # The newest instance (#16) is in the primary slot. The last row
-    # represents #15, which was minimized just before opening #16.
+    # The dock prefers the local sibling (#1), so its tab now occupies
+    # the last row. The penultimate row is minimized terminal #15.
     q.keys('end')
     task_page(q, 13, True, False)
-    click(q, 890, 556)
+    click(q, 890, 534)
     q.wait('close confirmation', lambda p: p((434, 451)) == BLUE)
     capture(q, 'tasks-confirm')
     q.keys('esc')
-    task_page(q, 13, True, False)
+    task_page(q, 12, True, False)
     q.keys('delete')
     q.wait('close confirmation again', lambda p: p((434, 451)) == BLUE)
     q.keys('ret')
@@ -70,9 +70,11 @@ def check(q):
     current(q, lambda d: d == ())
     line(q, 'exit')
     q.wait('Files after exit', lambda p: p((850, 310)) == BLUE)
-    # The dock's Show command opens the last remaining active instance.
-    # F4 from Files, in contrast, must select its own sibling tab (#1).
+    # Show and F4 both prefer the local tab. Alt+Tab must still find
+    # the newest surviving independent terminal and its original draft.
     dock(q, 565)
+    q.wait('local tab from dock', lambda p: p((672, 219)) == BLUE)
+    q.keys('alt-tab')
     current(q, lambda d: d == saved)
     capture(q, 'promoted-draft')
     q.keys('f2', 'f4')

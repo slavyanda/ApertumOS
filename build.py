@@ -35,6 +35,8 @@ with open('font.h','w') as f:
    ImageDraw.Draw(im).text((0,0),chr(1025 if i==320 else i if i<256 else i+784),fill=255,font=font)
    print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
   print('};',file=f)
+ from pc.build.ui_font import add_ui_font
+ add_ui_font(f, sys.argv[1] if len(sys.argv)>1 else 'DejaVuSansMono.ttf')
 def run(*a): subprocess.run([z,*a],check=True)
 flags=[]
 if live:
@@ -79,9 +81,9 @@ if live:
  else:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
-             'README.TXT': b'ApertumOS Native 07 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
+             'README.TXT': b'ApertumOS Native 08 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
              'LICENSE.TXT': Path('LICENSE').read_bytes(),
              'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
              'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
              'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
-  Path('ApertumOS-Native07-USB.img').write_bytes(make_image(entries))
+  Path('ApertumOS-Native08-USB.img').write_bytes(make_image(entries))

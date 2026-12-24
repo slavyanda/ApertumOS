@@ -118,6 +118,14 @@ int main(void) {
     checkOrder();
   }
   assert(extraFor(TERM)==windowCount-1);
+  // A pin should bring up the newest local copy, even when the primary
+  // slot is on another desktop and a different app has focus.
+  for (desk=0;desk<3;desk++) {
+    int selected=preferredWindow(TERM);
+    assert(selected>=APP_END && win[selected].owner==desk);
+    for (int i=selected+1;i<windowCount;i++) assert(win[i].owner!=desk);
+  }
+  desk=0;
   int high=APP_END+100;
   void *backing=win[high].view;
   swapWindows(TERM,high);

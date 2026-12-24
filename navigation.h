@@ -26,7 +26,7 @@ static int titleStrip(int id,int x,int y,int w,int click) {
       int suffix=numbered ? 2+length(num(win[target].number)) : 0;
       int end=u+47;
       if (columns-suffix>=4)
-        end=txt(end,y+14,current ? white : muted,clipName(title[a],columns-suffix));
+        end=uiText(end,y+14,current ? white : muted,clipName(title[a],columns-suffix));
       if (numbered && suffix<=columns)
         txt(txt(end,y+14,muted," #"),y+14,white,num(win[target].number));
     }
@@ -46,8 +46,9 @@ static int dockTarget;
 static void dockContext(int a) {
   menu=0;
   popup=DOCK_ACTIONS;
-  dockTarget=a;
-  px=clamp(226+a*DOCK_CELL-90,8,W-266);
+  dockTarget=promote(preferredWindow(a));
+  Taskbar bar=taskbarLayout();
+  px=clamp(barIconX(&bar,a)+bar.cell/2-128,8,W-266);
   drag=sizing=-1;
 }
 static void dockMenu(int click) {

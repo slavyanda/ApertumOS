@@ -15,26 +15,58 @@ static void colors(void) {
   panel = p[4];
   light = p[5];
 }
-// Subpixel coverage at rounded corners, solid spans through the middle.
-static void glass(int x, int y, int w, int h, int r, U color, int alpha) {
-  r = min(r, min(w, h) / 2);
-  for (int j = max(0, -y); j < min(h, H - y); j++) {
-    int dy = max(0, r * 2 - 1 - 2 * min(j, h - 1 - j));
-    int edge = dy ? r : 0;
-    for (int i = max(0, -x); i < min(w, W - x); i++) {
-      int a = alpha;
-      if (i < edge || i >= w - edge) {
-        int dx = r * 2 - 1 - 2 * min(i, w - 1 - i);
-        int d = 4 * r * r - dx * dx - dy * dy;
-        if (d <= -4 * r)
-          continue;
-        if (d < 4 * r)
-          a = a * (d + 4 * r) / (8 * r);
-      }
-      U *p = &buf[y + j][x + i];
-      *p = a == 256 ? color : mix(*p, color, a);
-    }
+// Two pixels per store, also for spans starting on odd columns.
+typedef unsigned long long StylePair __attribute__((may_alias,aligned(4)));
+static inline void fillSpan(U *p, int n, U color) {
+  StylePair pair=(StylePair)color<<32 | color;
+  for (;n>=8;n-=8,p+=8) {
+    *(StylePair *)(p+0)=pair;
+    *(StylePair *)(p+2)=pair;
+    *(StylePair *)(p+4)=pair;
+    *(StylePair *)(p+6)=pair;
   }
+  for (;n>0;n--) *p++=color;
+}
+static inline void glassCorner(U *row,int x,int w,int r,int dy,int lo,int hi,U color,int alpha) {
+  for (int i=lo;i<hi;i++) {
+    int dx=2*r-1-2*min(i,w-1-i);
+    int d=4*r*r-dx*dx-dy*dy;
+    if (d<=-4*r) continue;
+    int a=d<4*r ? alpha*(d+4*r)/(8*r) : alpha;
+    U *p=row+(x+i);
+    *p=a==256 ? color : mix(*p,color,a);
+  }
+}
+// For a one-pixel rim, retain all corner pixels behind the antialiased
+// inner edge. The opaque inset replaces every other interior pixel.
+static void glassLayer(int x,int y,int w,int h,int r,U color,int alpha,int rim) {
+  int lo=max(0,-x), hi=min(w,W-x);
+  if (lo>=hi) return;
+  r=min(r,min(w,h)/2);
+  for (int j=max(0,-y);j<min(h,H-y);j++) {
+    U *row=buf[y+j];
+    int dy=2*r-1-2*min(j,h-1-j);
+    int edge=dy>0 ? r : 0;
+    if (edge) {
+      glassCorner(row,x,w,r,dy,lo,min(hi,edge),color,alpha);
+      glassCorner(row,x,w,r,dy,max(lo,w-edge),hi,color,alpha);
+    }
+    if (rim && j && j+1<h) {
+      if (!edge) {
+        if (!lo) row[x]=alpha==256 ? color : mix(row[x],color,alpha);
+        if (hi==w && w>1) row[x+w-1]=alpha==256 ? color : mix(row[x+w-1],color,alpha);
+      }
+      continue;
+    }
+    int start=max(lo,edge), end=min(hi,w-edge);
+    if (start>=end) continue;
+    U *p=row+(x+start);
+    if (alpha==256) fillSpan(p,end-start,color);
+    else for (int i=start;i<end;i++,p++) *p=mix(*p,color,alpha);
+  }
+}
+static void glass(int x,int y,int w,int h,int r,U color,int alpha) {
+  glassLayer(x,y,w,h,r,color,alpha,0);
 }
 static void card(int x, int y, int w, int h, U c) {
   glass(x, y, w, h, 9, c, 256);
@@ -45,7 +77,7 @@ static void surface(int x, int y, int w, int h, U c, int active) {
     for (int j = max(-10, -y); j < min(h + 22, H - y); j++) {
       int dy = max(0, max(24 - j, j - h + 25));
       for (int i = max(-16, -x); i < min(w + 16, W - x); i++) {
-        if (!dy && i == 18)
+        if (!dy && i >= 18 && i < w - 18)
           i = w - 18;
         if (x + i >= W)
           break;
@@ -59,7 +91,7 @@ static void surface(int x, int y, int w, int h, U c, int active) {
       }
     }
   }
-  glass(x, y, w, h, 18, active ? mint : muted, solid ? 256 : 65);
+  glassLayer(x, y, w, h, 18, active ? mint : muted, solid ? 256 : 65, solid || !palette);
   glass(x + 1, y + 1, w - 2, h - 2, 17, c, solid || !palette ? 256 : 232);
 }
 // Quadratic arcs, with a separate gradient on each ridge.

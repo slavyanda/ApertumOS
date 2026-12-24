@@ -107,9 +107,9 @@ static void keyboard(void) {
   assert(!xKeyboard(&k, (B[8]){128}) && logKeys[12]==91);
   assert(xKeyboard(&k, (B[8]){0}) && logKeys[13]==219);
   assert(!xKeyboard(&k, (B[8]){4}) && logKeys[14]==56);
-  assert(!xKeyboard(&k, (B[8]){2}) && logKeys[15]==184 && logKeys[16]==42);
-  assert(xKeyboard(&k, (B[8]){66}) && logKeys[17]==56);
-  assert(!xKeyboard(&k, (B[8]){0}) && logKeys[18]==170 && logKeys[19]==184);
+  assert(xKeyboard(&k, (B[8]){2}) && logKeys[15]==184 && logKeys[16]==42);
+  assert(!xKeyboard(&k, (B[8]){66}) && logKeys[17]==56);
+  assert(xKeyboard(&k, (B[8]){0}) && logKeys[18]==170 && logKeys[19]==184);
   assert(xScan(57)==58);
   assert(xScan(74)==71 && xScan(61) == 62 && xScan(82) == 72 && !xScan(255));
 }
@@ -196,11 +196,19 @@ static void reports(void) {
   XDevice *d = xh.dev;
   *d = (XDevice){.slot=1, .kind=X_KEYBOARD, .dci=3, .packet=8, .data=data,
                  .interrupt={commands,0,1}};
+  memset(events,0,sizeof events);
+  xh.events=(XRing){events,0,1};
+  xh.runtime=runtime;
+  xCollect();  // Early firmware display, controller not started
+  xh.running=1;
+  int before=length;
   xListen(d);
   for (U i=0; i<X_KEYS; i++) {
     data[2] = 4+i;
     assert(d->queued);
-    xRoute((XTrb){d->queued, X_SUCCESS<<24, (1<<24)|(3<<16)|(X_TRANSFER<<10)|1});
+    events[i]=(XTrb){d->queued, X_SUCCESS<<24, (1<<24)|(3<<16)|(X_TRANSFER<<10)|1};
+    xCollect();
+    assert(length==before); // No recursive input dispatch while rendering
     assert(d->keyCount == i+1);
   }
   assert(!d->queued);

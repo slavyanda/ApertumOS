@@ -6,6 +6,7 @@ import mmap
 from pathlib import Path
 import shutil
 import tempfile
+from mouse_test import boot_files
 import time
 
 from PIL import Image
@@ -65,9 +66,9 @@ def drag(q, upwards):
 
 def switch_folders(q):
     def action(y):
-        click(q, 286, 761, 'right')
-        q.wait('Files context menu', lambda p: p((400, 685)) == LIGHT and p((400, 645)) == LIGHT)
-        click(q, 260, y)
+        click(q, 655, 772, 'right')
+        q.wait('Files context menu', lambda p: p((756, 701)) == LIGHT and p((756, 661)) == LIGHT)
+        click(q, 640, y+16)
 
     def root(p):
         return p((850, 353)) == BLUE and p((850, 389)) != BLUE
@@ -89,7 +90,7 @@ def switch_folders(q):
 
 
 def select_files(q, disk, expected):
-    q.wait('boot to Files', lambda p: p((850, 310)) == BLUE, 45)
+    boot_files(q)
     time.sleep(.8)
     click(q, 555, 355)  # Downloads (inbox)
     q.wait('imported entries', lambda p: p((494, 358)) == BLUE and endpoint(p, 311))
@@ -151,9 +152,10 @@ def current(q, accepted):
 
 
 def dock(q, y):
-    click(q, 365, 762, 'right')
-    q.wait('terminal context menu', lambda p: p((482, 685)) == LIGHT and p((482, 645)) == LIGHT)
-    click(q, 350, y)
+    click(q, 751, 772, 'right')
+    q.wait('terminal context menu', lambda p: p((852, 701)) == LIGHT and p((852, 661)) == LIGHT)
+    click(q, 742, y+16)
+    q.wait('terminal menu dismissed', lambda p: p((852, 701)) != LIGHT or p((852, 661)) != LIGHT)
 
 
 def terminals(q):

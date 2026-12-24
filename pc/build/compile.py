@@ -31,6 +31,8 @@ if not Path('font.h').exists():
     ImageDraw.Draw(im).text((0,0),chr(1025 if i==320 else i if i<256 else i+784),fill=255,font=font)
     print('{'+','.join(map(str,im.tobytes()))+'},',file=f)
    print('};',file=f)
+  from ui_font import add_ui_font
+  add_ui_font(f,os.environ.get('FONT','DejaVuSansMono.ttf'))
 def compile_efi(name,defs,extra=[]):
  run('clang','-target','x86_64-windows-gnu','-Icompat','-I'+str(tls/'inc'),'-ffreestanding','-fno-stack-protector','-mno-red-zone','-fno-builtin','-mno-stack-arg-probe','-O2',*defs,'-c','kernel.c','-o',name+'.obj')
  run(lld,'/timestamp:0','/entry:boot','/subsystem:efi_application','/nodefaultlib','/out:'+name+'.EFI',name+'.obj','.tls/bearssl.lib',*extra)

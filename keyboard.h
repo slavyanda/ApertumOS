@@ -1,7 +1,7 @@
 // Set 1 make/break events. The right PS/2 Ctrl and Alt use distinct logical
 // codes. USB folds left/right into one event while either key remains down.
 static struct {
-  int ctrl, alt, shift, super, winTap, caps, capsDown, deleteDown;
+  int ctrl, alt, shift, super, winTap, layoutTap, caps, capsDown, deleteDown;
 } keyboard;
 
 static int keyboardShortcuts(void) {
@@ -14,6 +14,7 @@ static int keyboardShortcuts(void) {
 // Return true only for make codes which still need application dispatch.
 static int keyPress(int code) {
   int k=code&127, down=!(code&128);
+  if (down && k!=42 && k!=54 && k!=56 && k!=100) keyboard.layoutTap=0;
   if (k==83) {
     // A held PS/2 key can resend make codes even after focus has switched.
     if (down && keyboard.deleteDown) return 0;
@@ -50,8 +51,14 @@ static int keyPress(int code) {
   int bit=k==97 || k==54 || k==100 ? 2 : 1;
   if (down) *state|=bit;
   else *state&=~bit;
-  if (!both && keyboard.alt && keyboard.shift && !keyboard.ctrl && !keyboard.super &&
-      keyboardShortcuts()) ru^=1;
+  // Delay layout switching until the chord is released. Alt+Shift+Tab
+  // is a reverse task switch and must leave the typing language alone.
+  if (!both && keyboard.alt && keyboard.shift)
+    keyboard.layoutTap=!keyboard.ctrl && !keyboard.super && keyboardShortcuts();
+  if (both && !(keyboard.alt && keyboard.shift)) {
+    if (keyboard.layoutTap && keyboardShortcuts()) ru^=1;
+    keyboard.layoutTap=0;
+  }
   return 0;
 }
 

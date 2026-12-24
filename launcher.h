@@ -1,24 +1,28 @@
-// The same filtered list drives painting, keyboard focus and mouse dispatch.
+// The Start panel shares one layout and one list between click, keyboard
+// and paint paths. References in that list are rebuilt from the live index.
+enum { START_W=680, START_H=588, START_COLS=6, START_PAGE=14 };
 static char query[49];
-static int queryPos, choice, details;
+static int queryPos, choice, details, startAll, startKeyboard, startHeader;
 static void resetSearch(void) {
-  query[0] = 0;
-  choice = queryPos = 0;
+  query[0]=0;
+  choice=queryPos=startAll=startKeyboard=startHeader=0;
 }
-// Fold ASCII and Russian UTF-8 letters for case-insensitive search.
-static int foldByte(const unsigned char *s, int i) {
+
+// Case-insensitive matching for the same ASCII and Russian character set
+// as the text editor. Uppercase Р–Я cross the UTF-8 lead byte boundary.
+static int foldByte(const unsigned char *s,int i) {
   int c=s[i];
   if(c>='A' && c<='Z') return c+32;
-  if(i && s[i-1]==0xd0 && c>=0x90 && c<=0x9f) return c+32;
-  if(i && s[i-1]==0xd0 && c>=0xa0 && c<=0xaf) return c-32;
-  // Uppercase Р–Я cross the UTF-8 lead-byte boundary when lowercased.
   if(c==0xd0 && s[i+1]>=0xa0 && s[i+1]<=0xaf) return 0xd1;
-  if(i && s[i-1]==0xd0 && c>=0xa0 && c<=0xaf) return c-32;
   if(c==0xd0 && s[i+1]==0x81) return 0xd1;
-  if(i && s[i-1]==0xd0 && c==0x81) return 0x91;
+  if(i && s[i-1]==0xd0) {
+    if(c>=0x90 && c<=0x9f) return c+32;
+    if(c>=0xa0 && c<=0xaf) return c-32;
+    if(c==0x81) return 0x91;
+  }
   return c;
 }
-static int containsText(char *s, char *part) {
+static int containsText(char *s,char *part) {
   const unsigned char *a=(const unsigned char *)s,*b=(const unsigned char *)part;
   if(!*b) return 1;
   for(int i=0;a[i];i++){
@@ -28,115 +32,330 @@ static int containsText(char *s, char *part) {
   }
   return 0;
 }
-enum { ACTION=BUILTIN+COUNT };
-static char *actions[]={"Задачи","Питание","Корзина","Блокировка"};
-static char *terms[]={"диспетчер задач tasks","питание выключение power","корзина trash","блокировка lock"};
-static int launchList[COUNT+BUILTIN+4];
-static int results(int *ids) {
-  static char *names[] = {"обзор система home overview", "файлы папки files",
-    "блокнот текст заметки notes editor", "терминал консоль terminal shell",
-    "настройки параметры оформление тема звук громкость мышь пароль экран обои settings appearance sound volume display", "секундомер таймер timer", "калькулятор calculator",
+static int startBefore(char *s,char *t) {
+  const unsigned char *a=(const unsigned char *)s,*b=(const unsigned char *)t;
+  for(int i=0;;i++) {
+    int delta=foldByte(a,i)-foldByte(b,i);
+    if(delta || !a[i]) return delta<0;
+  }
+}
+
+enum { ACTION=BUILTIN+COUNT, START_TASKS=ACTION, START_POWER, START_TRASH, START_LOCK };
+static char *actions[]={"Диспетчер задач","Питание","Корзина","Блокировка"};
+typedef struct { int id; char *label; } StartItem;
+static StartItem launchList[COUNT+BUILTIN+4];
+static int startGrid(void) { return !startAll && !*query; }
+
+static int startResults(void) {
+  static char *names[] = {"обзор система home overview", "файлы папки проводник files explorer",
+    "блокнот текст заметки notes editor notepad", "терминал консоль terminal shell cmd",
+    "настройки параметры оформление тема звук громкость мышь пароль экран обои settings appearance sound volume display",
+    "секундомер таймер timer", "калькулятор calculator",
     "рисование рисунок пейнт paint", "галерея фото gallery", "игры games",
 #ifdef APERTUM_VM
     "браузер интернет browser web",
 #endif
   };
-  int count=0;
-  for (int i=0;i<BUILTIN;i++)
-    if (containsText(names[i],query)) ids[count++]=i;
-  for(int j=0;j<COUNT;j++)
-    if(nodes[j].parent==APPS && nodes[j].type==APP && !hidden(j) &&
-       (containsText(nodes[j].name,query) || (okPkg(j) && containsText(((Package *)files[j])->name,query)))) ids[count++]=BUILTIN+j;
-  if(*query){
-    for(int i=0;i<4;i++)if(containsText(terms[i],query))ids[count++]=ACTION+i;
-    for(int j=0;j<COUNT;j++)if(nodes[j].type && !hidden(j) &&
-      !(nodes[j].parent==APPS && nodes[j].type==APP) &&
-      containsText(nodes[j].name,query))ids[count++]=BUILTIN+j;
-  }
-  if(choice>=count) choice=0;
-  return count;
-}
-static void launchId(int id) {
-  if(id>=ACTION){
-    menu=0;
-    if(id==ACTION)modal(TASKS);
-    if(id==ACTION+1)modal(POWER);
-    if(id==ACTION+2){form=0;pkgView=-1;enterDir(ROOT);fileKey(0,'b');openapp(FILES);}
-    if(id==ACTION+3)powerChoice(0);
-    return;
-  }
-  if(id>=BUILTIN && nodes[id-BUILTIN].type!=APP){
-    int j=id-BUILTIN;
-    if(hidden(j))return;
-    form=0;pkgView=-1;enterDir(nodes[j].parent);
-    for(int i=0;i<items;i++)if(focusList[i]==j){
-      selection=i;page=i/8;openapp(FILES);
-      if(nodes[j].type==DIR||nodes[j].type==TXT)activateEntry();
-      break;
+  static char *terms[]={"диспетчер задач задачи tasks","питание выключение перезагрузка power",
+                        "корзина trash recycle","блокировка заблокировать lock"};
+  int n=0;
+  for(int i=0;i<BUILTIN;i++)
+    if(containsText(title[i],query) || containsText(names[i],query)) launchList[n++]=(StartItem){i,title[i]};
+
+  if(startGrid()) {
+#ifndef APERTUM_VM
+    launchList[n++]=(StartItem){START_TASKS,"Задачи"};
+#endif
+    launchList[n++]=(StartItem){START_TRASH,actions[2]};
+  } else {
+    for(int j=0;j<COUNT;j++) {
+      if(nodes[j].parent!=APPS || nodes[j].type!=APP || hidden(j)) continue;
+      char *name=okPkg(j) ? ((Package *)files[j])->name : nodes[j].name;
+      if(containsText(name,query) || containsText(nodes[j].name,query))
+        launchList[n++]=(StartItem){BUILTIN+j,name};
     }
+    if(!*query) {
+      // Sort the application directory only. Search keeps applications
+      // before system commands and file hits regardless of language.
+      for(int i=1;i<n;i++) {
+        StartItem current=launchList[i];
+        int j=i;
+        while(j && startBefore(current.label,launchList[j-1].label)) {
+          launchList[j]=launchList[j-1];
+          j--;
+        }
+        launchList[j]=current;
+      }
+    } else {
+      for(int i=0;i<4;i++)
+        if(containsText(terms[i],query)) launchList[n++]=(StartItem){ACTION+i,actions[i]};
+      for(int j=0;j<COUNT;j++)
+        if(nodes[j].type && !hidden(j) && nodes[j].type!=APP && containsText(nodes[j].name,query))
+          launchList[n++]=(StartItem){BUILTIN+j,nodes[j].name};
+    }
+  }
+  if(choice>=n) choice=0;
+  return n;
+}
+
+static void launchId(int id) {
+  menu=0;
+  if(id<BUILTIN) { openLocal(id); return; }
+  if(id==START_TASKS) { modal(TASKS); return; }
+  if(id==START_POWER) { modal(POWER); return; }
+  if(id==START_LOCK) { powerChoice(0); return; }
+  if(id==START_TRASH) {
+    openLocal(FILES);
+    form=0;pkgView=-1;enterDir(ROOT);fileKey(0,'b');
     return;
   }
-  if(id<BUILTIN) openLocal(id);
-  else if(!spawn(id-BUILTIN)) {enterDir(APPS);openapp(FILES);}
+  int j=id-BUILTIN;
+  if(j<0 || j>=COUNT || !nodes[j].type || hidden(j)) return;
+  if(nodes[j].type==APP && spawn(j)) return;
+  // Select the correct Files instance before modifying its folder state.
+  openLocal(FILES);
+  form=0;pkgView=-1;enterDir(nodes[j].parent);
+  for(int i=0;i<items;i++) if(focusList[i]==j) {
+    selection=i;page=i/FILE_ROWS;
+    if(nodes[j].type==DIR || nodes[j].type==TXT) activateEntry();
+    break;
+  }
+}
+
+static void startSwitch(void) {
+  int all=startGrid();
+  resetSearch();
+  startAll=all;
+}
+static int startPage(int n,int delta) {
+  if(startGrid() || !n) return 0;
+  int p=clamp(choice/START_PAGE+delta,0,(n-1)/START_PAGE);
+  if(p==choice/START_PAGE) return 0;
+  choice=p*START_PAGE;
+  startKeyboard=1;
+  startHeader=0;
+  return 1;
+}
+static int launcherScroll(int rows) {
+  if(!rows || !hit((W-START_W)/2,H-76-START_H,START_W,START_H)) return 0;
+  return startPage(startResults(),rows>0 ? 1 : -1);
 }
 static void launcherKey(int k,char c) {
-  int n=results(launchList);
+  int n=startResults();
   if(k==1){menu=0;return;}
-  if(k==28){if(n)launchId(launchList[choice]);return;}
-  if(k==72||k==80||k==15||k==75||k==77){
-    int d=k==72?-3:k==80?3:k==75?-1:1;
-    if(n)choice=(choice+d+3*n)%n;
+  if(k==15){startHeader^=1;startKeyboard=1;return;}
+  if(k==28) {
+    if(startHeader) startSwitch();
+    else if(n) launchId(launchList[choice].id);
+    return;
+  }
+  if(k==73 || k==81){startPage(n,k==73 ? -1 : 1);return;}
+  if(k==72 || k==80 || k==75 || k==77){
+    int cols=startGrid() ? START_COLS : n>2 ? 2 : 1;
+    int d=k==72 ? -cols : k==80 ? cols : k==75 ? -1 : 1;
+    if(n) choice=(choice+n*cols+d)%n;
+    startKeyboard=1;
+    startHeader=0;
     return;
   }
   if(!*query && k>=2 && k<=11){openLocal(k-2);return;}
-  if(k==14||k==83||k==79||c){edit(query,&queryPos,sizeof query,k,c,ru);choice=0;}
+  if(k==14 || k==83 || k==79 || c) {
+    edit(query,&queryPos,sizeof query,k,c,ru);
+    choice=startHeader=0;
+    startKeyboard=!!*query;
+  }
 }
-static void launcher(int click){
-  int x=12,y=H-658,n=results(launchList),base=choice/12*12;
-  if(click && !hit(x,y,444,580)){menu=0;return;}
-  if(!click){
-    surface(x,y,444,580,ink,1);
-    card(x+18,y+18,322,40,panel);
-    int start=tailStart(query,queryPos,29), col=0;
-    for(int p=start;p<queryPos;p=step(query,p)) col++;
-    txt(x+31,y+29,*query?white:muted,*query?clipName(query+start,30):"Программы, файлы, действия");
-    box(x+30+9*col,y+29,2,18,mint);
-    if(*query) txt(x+318,y+29,white,"x");
-    button(x+350,y+21,76,ru?"RU":"EN",0);
-    txt(x+24,y+75,white,n?(*query?"Результаты":"Приложения"):"Ничего не найдено");
-    if(n>12)button(x+278,y+67,148,"Далее",0);
+
+static int startIcon(int id) {
+  if(id<BUILTIN) return id;
+  if(id==START_TRASH) return ICON_TRASH;
+  if(id==START_TASKS) return ICON_COMPUTER;
+  if(id>=ACTION) return SET;
+  int type=nodes[id-BUILTIN].type;
+  return type==APP || type==PKG ? BUILTIN : type==TXT ? NOTE : FILES;
+}
+static char *startDetail(int id) {
+  if(id<BUILTIN) return "Приложение";
+  if(id>=ACTION) return "Система";
+  Node *t=nodes+id-BUILTIN;
+  if(t->type==APP) return "Пакет A1";
+  if(t->type==DIR) return "Папка";
+  return t->parent==ROOT ? "Главная" : nodes[t->parent].name;
+}
+
+static void startChevron(int x,int y,int dir) {
+  for(int i=0;i<6;i++) {
+    box(x+i*dir,y+i,2,2,white);
+    box(x+i*dir,y+10-i,2,2,white);
+  }
+}
+static void startSearch(int x,int y) {
+  glass(x,y,620,46,23,muted,55);
+  glass(x+1,y+1,618,44,22,panel,256);
+  box(x+26,y+44,568,2,mint);
+  glass(x+17,y+14,15,15,7,muted,256);
+  glass(x+19,y+16,11,11,5,panel,256);
+  for(int i=0;i<7;i++) box(x+29+i,y+26+i,2,2,muted);
+  if(*query) txt(x+48,y+14,white,query);
+  else uiText(x+52,y+14,muted,"Поиск приложений, файлов и параметров");
+  int glyphs=0;
+  for(int p=0;p<queryPos;p=step(query,p)) glyphs++;
+  box(x+48+9*glyphs,y+14,2,18,mint);
+  if(*query) {
+    U fg=hit(x+506,y+7,34,32) ? mint : muted;
+    for(int i=0;i<11;i++) {
+      box(x+517+i,y+17+i,2,2,fg);
+      box(x+527-i,y+17+i,2,2,fg);
+    }
+  }
+  glass(x+550,y+7,57,32,16,hit(x+550,y+7,57,32)?light:ink,256);
+  uiText(x+568,y+14,white,ru ? "RU" : "EN");
+}
+static int startRow(int x,int y,int id,char *name,char *hint,int active,int click) {
+  int over=hit(x,y,302,52);
+  if(click) {
+    if(over) launchId(id);
+    return over;
+  }
+  if(active || over) glass(x,y,302,52,9,over ? light : panel,256);
+  if(active) glass(x,y+12,3,28,1,mint,256);
+  icon(startIcon(id),x+12,y+9);
+  uiText(x+60,y+6,white,uiLabel(name,230));
+  uiText(x+60,y+27,muted,uiLabel(hint,230));
+  return 0;
+}
+static void startPinned(int x,int y,int click) {
+  for(int i=0;i<START_COLS*2;i++) {
+    int u=x+28+i%START_COLS*104,v=y+134+i/START_COLS*93;
+    int over=hit(u,v,104,86);
+    StartItem item=launchList[i];
+    if(click) {
+      if(over) { launchId(item.id); return; }
+    } else {
+      int active=startKeyboard && !startHeader && choice==i;
+      if(over || active) glass(u,v,104,86,10,over ? light : panel,256);
+      if(active) glass(u+36,v+81,32,3,1,mint,256);
+      icon(startIcon(item.id),u+35,v+11);
+      char *label=uiLabel(item.label,101);
+      uiText(u+(104-uiWidth(label))/2,v+55,white,label);
+    }
+  }
+  if(!click) uiText(x+45,y+342,white,"Рекомендуем");
+  // Use only live shortcuts. The current document may have been recycled
+  // and a session may have just started without any recent apps.
+  int folder=cwd>=0 && cwd<COUNT && !hidden(cwd) ? cwd : INBOX;
+  for(int i=0;i<2;i++) {
+    int a=recent[i],v=y+374+58*i;
+    if(a>=0) {
+      if(startRow(x+29,v,a,title[a],"Недавно открыто",0,click)) return;
+    } else {
+      int f=idByName(ROOT,i ? "Изображения" : "Документы");
+      if(f>=0 && f!=folder && nodes[f].type==DIR && !hidden(f)) {
+        if(startRow(x+29,v,BUILTIN+f,nodes[f].name,"Папка",0,click)) return;
+      } else {
+        a=i ? (recent[0]==SET ? VIEW : SET) : HOME;
+        if(startRow(x+29,v,a,title[a],"Приложение",0,click)) return;
+      }
+    }
+  }
+  if(file>=0 && file<COUNT && nodes[file].type==TXT && !hidden(file))
+    if(startRow(x+349,y+374,BUILTIN+file,nodes[file].name,"Текстовый документ",0,click)) return;
+  if(nodes[folder].type==DIR && !hidden(folder))
+    startRow(x+349,y+432,BUILTIN+folder,folder==INBOX ? "Загрузки" : nodes[folder].name,
+             "Папка",0,click);
+}
+static void startDirectory(int x,int y,int n,int click) {
+  if(!n && !click) {
+    char *message="Ничего не найдено";
+    uiText(x+(START_W-uiWidth(message))/2,y+279,muted,message);
+  }
+  int first=choice/START_PAGE*START_PAGE;
+  for(int i=0;i<START_PAGE && first+i<n;i++) {
+    StartItem item=launchList[first+i];
+    if(startRow(x+29+i%2*320,y+132+i/2*54,item.id,item.label,startDetail(item.id),
+                !startHeader && choice==first+i,click)) return;
+  }
+  if(n<=START_PAGE) return;
+  int end=first+START_PAGE;
+  if(!click) {
+    int u=uiText(x+258,y+99,muted,num(first/START_PAGE+1));
+    u=uiText(u,y+99,muted," / ");
+    uiText(u,y+99,muted,num((n+START_PAGE-1)/START_PAGE));
+  }
+  for(int i=0;i<2;i++) {
+    if(i ? end>=n : !first) continue;
+    int u=x+348+42*i;
+    int over=hit(u,y+92,36,32);
+    if(click) {
+      if(over) { startPage(n,i ? 1 : -1); return; }
+    } else {
+      card(u,y+92,36,32,over ? light : panel);
+      startChevron(u+(i ? 15 : 20),y+102,i ? 1 : -1);
+    }
+  }
+}
+static void startFooter(int x,int y,int click) {
+  int account=hit(x+30,y+10,256,52),tasks=hit(x+388,y+14,178,42),power=hit(x+600,y+14,42,42);
+  if(click) {
+    if(account) launchId(START_LOCK);
+    if(tasks) launchId(START_TASKS);
+    if(power) launchId(START_POWER);
+    return;
+  }
+  box(x,y,START_W-2,1,light);
+  U footer=mix(ink,light,132);
+  glass(x,y+1,START_W-2,68,16,footer,256);
+  box(x,y+1,START_W-2,16,footer);
+  if(account) card(x+30,y+10,256,52,panel);
+  glass(x+43,y+16,38,38,19,mint,256);
+  glass(x+56,y+22,12,12,6,ink,256);
+  glass(x+51,y+36,22,12,6,ink,256);
+  uiText(x+94,y+15,white,liveMode ? "Сеанс Live" : "Локальный сеанс");
+  uiText(x+94,y+36,muted,"Заблокировать");
+  if(tasks) card(x+388,y+14,178,42,panel);
+  uiText(x+410,y+26,white,"Диспетчер задач");
+  if(power) card(x+600,y+14,42,42,panel);
+  for(int i=-10;i<=10;i++) for(int j=-10;j<=10;j++) {
+    int d=i*i+j*j;
+    if(d>=65 && d<=103 && (j>0 || i<-4 || i>4)) dot(x+621+i,y+36+j,white);
+  }
+  box(x+620,y+23,2,12,white);
+}
+
+static void launcher(int click) {
+  int x=(W-START_W)/2, y=H-76-START_H;
+  if(click && !hit(x,y,START_W,START_H)) {menu=0;return;}
+  int n=startResults(),grid=startGrid();
+  int toggle=hit(x+470,y+92,170,32);
+  if(click) {
+    if(hit(x+580,y+34,57,32)) {ru^=1;return;}
+    if(*query && hit(x+536,y+34,34,32)) {resetSearch();return;}
+    if(hit(x+30,y+27,620,46)) {
+      int col=max(0,(mx-x-78+4)/9);
+      queryPos=0;
+      while(col-- && query[queryPos]) queryPos=step(query,queryPos);
+      startHeader=0;
+      return;
+    }
+    if(toggle) {startSwitch();return;}
   } else {
-    if(hit(x+350,y+21,76,34)){ru^=1;return;}
-    if(hit(x+307,y+18,33,40)){resetSearch();return;}
-    if(n>12 && hit(x+278,y+67,148,34)){choice=base+12<n?base+12:0;return;}
+    surface(x,y,START_W,START_H,ink,1);
+    startSearch(x+30,y+27);
+    uiText(x+45,y+99,white,grid ? "Закреплённые" : *query ? "Результаты поиска" : "Все приложения");
+    if(startHeader) card(x+468,y+90,174,36,mint);
+    card(x+470,y+92,170,32,toggle ? light : panel);
+    if(grid) {
+      uiText(x+484,y+99,white,"Все приложения");
+      startChevron(x+620,y+102,1);
+    } else {
+      startChevron(x+520,y+102,-1);
+      uiText(x+535,y+99,white,"Назад");
+    }
   }
-  for(int j=0;j<12 && base+j<n;j++){
-    int id=launchList[base+j],u=x+18+136*(j%3),v=y+105+76*(j/3);
-    if(click){if(hit(u,v,134,74)){launchId(id);return;}continue;}
-    if(hit(u,v,134,74)||base+j==choice)card(u,v,134,74,light);
-    if(base+j==choice) box(u+45,v+71,44,2,mint);
-    icon(id<BUILTIN?id:id>=ACTION?SET:nodes[id-BUILTIN].type==APP?BUILTIN:FILES,u+50,v+7);
-    char *label=id>=ACTION?actions[id-ACTION]:id<BUILTIN?title[id]:clipName(nodes[id-BUILTIN].name,12);
-    int len=0;for(int a=0;label[a];a=step(label,a))len++;
-    txt(u+67-len*9/2,v+48,white,label);
-  }
-  if(!click){
-    box(x+20,y+420,404,1,light);
-    txt(x+24,y+433,muted,"Недавние");
-    button(x+18,y+516,116,"Задачи",0);
-    button(x+145,y+516,144,"Программы",0);
-    button(x+300,y+516,126,"Питание",0);
-  }
-  for(int i=0;i<2;i++)if(recent[i]>=0){
-    int u=x+18+i*206;
-    if(!click) button(u,y+460,198,title[recent[i]],0);
-    else if(hit(u,y+460,198,34)){openLocal(recent[i]);return;}
-  }
-  if(click){
-    if(hit(x+18,y+516,116,34))modal(TASKS);
-    if(hit(x+145,y+516,144,34)){form=0;pkgView=-1;enterDir(APPS);openapp(FILES);}
-    if(hit(x+300,y+516,126,34))modal(POWER);
-  }
+  if(click && my>=y+518) {startFooter(x+1,y+518,1);return;}
+  if(grid) startPinned(x,y,click);
+  else startDirectory(x,y,n,click);
+  if(!click) startFooter(x+1,y+518,0);
 }
 static void launcherClick(void){launcher(1);}
 static void drawLauncher(void){launcher(0);}

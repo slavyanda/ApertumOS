@@ -27,6 +27,7 @@ static void closeApp(int a) {
   if (a == BROWSER)
     browserClose();
   if (a == FILES) {
+    folderHistory=(FolderHistory){0};
     clearRange();
     form = 0;
     pkgView = -1;
@@ -46,7 +47,7 @@ static void closeApp(int a) {
     memset(draft,0,sizeof draft);
     scrollRows = draftPos = cursor = hist = waiting = 0;
     indexh = -1;
-    logline("Apertum shell Native 07   |   help");
+    logline("Apertum shell Native 08   |   help");
   }
   releaseCopy(a);
 }
@@ -63,6 +64,7 @@ void modal(int mode) {
   if (mode == TASKS) taskList();
 }
 void endSession() {
+  fileClipboard.count=0;
   // Closing extra slots first prevents a promotion during logout.
   for (int i = windowCount - 1; i >= 0; i--)
     closeApp(i);

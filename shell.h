@@ -1,7 +1,6 @@
 // Desktop controls and session notifications.
-#ifndef DOCK_CELL
-#define DOCK_CELL 42
-#endif
+#include "taskbar_layout.h"
+#include "placement.h"
 static char *events[5];
 static int unread, hoverLift[APP_END];
 static void notify(char *message) {
@@ -31,7 +30,7 @@ static void setWall(int n) {
   if (!background)
     theme = n;
   landscape();
-  char *messages[] = {"Обои / Озеро", "Обои / Лагуна", "Обои / Янтарь",
+  char *messages[] = {"Обои / Волна", "Обои / Лагуна", "Обои / Янтарь",
                       "Обои / Сияние", "Обои / Дюны"};
   notify(messages[n]);
 }
@@ -44,6 +43,7 @@ static void setPalette(int n) {
 }
 static int animate(void) {
   int update = 0;
+  Taskbar bar=taskbarLayout();
   for (int i = 0; i < windowCount; i++) {
     if (win[i].lift) {
       win[i].lift = still ? 0 : max(0, win[i].lift - 1);
@@ -51,8 +51,8 @@ static int animate(void) {
     }
     if (i>=APP_END) continue;
     int target =
-        !still && !lock && !dialog && hit(226 + i * DOCK_CELL, dockY, DOCK_CELL, 64)
-            ? 6
+        !still && !lock && !dialog && hit(barIconX(&bar,i),dockY,bar.cell,56)
+            ? 2
             : 0;
     if (hoverLift[i] != target) {
       hoverLift[i] += target > hoverLift[i] ? 1 : -1;
@@ -94,7 +94,7 @@ static void settings(int x,int y) {
     for(int i=0;i<3;i++)button(u+138*i,v+64,132,pal[i],palette==i&&!autoTheme);
     settingRow(u,v+108,"Тема по времени","Авто  07:00 - 19:00",autoTheme);
     txt(u,v+178,muted,"Фон рабочего стола");
-    char *walls[]={"Озеро","Лагуна","Янтарь","Сияние","Дюны"};
+    char *walls[]={"Волна","Лагуна","Янтарь","Сияние","Дюны"};
     for(int i=0;i<5;i++)button(u+(i%3)*138,v+202+(i/3)*40,132,walls[i],wallNumber()==i);
     button(u,v+292,200,still?"Анимация  выкл":"Анимация  вкл",!still);
     button(u+208,v+292,204,solid?"Прозрачность  выкл":"Прозрачность  вкл",!solid);
@@ -140,8 +140,53 @@ static void settingsClick(int x,int y) {
     if(hit(u,v+182,300,34))lock=passlen?3:1;
   }
 }
+#include "calendar.h"
+static int calendarMonth=-1;
+static void notifications(int click) {
+  int x=W-408,y=dockY-606;
+  int today=rtc(7),m=rtc(8),year=rtc(9);
+  int current=m>=1 && m<=12 && year>=0 && year<=99 ? year*12+m-1 : -1;
+  int month=calendarMonth<0 ? current : calendarMonth;
+  if (click) {
+    if (hit(x+253,y+12,116,34)) memset(events,0,sizeof events);
+    else if (hit(x+163,y+267,98,34)) calendarMonth=-1;
+    else if (hit(x+270,y+267,46,34) && month>0) calendarMonth=month-1;
+    else if (hit(x+324,y+267,46,34) && month>=0 && month<1199) calendarMonth=month+1;
+    else if (!hit(x,y,392,592)) popup=0;
+    return;
+  }
+  surface(x,y,392,592,ink,1);
+  uiText(x+22,y+20,white,"Центр уведомлений");
+  button(x+253,y+12,116,"Очистить",0);
+  if (!events[0]) uiText(x+105,y+136,muted,"Нет новых уведомлений");
+  for (int i=0;i<5 && events[i];i++) {
+    card(x+18,y+56+39*i,356,35,panel);
+    uiText(x+30,y+64+39*i,white,uiLabel(events[i],332));
+  }
+  box(x+18,y+255,356,1,light);
+  if (month<0) {
+    uiText(x+22,y+275,muted,"Не удалось получить дату");
+    return;
+  }
+  static const char *names[]={"Январь","Февраль","Март","Апрель","Май","Июнь",
+      "Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"};
+  static const char *week[]={"Пн","Вт","Ср","Чт","Пт","Сб","Вс"};
+  int end=uiText(x+22,y+275,white,names[month%12]);
+  uiText(end+8,y+275,white,num(2000+month/12));
+  button(x+163,y+267,98,"Сегодня",0);
+  button(x+270,y+267,46,"<",0);
+  button(x+324,y+267,46,">",0);
+  for (int i=0;i<7;i++)
+    uiText(x+46+50*i-uiWidth(week[i])/2,y+318,muted,week[i]);
+  int day=firstWeekday(month);
+  for (int i=1;i<=monthLength(month);i++,day++) {
+    int u=x+46+50*(day%7),v=y+355+38*(day/7),active=month==current && i==today;
+    if (active) glass(u-17,v-8,34,34,17,mint,256);
+    char *label=num(i);
+    uiText(u-uiWidth(label)/2,v,active?ink:white,label);
+  }
+}
 static void drawShell(void) {
-  glass(W-115,H-39,14,14,7,unread?mint:muted,256);
   if (popup == 1) {
     char *items[] = {"Новая заметка", "Новая папка",    "Терминал",
                      "Сменить обои",  "Персонализация", "Корзина"};
@@ -149,31 +194,10 @@ static void drawShell(void) {
     for (int i = 0; i < 6; i++)
       button(px + 12, py + 12 + i * 44, 232, items[i], 0);
   }
-  if (popup == 2) {
-    surface(midX + 616, 50, 394, 332, ink, 1);
-    txt(midX + 638, 72, mint, "Центр уведомлений");
-    button(midX + 875, 64, 116, "Очистить", 0);
-    if (!events[0])
-      txt(midX + 638, 135, muted, "Нет новых событий");
-    for (int i = 0; i < 5 && events[i]; i++) {
-      card(midX + 634, 112 + 50 * i, 358, 42, panel);
-      txt(midX + 649, 124 + 50 * i, white, events[i]);
-    }
-  }
+  if (popup == 2) notifications(0);
 }
 static int shellClick(void) {
-  if (hit(W-122,H-56,120,48)) {
-    popup = popup == 2 ? 0 : 2;
-    menu = unread = 0;
-    return 1;
-  }
-  if (popup == 2) {
-    if (hit(midX + 875, 64, 116, 34))
-      memset(events, 0, sizeof events);
-    else if (!hit(midX + 616, 50, 394, 332))
-      popup = 0;
-    return 1;
-  }
+  if (popup == 2) { notifications(1); return 1; }
   if (popup == 1) {
     popup = 0;
     for (int i = 0; i < 6; i++)
@@ -193,8 +217,10 @@ static int shellClick(void) {
           openapp(TERM);
         if (i == 3)
           setWall((wallNumber() + 1) % 5);
-        if (i == 4)
-          openapp(SET);
+        if (i == 4) {
+          openLocal(SET);
+          settingsPage=1;
+        }
         if (i == 5) {
           form = 0;
           pkgView = -1;

@@ -3,6 +3,7 @@ static char typed[256];
 static int namePos;
 static void activateEntry(void);
 #include "file_selection.h"
+#include "file_commands.h"
 static void prompt(int action) {
   notice = "";
   if (trashView ? action != 4 : (cwd == APPS || (action == 1 && cwd == INBOX)))
@@ -104,7 +105,7 @@ static void activateEntry() {
     return;
   }
   if (nodes[i].type == DIR)
-    enterDir(i);
+    visitFolder(i,0);
   else if (nodes[i].type == TXT)
     openText(i);
   else if (nodes[i].type == A4_STREAM)
@@ -142,6 +143,7 @@ static void packageAction(int k) {
     }
   }
 }
+static void fileRename(void);
 static void fileKey(int k, char c) {
   if (form) {
     formKey(k, c);
@@ -158,9 +160,7 @@ static void fileKey(int k, char c) {
     return;
   }
   if (c == 'b' || (trashView && k == 14)) {
-    trashView ^= 1;
-    selection = 0;
-    listDir();
+    visitFolder(cwd,!trashView);
     return;
   }
   if (trashView && k == 83) {
@@ -172,7 +172,7 @@ static void fileKey(int k, char c) {
   if (c == 'm')
     prompt(1);
   if (c == 'r')
-    prompt(2);
+    fileRename();
   if (k == 83)
     prompt(3);
   if (c == 'n')
@@ -182,11 +182,164 @@ static void fileKey(int k, char c) {
     listDir();
   }
   if (k == 14 && cwd != ROOT)
-    enterDir(nodes[cwd].parent);
+    visitFolder(nodes[cwd].parent,0);
   if (k == 28)
     activateEntry();
 }
-static void fileClick(int x, int y) {
+static void fileRename(void) {
+  if (!items || trashView || fileCount()!=1 || !removableFile(focusList[selection],0))
+    notice="Выберите один незащищённый файл или папку";
+  else prompt(2);
+}
+
+static int fileShortcut(int k, int ctrl, int shift, int alt, int super) {
+  fileClickId=-1;
+  if (super || form || pkgView>=0 || menu) return 0;
+  if (alt && !ctrl) {
+    if (k==75 || k==77) traverseFolders(k==75 ? -1 : 1);
+    else if (k==72) fileKey(14,0);
+    else if (k==28) fileKey(0,'i');
+    else return 0;
+  } else if (ctrl && !alt) {
+    if (k==30) fileSelectAll();
+    else if (k==46 || k==45) stageFiles(k==45);
+    else if (k==47) pasteFiles();
+    else if (k==49 && shift) prompt(1);
+    else return 0;
+  } else if (shift && (k==72 || k==80 || k==73 || k==81)) {
+    extendRange(selection+(k==72 ? -1 : k==80 ? 1 : k==73 ? -FILE_ROWS : FILE_ROWS));
+  } else if (k==60 && !alt && !ctrl) fileRename();
+  else return 0;
+  return 1;
+}
+
+// Popup coordinates and the selected files refer to the current view only.
+enum { FILE_ACTIONS=40 };
+static int fileMenuBlank;
+static void fileContext(int id) {
+  openapp(id);
+  if (form || pkgView>=0) return;
+  Window t=win[FILES];
+  int w=t.full ? W : t.w, h=t.full ? workHeight : t.h;
+  int x=(t.full ? 0 : t.x)+28+(w-640)/2+(w>=800 ? 80 : 0);
+  int y=(t.full ? 0 : t.y)+66+(h-420)/2+52;
+  if (!hit(x,y,570,FILE_ROWS*36)) return;
+  int row=fileViewport()+(my-y)/36;
+  fileMenuBlank=row>=items;
+  if (fileMenuBlank && trashView) return;
+  if (!fileMenuBlank && (row<fileFirst() || row>fileLast())) {
+    clearRange();
+    selection=row;
+  }
+  fileClickId=-1;
+  px=clamp(mx,4,W-262);
+  py=clamp(my,4,dockY-272);
+  popup=FILE_ACTIONS;
+}
+
+static void fileMenu(int click) {
+  enum { OPEN, COPY, CUT, PASTE, RENAME, DELETE_ENTRY, INFO, FOLDER, NEW_FILE, RESTORE };
+  static char *labels[]={"Открыть","Копировать","Вырезать","Вставить",
+                        "Переименовать","Удалить","Свойства","Новая папка",
+                        "Новый файл","Восстановить"};
+  static char *keys[]={"Enter","Ctrl+C","Ctrl+X","Ctrl+V","F2","Del",
+                      "Alt+Enter","Ctrl+Shift+N","N","Enter"};
+  static int normal[]={OPEN,COPY,CUT,PASTE,RENAME,DELETE_ENTRY,INFO};
+  static int empty[]={FOLDER,NEW_FILE,PASTE};
+  static int trash[]={RESTORE,DELETE_ENTRY,INFO};
+  int *commands=trashView ? trash : fileMenuBlank ? empty : normal;
+  int n=commands==normal ? 7 : 3;
+  if (!click) surface(px,py,258,16+n*36,panel,1);
+  else popup=0;
+  for (int i=0;i<n;i++) {
+    int y=py+8+36*i, action=commands[i];
+    int over=hit(px+7,y,244,36);
+    int enabled=(action!=PASTE || fileClipboard.count) &&
+                (action!=RENAME || (fileCount()==1 && removableFile(focusList[selection],0))) &&
+                ((action!=FOLDER && action!=NEW_FILE) || (cwd!=APPS && cwd!=INBOX));
+    if (!click) {
+      if (over && enabled) card(px+7,y,244,36,light);
+      uiText(px+16,y+9,enabled ? white : muted,labels[action]);
+      uiText(px+242-uiWidth(keys[action]),y+9,muted,keys[action]);
+    } else if (over && enabled) {
+      if (action==OPEN || action==RESTORE) activateEntry();
+      else if (action==COPY || action==CUT) stageFiles(action==CUT);
+      else if (action==PASTE) pasteFiles();
+      else if (action==RENAME) fileRename();
+      else if (action==DELETE_ENTRY) fileKey(83,0);
+      else if (action==INFO) fileKey(0,'i');
+      else if (action==FOLDER) prompt(1);
+      else if (action==NEW_FILE) newfile();
+      return;
+    }
+  }
+}
+
+static void fileToolbar(int x,int y,int click) {
+  for (int i=0;i<3;i++) {
+    int u=x+38*i, over=hit(u,y,34,34);
+    if (!click) {
+      card(u,y,34,34,over ? light : ink);
+      if (i==2) box(u+16,y+10,2,15,white);
+      else box(u+9,y+16,16,2,white);
+      for (int j=0;j<8;j++) {
+        if (i==2) {
+          box(u+16-j,y+9+j,2,2,white);
+          box(u+16+j,y+9+j,2,2,white);
+        } else {
+          int a=i ? 24-j : 8+j;
+          box(u+a,y+16-j,2,2,white);
+          box(u+a,y+16+j,2,2,white);
+        }
+      }
+    } else if (over) {
+      if (i==2) fileKey(14,0);
+      else traverseFolders(i ? 1 : -1);
+      return;
+    }
+  }
+  if (click) {
+    if (hit(x+114,y,184,34)) visitFolder(ROOT,0);
+    else if (hit(x+304,y,80,34)) {
+      if (trashView) activateEntry();
+      else newfile();
+    } else if (hit(x+390,y,86,34)) prompt(trashView ? 4 : 1);
+    else if (hit(x+482,y,88,34)) fileKey(0,'b');
+    return;
+  }
+  card(x+114,y,184,34,hit(x+114,y,184,34) ? light : ink);
+  char *folder=cwd==INBOX ? "Загрузки" : cwd==APPS ? "Программы"
+               : cwd==ROOT ? "Главная" : nodes[cwd].name;
+  if (trashView || cwd==ROOT) uiText(x+124,y+8,white,trashView ? "Корзина" : folder);
+  else {
+    uiText(x+124,y+8,muted,nodes[cwd].parent==ROOT ? "/ " : "../");
+    uiText(x+154,y+8,white,uiLabel(folder,136));
+  }
+  button(x+304,y,80,trashView ? "Вернуть" : "+ Файл",1);
+  button(x+390,y,86,trashView ? "Удалить" : "+ Папка",0);
+  button(x+482,y,88,trashView ? "Назад" : "Корзина",trashView);
+}
+
+static void fileStatus(int x,int y,int click) {
+  if (click) {
+    if (hit(x+478,y,40,20)) fileKey(73,0);
+    else if (hit(x+526,y,40,20)) fileKey(81,0);
+    return;
+  }
+  if (*notice) uiText(x,y,muted,uiLabel(notice,470));
+  else {
+    uiText(uiText(x,y,muted,"Элементов   "),y,white,num(items));
+    uiText(uiText(x+166,y,muted,"Выделено   "),y,white,num(fileCount()));
+    if (fileClipboard.count)
+      uiText(uiText(x+318,y,muted,"В буфере   "),y,white,num(fileClipboard.count));
+  }
+  if (items>FILE_ROWS) {
+    txt(x+494,y,hit(x+478,y,40,20) ? mint : muted,"<");
+    txt(x+542,y,hit(x+526,y,40,20) ? mint : muted,">");
+  }
+}
+
+static void fileClick(int x, int y, int shift) {
   if (form == 5) {
     form = 0;
     return;
@@ -207,26 +360,34 @@ static void fileClick(int x, int y) {
       packageAction(83);
     return;
   }
-  if (hit(x + 256, y, 96, 34))
-    fileKey(0, 'b');
-  else if (trashView && hit(x + 74, y, 174, 34)) {
-    if (hit(x + 74, y, 84, 34))
-      fileKey(28, 0);
-    else if (hit(x + 160, y, 88, 34))
-      fileKey(83, 0);
-  } else if (hit(x + 160, y, 88, 34))
-    prompt(1);
-  else if (hit(x, y, 66, 34))
-    fileKey(14, 0);
-  else if (hit(x + 74, y, 84, 34))
-    newfile();
-  else if (hit(x + 420, y, 70, 34))
-    fileKey(73, 0);
-  else if (hit(x + 500, y, 70, 34))
-    fileKey(81, 0);
-  else
-    filePress(x,y);
+  if (my<y+44) fileToolbar(x,y,1);
+  else if (my>=y+339) fileStatus(x,y+336,1);
+  else if (shift && hit(x,y+52,570,FILE_ROWS*36)) {
+    fileClickId=-1;
+    int row=fileViewport()+(my-y-52)/36;
+    if (row<items) extendRange(row);
+  }
+  else filePress(x,y);
 }
+static void fileIcon(int x,int y,int type) {
+  if (type==DIR) {
+    box(x,y+2,11,5,0xd78a1d);
+    box(x,y+5,24,15,0xeea937);
+    box(x+2,y+7,20,8,0xfff3d9);
+    box(x,y+9,24,11,0xffcb50);
+    box(x+1,y+9,22,1,0xffde8a);
+    return;
+  }
+  U accent=type==APP || type==PKG ? 0x7758c6
+           : type==BIN || type==A4_STREAM ? 0x008173 : 0x2870bd;
+  box(x+3,y,13,22,accent);
+  box(x+16,y+5,5,17,accent);
+  box(x+4,y+1,11,20,0xf6fcff);
+  box(x+15,y+6,5,15,0xf6fcff);
+  for (int i=0;i<5;i++) box(x+15,y+1+i,i+1,1,0x92bceb);
+  for (int i=0;i<3;i++) box(x+6,y+9+i*4,i==2 ? 8 : 12,2,accent);
+}
+
 static void explorer(int x, int y) {
   if (form == 5) {
     Node *node = &nodes[formIndex];
@@ -308,26 +469,17 @@ static void explorer(int x, int y) {
     txt(x, y + 302, mint, notice);
     return;
   }
-  button(x, y, 66, "..", 0);
-  button(x + 74, y, 84, trashView ? "Вернуть" : "+ Файл", 1);
-  button(x + 160, y, 88, trashView ? "Удалить" : "+ Папка", 0);
-  button(x + 256, y, 96, trashView ? "Назад" : "Корзина", trashView);
-  if (fileCount()<=1) txt(x + 362, y + 8, mint,
-      trashView     ? num(items)
-      : cwd == ROOT ? "/"
-                    : clipName(nodes[cwd].name, 6));
-  button(x + 420, y, 70, "<", 0);
-  button(x + 500, y, 70, ">", 0);
+  fileToolbar(x,y,0);
   if (!items)
-    txt(x, y + 80, muted, trashView ? "Корзина пуста" : "Папка пуста");
+    uiText(x, y + 80, muted, trashView ? "Корзина пуста" : "Папка пуста");
   int first = fileViewport();
   for (int i = 0; i < FILE_ROWS && first + i < items; i++) {
     int row = first + i, j = focusList[row], v = y + 52 + i * 36;
     Node *t = nodes + j;
     int marked=row>=fileFirst() && row<=fileLast();
     if(marked || hit(x,v,570,34)) card(x,v,570,34,marked?mint:light);
-    if(t->type==DIR){card(x+10,v+9,12,8,0xf2a524);card(x+10,v+12,24,15,0xffcb50);}else card(x+13,v+7,17,21,0x68aaf3);
-    txt(x+46,v+8,marked?ink:white,clipName(t->name,38));
+    fileIcon(x+10,v+6,t->type);
+    uiText(x+46,v+8,marked?ink:white,uiLabel(t->name,358));
 #ifdef APERTUM_AFS4
     if (t->type == A4_STREAM) {
       L size=a4Now[j].bytes;
@@ -337,14 +489,14 @@ static void explorer(int x, int y) {
       continue;
     }
 #endif
-    txt(x + 416, v + 8, marked ? ink : white,
+    uiText(x + 416, v + 8, marked ? ink : white,
         t->type == DIR   ? "Папка"
         : t->type == PKG ? "Пакет"
         : t->type == BIN ? "Байты"
         : t->type == APP ? "A1"
                          : "Текст");
     if (t->type != DIR)
-      txt(x + 506, v + 8, marked ? ink : white, num(t->size));
+      uiText(x + 506, v + 8, marked ? ink : white, num(t->size));
   }
   drawFileRange(x,y);
 }
@@ -360,7 +512,7 @@ static void placesPanel(int x,int y,int click){
     if(click){
       if(hit(x+6,v,136,34)){
         if(i==6){if(!trashView)fileKey(0,'b');}
-        else enterDir(j);
+        else visitFolder(j,0);
         return;
       }
     }else button(x+6,v,136,places[i],trashView?i==6:cwd==j);

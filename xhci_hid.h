@@ -136,7 +136,7 @@ static int xKeyIn(const B *report, U end, B usage) {
   return 0;
 }
 
-// Standalone Win acts on release, Alt+Shift when the chord is completed.
+// Standalone Win and Alt+Tab act on release, as does an otherwise unused Alt+Shift chord.
 // Both can change the desktop without a printable key in the report.
 static int xKeyboard(XDevice *d, const B *report) {
   int redraw=0;
@@ -157,9 +157,9 @@ static int xKeyboard(XDevice *d, const B *report) {
         key(modifiers[i] | (down ? 0 : 128));
     }
   }
-  if (((old[0]&0x88) && !(report[0]&0x88)) ||
-      ((report[0]&0x22) && (report[0]&0x44) &&
-       (!(old[0]&0x22) || !(old[0]&0x44)))) redraw=1;
+  if (((old[0]&0x44) && !(report[0]&0x44)) ||
+      ((old[0]&0x88) && !(report[0]&0x88)) ||
+      ((old[0]&0x22) && (old[0]&0x44) && !(report[0]&0x22))) redraw=1;
   for (U i = 2; i < 8; ++i) {
     int code = xScan(report[i]);
     if (code && !xKeyIn(old, 8, report[i]) && !xKeyIn(report, i, report[i])) {
@@ -238,9 +238,8 @@ static void xPorts(void) {
 static int xPoll(int otherButtons) {
   static L scanned;
   if (!xh.running) return 0;
-  XTrb e;
   int action = 0;
-  for (U n = 0; n < X_TRBS && xPop(&e); n++) xRoute(e);
+  xCollect();
   if (xh.op[1] & 0x1004) xh.fatal = 1;
   if (!xh.fatal && (xh.changes || ticks - scanned >= 25)) {
     scanned = ticks;

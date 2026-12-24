@@ -98,6 +98,24 @@ class Monitor:
         self.button(button, False)
 
 
+def wait_shell(q, before=None):
+    # The RESET event can arrive before firmware has cleared the previous
+    # desktop. On a cold desktop the two running-app indicators are absent.
+    def ready(p):
+        return ((before is None or q.resets > before)
+                and p((100, 744)) == p((1100, 744)) == (228, 237, 247)
+                and all(p((x, 791))[0] > 170 for x in (655, 751)))
+    q.wait('desktop taskbar', ready, 90)
+    time.sleep(.5)
+
+
+def boot_files(q, before=None):
+    wait_shell(q, before)
+    q.keys('f2')
+    q.wait('open Files', lambda p: p((850, 310)) == (18, 101, 197))
+    time.sleep(.5)
+
+
 def check_input(q, device):
     tablet = device in ('tablet', 'virtio', 'xhci-tablet')
     usb = device in ('mouse', 'tablet')
@@ -122,7 +140,7 @@ def check_input(q, device):
             q.move(-140, 0)
         q.wait('hover Live', lambda p: p((300, 410)) == active)
         q.click()
-    q.wait('Files window', lambda p: p((850, 310)) == blue, 30)
+    boot_files(q)
     if tablet:
         q.move(800, 420, True)
     else:
@@ -147,17 +165,17 @@ def check_input(q, device):
     q.button('left', False)
     q.wait('drag Files', lambda p: p((750, 260)) == blue)
     if tablet:
-        q.move(10, 10, True)
+        q.move(385, 772, True)
     else:
-        q.move(-900, -500)
+        q.move(-315, 622)
     q.click()
-    q.wait('launcher open', lambda p: p((120, 270)) == (228, 237, 247))
+    q.wait('launcher open', lambda p: p((640, 207)) == blue)
     q.click()
-    q.wait('launcher closed', lambda p: p((120, 270)) != (228, 237, 247))
+    q.wait('launcher closed', lambda p: p((640, 207)) != blue)
     if tablet:
         q.move(110, 150, True)
     else:
-        q.move(110, 150)
+        q.move(-275, -622)
     q.click('right')
     q.wait('context menu after release', lambda p: p((750, 260)) == blue
            and p((320, 175)) == (228, 237, 247))
@@ -166,6 +184,7 @@ def check_input(q, device):
 
 
 def check_native(q, device, trace):
+    blue = (18, 101, 197)
     # The only input path after ExitBootServices is the guest's xHCI driver.
     q.keys('esc')
     q.wait('USB keyboard', lambda p: p((320, 175)) != (228, 237, 247))
@@ -194,10 +213,11 @@ def check_native(q, device, trace):
         q.request('device_add', driver='usb-mouse', id='pointer', bus='xhci.0')
         time.sleep(1)
         q.move(-600, -300)
+        q.move(385, 772)
         q.click()
-        q.wait('click after reconnect', lambda p: p((120, 270)) == (228, 237, 247))
+        q.wait('click after reconnect', lambda p: p((640, 207)) == blue)
         q.click()
-        q.wait('close after reconnect', lambda p: p((120, 270)) != (228, 237, 247))
+        q.wait('close after reconnect', lambda p: p((640, 207)) != blue)
         print('PASS unplug with button down, reconnect and click', flush=True)
     q.keys('f4', *'input', 'ret', *'mem', 'ret', *'passed')
     # Compare "passed" in the self-test result to the same word typed at
@@ -222,9 +242,7 @@ def check_native(q, device, trace):
     if device in ('xhci-tablet', 'xhci-ide'):
         before = q.resets
         q.keys(*'reboot', 'ret', 'ret')
-        q.wait('guest reboot and desktop',
-               lambda p: q.resets > before and p((850, 310)) == (18, 101, 197), 40)
-        time.sleep(.5)
+        boot_files(q, before)
         origin = (452, 176)
         q.keys('f4')
         print('PASS guest reset and second boot', flush=True)
@@ -265,7 +283,7 @@ def run(device):
         if device == 'xhci-ide':
             cmd += ['-cpu', 'max', '-drive', 'file=reference.raw,format=raw,if=ide,index=0,snapshot=on']
         elif device == 'xhci-usb':
-            cmd += ['-drive', 'file=ApertumOS-Native07-USB.img,format=raw,if=none,snapshot=on,id=usb',
+            cmd += ['-drive', 'file=ApertumOS-Native08-USB.img,format=raw,if=none,snapshot=on,id=usb',
                     '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0']
         else:
             cmd += ['-cdrom', 'ApertumOS-0.7.7.1-Live-x86_64.iso']

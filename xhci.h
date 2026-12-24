@@ -130,6 +130,15 @@ static void xRoute(XTrb e) {
   }
 }
 
+// Only use in the main loop, outside synchronous command/transfer waits.
+// Drain completions and rearm HID input without dispatching callbacks.
+// This keeps a slow redraw from stretching a key release over the next press.
+static void xCollect(void) {
+  if (!xh.running || xh.fatal) return;
+  XTrb e;
+  for (U n=0;n<X_TRBS && xPop(&e);n++) xRoute(e);
+}
+
 // Completion pointers are physical TRB addresses, not just endpoint IDs.
 // Never recycle a slot's DMA memory after a lost command completion.
 static int xAwait(L address, U type, U *slot) {

@@ -4,6 +4,9 @@
 static L nextTab;
 static void adoptFrame(Window *to, Window *from) {
   to->x=from->x; to->y=from->y; to->w=from->w; to->h=from->h;
+  to->snapped=from->snapped;
+  to->restoreX=from->restoreX; to->restoreY=from->restoreY;
+  to->restoreW=from->restoreW; to->restoreH=from->restoreH;
   to->full=from->full; to->lift=from->lift;
   to->shown=from->shown; to->saved=from->saved; to->visible=from->visible;
   to->current=1;
@@ -91,10 +94,16 @@ static int localTab(int app) {
         return i;
   return -1;
 }
-static void openLocal(int app) {
-  int id=localTab(app);
-  openapp(id>=0 ? id : app);
+static int preferredWindow(int app) {
+  int sibling=localTab(app);
+  if (sibling>=0) return sibling;
+  for (int j=windowCount-1;j>=0;j--) {
+    int id=order[j];
+    if (win[id].active && win[id].owner==desk && appFor(id)==app) return id;
+  }
+  return app;
 }
+static void openLocal(int app) { openapp(preferredWindow(app)); }
 
 static void cycleTab(int id,int reverse) {
   int ids[BUILTIN], n=tabsIn(id,ids);

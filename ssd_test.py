@@ -17,7 +17,7 @@ from inbox import stage
 
 from storage_test import LIVE, Monitor, desktop, line, verify_word, make_image, fat_check
 
-USB = 'ApertumOS-Native07-USB.img'
+USB = 'ApertumOS-Native08-USB.img'
 MIB = 1 << 20
 WIDE = bytes(range(256))*300
 SAMPLE = bytes(range(256))*8192+b'final partial sector'
@@ -26,7 +26,9 @@ COLORS = {'list': '68aaf3', 'scan': '67d5e8', 'confirm': 'ffcb50',
 
 
 def wait(q, state):
-    q.wait(state, lambda p: p((295, 188)) == tuple(bytes.fromhex(COLORS[state])), 100)
+    # A full-device scan redraws its progress on the software framebuffer.
+    # Allow for unaccelerated TCG on shared hosts, particularly on NVMe.
+    q.wait(state, lambda p: p((295, 188)) == tuple(bytes.fromhex(COLORS[state])), 240)
     print('Reached', state, flush=True)
     capture(q, state)
 
@@ -162,7 +164,7 @@ def validate(disk, initial=False, wide=False):
             return raw[off:off+length]
         if initial:
             assert generation == 2 and len(items) == 6
-            assert contents('welcome.txt').startswith(b'ApertumOS Native 07')
+            assert contents('welcome.txt').startswith(b'ApertumOS Native 08')
             return
         assert contents('proof') == b'passed' and items['proof'][0] > 256*MIB
         off, size = items['big']

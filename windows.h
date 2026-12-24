@@ -5,7 +5,7 @@ void window(int id) {
     if (a==FILES) refreshFolder();
   }
   Window t = win[id];
-  int x = t.full ? 0 : t.x, y = t.full ? 40 : t.y, w = t.full ? W : t.w,
+  int x = t.full ? 0 : t.x, y = t.full ? 0 : t.y, w = t.full ? W : t.w,
       h = t.full ? workHeight : t.h;
   if (!still && !t.full && drag != id && sizing != id)
     y += t.lift * t.lift / 10;
@@ -60,7 +60,7 @@ void window(int id) {
     if (details) {
       char *keys[]={"Версия","Архитектура","Свободно при старте","Экран"};
       for(int i=0;i<4;i++) txt(x,y+109+37*i,muted,keys[i]);
-      txt(x+248,y+109,white,"Native 07");
+      txt(x+248,y+109,white,"Native 08");
       txt(x+248,y+146,white,"x86-64");
       txt(txt(x+248,y+183,white,num(ram/256)),y+183,white," МиБ");
       int pw=txt(x+248,y+220,white,num(W));
@@ -79,12 +79,7 @@ void window(int id) {
   if (a == FILES) {
     if(w>=800 && !form && pkgView<0){placesPanel(x-80,y,0);x+=80;}
     explorer(x, y);
-    if (pkgView < 0 && !form)
-      txt(x, y + 336, muted,
-          *notice ? notice
-          : trashView
-              ? "Enter Вернуть   Del Навсегда   I Свойства   B Назад"
-              : "M Папка   R Имя   Del В корзину   I Свойства   B Корзина");
+    if (pkgView < 0 && !form) fileStatus(x,y+336,0);
   }
   if (a >= BUILTIN)
     processWindow(a, x, y);
@@ -141,5 +136,13 @@ static void pointerFrame(void) {
     }
 }
 static void copyPixels(U *dst, U *src, L count) {
-  asm volatile("rep movsl" : "+D"(dst), "+S"(src), "+c"(count)::"memory");
+  // These are disjoint RAM surfaces. Full lines can use wide loads and
+  // stores, even on a software CPU that interprets REP one pixel at a time.
+  while (count>=16) {
+    __builtin_memcpy(dst,src,16*sizeof *dst);
+    dst+=16;
+    src+=16;
+    count-=16;
+  }
+  while (count--) *dst++=*src++;
 }

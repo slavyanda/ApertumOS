@@ -8,6 +8,7 @@ static int edidFound;
 static int displayValid;
 #ifdef APERTUM_VM
 static int svgaUpdate(int, int, int, int);
+static void xCollect(void);
 #endif
 typedef struct {
   U size;
@@ -131,6 +132,9 @@ static void presentDisplay(int left, int top, int right, int bottom) {
   int changed = 0;
 #endif
   for (int j = top; j < bottom; j++) {
+#ifdef APERTUM_VM
+    if (!(j&63)) xCollect();
+#endif
     U *last = presented + j * W, *outRow = video + j * pitch, *row = buf[j];
     for (int i = left; i < right; i++) {
       U c = row[i];

@@ -4,6 +4,7 @@ import mmap
 from pathlib import Path
 import shutil
 import tempfile
+from mouse_test import boot_files
 import time
 
 from PIL import Image
@@ -15,9 +16,9 @@ from ssd_test import capture, guest
 
 def windows_key(q, device):
     def launcher(p):
-        return p((120, 270)) == LIGHT
+        return p((640, 207)) == BLUE
 
-    q.wait('Files at boot', lambda p: p((850, 310)) == BLUE, 45)
+    boot_files(q)
     time.sleep(.8)
     q.keys('meta_l')
     q.wait('left Win opens menu', launcher)
@@ -36,7 +37,7 @@ def held_delete(q, device):
     # caret to column zero leaves the rightmost intact glyph easy to find.
     def count(p):
         return sum(any(p((48 + col*9 + x, y)) != PAPER
-                       for x in range(2, 9) for y in range(640, 658))
+                       for x in range(2, 9) for y in range(652, 670))
                    for col in range(12))
 
     def event(down):
@@ -46,12 +47,12 @@ def held_delete(q, device):
     def hold(label, check):
         event(True)
         try:
-            q.wait(label, lambda p: p((48, 640)) == BLUE and check(count(p)))
+            q.wait(label, lambda p: p((48, 652)) == BLUE and check(count(p)))
         finally:
             event(False)
 
     q.keys(*'xxxxxxxxxxxx', 'ctrl-a')
-    q.wait('twelve letters', lambda p: p((48, 640)) == BLUE and count(p) == 12)
+    q.wait('twelve letters', lambda p: p((48, 652)) == BLUE and count(p) == 12)
     hold('plain Delete repeats', lambda n: 0 < n <= 9)
     # Allow for in-flight keyboard reports on a loaded TCG host. After
     # settling, the remaining text must survive multiple repeat intervals.
@@ -68,7 +69,7 @@ def held_delete(q, device):
 def write_samples(q, device):
     q.keys('f4', 'f11')
     def caret(label, text):
-        q.wait(label, lambda p: p((48 + 9*len(text), 640)) == BLUE)
+        q.wait(label, lambda p: p((48 + 9*len(text), 652)) == BLUE)
     caret('maximized terminal', '')
     held_delete(q, device)
     # F7 must leave English active. Caps Lock reverses letter case only,

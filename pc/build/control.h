@@ -25,6 +25,7 @@ static void closeApp(int a) {
   if (a == PAINT)
     drawing = 0;
   if (a == FILES) {
+    folderHistory=(FolderHistory){0};
     clearRange();
     form = 0;
     pkgView = -1;
@@ -61,6 +62,7 @@ void modal(int mode) {
   if (mode == TASKS) taskList();
 }
 void endSession() {
+  fileClipboard.count=0;
   // Closing extra slots first prevents a promotion during logout.
   for (int i = windowCount - 1; i >= 0; i--)
     closeApp(i);

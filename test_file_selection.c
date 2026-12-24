@@ -22,8 +22,10 @@ static void copy(char *p,char *s) { strcpy(p,s); }
 static int openNoteHere(void) { abort(); }
 static void logline(char *s) { (void)s; }
 static int probe(void) { return 1; }
+static int failWrite;
 static int transfer(U at,void *buf,U count,int write) {
   (void)at;
+  if (write && failWrite && !--failWrite) return 0;
   if (!write) memset(buf,0,count*512);
   return 1;
 }
@@ -47,12 +49,6 @@ static int hit(int x,int y,int w,int h) { return mx>=x && mx<x+w && my>=y && my<
 static void activateEntry(void) { opened++; }
 
 enum { mint, ink, white };
-static int displayed;
-static int num(int count) { return count; }
-static void txt(int x,int y,int color,int count) {
-  assert(x==362 && y==8 && color==mint);
-  displayed=count;
-}
 static void box(int x,int y,int w,int h,int color) {
   (void)color;
   assert(x>=0 && y>=52 && w>0 && h>0 && x+w<=570 && y+h<=336);
@@ -63,6 +59,7 @@ static void glass(int x,int y,int w,int h,int r,int color,int opacity) {
 }
 #define APERTUM_VM
 #include "file_selection.h"
+#include "file_commands.h"
 
 static void folder(int n) {
   memset(&fs,0,sizeof fs);
@@ -103,6 +100,14 @@ static void testEdges(void) {
   folder(19);
   press(2);
   release();
+  assert(!opened && selection==2);
+  press(2); // too slow to count as a double click
+  held=0;
+  fileMotion(0);
+  assert(!opened);
+  ticks+=40;
+  press(2);
+  release();
   assert(opened==1);
   press(2);
   move(332);
@@ -116,7 +121,7 @@ static void testEdges(void) {
   assert(!advance(100) && fileViewport()==11);
   assert(fileFirst()==2 && fileLast()==18 && fileCount()==17);
   drawFileRange(0,0);
-  assert(displayed==17);
+  assert(fileCount()==17);
   refreshList();
   assert(filePressed && fileViewport()==11 && fileCount()==17);
   move(54);
@@ -130,9 +135,10 @@ static void testEdges(void) {
   // The keyboard can start the next drag on a partial final page.
   selection=18;
   listDir();
+  selection=16;
   press(6);
   release();
-  assert(opened==1);
+  assert(opened==1 && selection==16);
   press(2);
   move(-100);
   while (advance(22)) {}
@@ -242,12 +248,134 @@ static void testEditors(void) {
   assert(other.file!=1 && !file);
   windowCount=APP_END;
 }
+static void testClipboard(void) {
+  folder(3);
+  fileClipboard.count=0;
+  copy(files[1],"Кириллица");
+  nodes[2].type=BIN;
+  nodes[2].size=4;
+  memcpy(files[2],"a\0b!",4);
+  nodes[3].type=PKG;
+  nodes[3].size=2;
+  memcpy(files[3],"AB",2);
+  changed[1]=changed[2]=changed[3]=1;
+  fileSelectAll();
+  assert(fileCount()==3);
+  stageFiles(0);
+  assert(fileClipboard.count==3);
+  pasteFiles();
+  assert(idByName(INBOX,"file-1")==1);  // protected destination
+  int dst=create(ROOT,"dst",DIR);
+  visitFolder(dst,0);
+  int conflict=create(dst,"file-3",TXT);
+  pasteFiles();
+  assert(idByName(dst,"file-1")==-1 && idByName(dst,"file-3")==conflict);
+  erase(conflict);
+  failWrite=1; // failed flush of earlier, independent writes
+  pasteFiles();
+  assert(!failWrite && idByName(dst,"file-1")==-1 && idByName(INBOX,"file-3")==3);
+  assert(syncVolume());
+  // Three file data writes, then index and header. Every interrupted
+  // transaction must leave the entire source untouched and be retryable.
+  for (int step=1;step<=5;step++) {
+    failWrite=step;
+    pasteFiles();
+    assert(!failWrite && fileClipboard.count==3);
+    for (int i=1;i<=3;i++)
+      assert(idByName(dst,nodes[i].name)==-1 && idByName(INBOX,nodes[i].name)==i);
+    assert(syncVolume());
+  }
+  pasteFiles();
+  assert(items==3);
+  int text=idByName(dst,"file-1"), data=idByName(dst,"file-2"), pkg=idByName(dst,"file-3");
+  assert(text>3 && eq(files[text],"Кириллица") && idByName(INBOX,"file-1")==1);
+  assert(data>3 && nodes[data].size==4 && !memcmp(files[data],files[2],4));
+  assert(pkg>3 && nodes[pkg].type==PKG && !memcmp(files[pkg],files[3],2));
+
+  fileSelectAll();
+  stageFiles(1);
+  assert(fileClipboard.count==3);
+  visitFolder(ROOT,0);
+  failWrite=1;
+  pasteFiles();
+  assert(!failWrite && idByName(dst,"file-2")==data && idByName(ROOT,"file-2")==-1);
+  pasteFiles();
+  assert(idByName(ROOT,"file-2")==data && !fileClipboard.count);
+  assert(idByName(dst,"file-1")==-1 && eq(files[text],"Кириллица"));
+  stageFiles(1);
+  assert(recycle(text));
+  purge(text);
+  assert(create(ROOT,"different",TXT)==text);
+  visitFolder(dst,0);
+  pasteFiles();
+  assert(!fileClipboard.count && idByName(ROOT,"different")==text);
+
+  visitFolder(ROOT,0);
+  selection=0;
+  stageFiles(1);
+  assert(!fileClipboard.count); // protected welcome
+  stageFiles(0);
+  assert(fileClipboard.count==1);
+  fileSelectAll();
+  stageFiles(0);
+  assert(!fileClipboard.count); // includes folders
+  folder(3);
+  fileSelectAll();
+  for (int i=0;i<2;i++) {
+    nodes[2].type=i ? APP : A4_STREAM;
+    stageFiles(0);
+    assert(!fileClipboard.count);
+    stageFiles(1);
+    assert(!fileClipboard.count);
+  }
+  folder(INBOX-1);
+  fileSelectAll();
+  stageFiles(0);
+  visitFolder(ROOT,0);
+  pasteFiles();
+  assert(idByName(ROOT,"file-1")==-1);
+}
+
+static void testHistory(void) {
+  folder(18);
+  folderHistory=(FolderHistory){0};
+  extendRange(15);
+  assert(fileCount()==16 && fileViewport()==8);
+  extendRange(3);
+  assert(fileCount()==4 && !fileViewport());
+  visitFolder(ROOT,0);
+  visitFolder(ROOT,1);
+  assert(trashView);
+  traverseFolders(-1);
+  assert(cwd==ROOT && !trashView);
+  traverseFolders(-1);
+  assert(cwd==INBOX);
+  traverseFolders(1);
+  assert(cwd==ROOT && !trashView);
+  int d=create(ROOT,"Project",DIR);
+  visitFolder(d,0);
+  traverseFolders(1);
+  assert(cwd==d && !trashView); // previous Forward path discarded
+  visitFolder(INBOX,0);
+  assert(recycle(d));
+  purge(d);
+  assert(create(ROOT,"Reused",DIR)==d);
+  traverseFolders(-1);
+  assert(cwd==ROOT); // skip the deleted directory
+  for (int i=0;i<80;i++) visitFolder(i%2 ? INBOX : ROOT,0);
+  assert(folderHistory.count==FILE_HISTORY);
+  traverseFolders(-1);
+  assert(cwd==ROOT);
+}
+
 int main(void) {
   testEdges();
   testBatch();
   testRestore();
   testEditors();
+  testClipboard();
+  testHistory();
   char path[]="/",*p=path;
   fsCmd("ls",word(&p),"","");
-  puts("PASS stationary edge scroll, reverse, partial page, capture, 765 rows, protection, trash, restore, purge and editor references");
+  puts("PASS stationary edge scroll, reverse, partial page, capture, 765 rows, protection, trash, restore, purge, editor references, double click, history, file copy/cut, rollback");
 }

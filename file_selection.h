@@ -2,9 +2,17 @@
 // starts on a page boundary for keyboard navigation and advances one row
 // at a time during a drag. Only the focused window owns pointer capture.
 static int fileAnchor=-1, filePressed;
-static int fileMoved, fileOnEntry, fileStartX, fileStartY, fileTop, fileStartRow;
+static int fileMoved, fileStartX, fileStartY, fileTop, fileStartRow;
 static int fileDirection;
-static L fileNextScroll;
+static L fileNextScroll, fileClickTime;
+static int fileClickId=-1, fileClickX, fileClickY, fileDouble;
+static L fileClock(void) {
+#ifdef APERTUM_VM
+  return ticks;
+#else
+  return runtimeClock;
+#endif
+}
 
 static int fileFirst(void) { return fileAnchor<0 ? selection : min(fileAnchor,selection); }
 static int fileLast(void)  { return fileAnchor<0 ? selection : max(fileAnchor,selection); }
@@ -14,6 +22,7 @@ static int fileViewport(void) { return page*FILE_ROWS+fileShift; }
 static void clearRange(void) {
   filePressed=0;
   fileAnchor=-1;
+  fileClickId=-1;
 }
 
 static int fileRowAtPointer(void) {
@@ -22,13 +31,17 @@ static int fileRowAtPointer(void) {
 }
 
 static void filePress(int x,int y) {
+  int prior=fileClickId;
   clearRange();
   if (!items || !hit(x-6,y+44,586,292)) return;
   fileTop=y+52;
   fileStartRow=fileViewport();
-  selection=fileAnchor=fileRowAtPointer();
-  // A press on an empty part of the list must not open the last file.
-  fileOnEntry=hit(x,fileTop+(selection-fileStartRow)*36,570,34);
+  // Empty space must never target the last file on a partial page.
+  int row=fileRowAtPointer();
+  if (!hit(x,fileTop+(row-fileStartRow)*36,570,34)) return;
+  selection=fileAnchor=row;
+  fileDouble=prior==focusList[selection] && fileClock()-fileClickTime<=50 &&
+             mx>=fileClickX-4 && mx<=fileClickX+4 && my>=fileClickY-4 && my<=fileClickY+4;
   fileMoved=fileDirection=0;
   fileStartX=mx;
   fileStartY=my;
@@ -51,9 +64,16 @@ static void fileMotion(int down) {
   if (fileMoved) selection=fileRowAtPointer();
   if (down) return;
   filePressed=0;
-  if (!fileMoved && fileOnEntry && !trashView) {
-    clearRange();
-    activateEntry();
+  if (!fileMoved && !trashView) {
+    if (fileDouble) {
+      clearRange();
+      activateEntry();
+    } else {
+      fileClickId=focusList[selection];
+      fileClickX=mx;
+      fileClickY=my;
+      fileClickTime=fileClock();
+    }
   }
 }
 
@@ -68,11 +88,7 @@ static int fileScrollTick(void) {
   if (!fileMoved) return 0;
   int bottom=fileTop+FILE_ROWS*36-2;
   int dir=my<fileTop+12 ? -1 : my>=bottom-12 ? 1 : 0;
-#ifdef APERTUM_VM
-  L now=ticks;
-#else
-  L now=runtimeClock;
-#endif
+  L now=fileClock();
   if (dir!=fileDirection) {
     fileDirection=dir;
     fileNextScroll=now+22;
@@ -92,7 +108,6 @@ static int fileScrollTick(void) {
 }
 
 static void drawFileRange(int x,int y) {
-  if (fileCount()>1) txt(x+362,y+8,mint,num(fileCount()));
   if (!filePressed || !fileMoved) return;
   // Keep the drag origin attached to its row even after it scrolls offscreen.
   int anchorY=fileStartY+(fileStartRow-fileViewport())*36;

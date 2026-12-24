@@ -88,7 +88,15 @@ static int create(int dir, char *name, int type) {
     }
   return -1;
 }
+#ifdef APERTUM_DESKTOP
+// Reused inode numbers must not retarget a pending paste or Back action.
+// ROOT is a sentinel and gets its own, constant serial.
+static U nodeSerial[COUNT+1];
+#endif
 static void erase(int i) {
+#ifdef APERTUM_DESKTOP
+  nodeSerial[i]++;
+#endif
   nodes[i] = (Node){0};
 #ifdef APERTUM_AFS4
   a4Now[i] = (A4Range){0};

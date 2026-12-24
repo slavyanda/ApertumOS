@@ -5,6 +5,7 @@ typedef struct {
   int fileAnchor, filePressed, fileShift, form, formIndex, pkgView, namePos;
   char *notice, typed[256];
   int batchCount, batch[COUNT];
+  FolderHistory folderHistory;
 } FolderView;
 typedef struct {
   char line[LINE], history[12][LINE], logbuf[LOG_ROWS][64], draft[LINE];
@@ -40,6 +41,7 @@ static void exchangeView(int id) {
     FIELD(items); FIELD(focusList); FIELD(fileAnchor); FIELD(filePressed); FIELD(fileShift);
     FIELD(form); FIELD(formIndex); FIELD(pkgView); FIELD(namePos);
     FIELD(notice); FIELD(typed); FIELD(batch); FIELD(batchCount);
+    FIELD(folderHistory);
   } else if (app==NOTE) {
     NoteView *v=win[id].view;
     FIELD(file); FIELD(pos); FIELD(note);
@@ -87,6 +89,7 @@ static int promote(int id) {
 #endif
   // File nodes can be reused by another window. Drop stale confirmations.
   if (a==FILES) {
+    fileClickId=-1;
     if (filePressed) clearRange();
     if (form>=2 && form<=4) form=batchCount=0;
   }

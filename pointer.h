@@ -6,7 +6,11 @@ static void pointerAt(int x, int y, int buttons) {
   int b = buttons & 1, click = b && !(held & 1);
   int right = (buttons & 2) && !(held & 2);
   held = buttons;
-  if (click || right) keyboard.winTap=deleting=0;
+  if (click || right) {
+    keyboard.winTap=keyboard.layoutTap=deleting=0;
+    if (shortcutSelection<0 || right) lastShortcut=-1;
+    shortcutSelection=-1;
+  }
 #ifdef APERTUM_INSTALLER
   if (ssdStage) { if (click) ssdClick(); return; }
 #endif
@@ -23,8 +27,16 @@ static void pointerAt(int x, int y, int buttons) {
     }
     drawing = 0;
   }
-  if (!b)
-    drag = sizing = -1;
+  if (!b) {
+    if (drag>=0 && edgePreview && !dialog && !lock) {
+      // Restoring after a drop must return to the pre-drag position.
+      win[drag].x=originX;
+      win[drag].y=originY;
+      placeWindow(win+drag,edgePreview);
+    }
+    drag=sizing=-1;
+    edgePreview=0;
+  }
   if (lock || dialog) {
     drag = sizing = -1;
     popup = 0;
@@ -32,26 +44,31 @@ static void pointerAt(int x, int y, int buttons) {
       return;
   }
   if (right && !dialog && !b) {
-    popup=0;
-    for (int i=0;i<APP_END;i++)
-      if ((i<BUILTIN || win[i].active) && hit(226+i*DOCK_CELL,dockY,DOCK_CELL,64)) {
-        dockContext(i);
+    popup=menu=0;
+    if (my>=dockY) {
+      Taskbar bar=taskbarLayout();
+      int a=barApp(&bar,mx);
+      if (a>=0) dockContext(a);
+      else modal(TASKS);
+      return;
+    }
+  }
+  if (!dialog && click && my>=dockY) { taskbarClick(); return; }
+  if (!dialog && click && popup==RUN_PANEL) { runPanel(1); return; }
+  if (!dialog && click && popup==QUICK_PANEL) { quickPanel(1); return; }
+  if (!dialog && click && (popup==VIEW_PANEL || popup==ALT_PANEL)) { workspaceView(1); return; }
+  if (!dialog && click && popup==FILE_ACTIONS) { fileMenu(1); return; }
+  if (!dialog && click && popup==DOCK_ACTIONS) { dockMenu(1); return; }
+  if (right && !dialog && !b && my < dockY) {
+    for (int j=windowCount-1;j>=0;j--) {
+      int id=order[j];
+      Window t=win[id];
+      if (t.shown && (t.full || hit(t.x,t.y,t.w,t.h))) {
+        if (appFor(id)==FILES && !menu) fileContext(id);
         return;
       }
-  }
-  if (!dialog && click && popup==DOCK_ACTIONS) { dockMenu(1); return; }
-  if (right && !dialog && !b && my >= 40 && my < dockY) {
-    for (int i = 0; i < windowCount; i++) {
-      Window t = win[i];
-      if (t.shown && (t.full || hit(t.x, t.y, t.w, t.h)))
-        return;
     }
     context();
-    return;
-  }
-  if (!dialog && click && hit(W-193,H-58,68,42)) {
-    menu = 0;
-    popup = popup == 3 ? 0 : 3;
     return;
   }
   if (!dialog && click && popup == 3) {
@@ -69,17 +86,14 @@ static void pointerAt(int x, int y, int buttons) {
   if (click && (dialog == TASKS || dialog == POWER) &&
       (my >= dockY || !hit(midX + (dialog == TASKS ? 163 : 263), midY + 144,
                            dialog == TASKS ? 698 : 498, 475))) {
-    int previousDialog = dialog;
     modal(NONE);
-    if ((previousDialog == TASKS && (W>=1140 && hit(W-290,H-49,86,34))) ||
-        (previousDialog == POWER && hit(W-86,H-56,86,46)))
-      return;
-    if (my < dockY && my >= 40) {
+    if (my>=dockY) { taskbarClick(); return; }
+    if (my < dockY) {
       int a = front();
       if (a < 0)
         return;
       Window t = win[a];
-      if (!hit(t.full ? 0 : t.x, t.full ? 40 : t.y, t.full ? W : t.w, 46))
+      if (!hit(t.full ? 0 : t.x, t.full ? 0 : t.y, t.full ? W : t.w, 46))
         return;
     }
   }
@@ -88,44 +102,15 @@ static void pointerAt(int x, int y, int buttons) {
       dialogClick();
     return;
   }
-  if (drag >= 0) {
-    win[drag].x = clamp(mx - dx, 0, W - win[drag].w);
-    win[drag].y = clamp(my - dy, 40, dockY - win[drag].h);
-  }
-  if (!click)
-    return;
-  if (hit(0,0,180,40)) { toggleMenu(); return; }
-  if (hit(W-130,0,130,40)) { popup=popup==2?0:2;menu=0;unread=0;return; }
-  if ((W>=1140 && hit(W-290,H-49,86,34))) {
-    modal(TASKS);
-    return;
-  }
-  if (hit(W-86,H-56,86,46)) {
-    popup=2;menu=0;unread=0;
-    return;
-  }
-  if (hit(8,H-60,212,56)) {
-    toggleMenu();
-    return;
-  }
-  for (int i = 0; i < APP_END; i++)
-    if ((i < BUILTIN || win[i].active) &&
-        hit(226 + DOCK_CELL * i, dockY, DOCK_CELL, 64)) {
-      menu = 0;
-      desktopMode = 0;
-      if (win[i].shown && front() == i)
-        win[i].shown = 0;
-      else
-        openLocal(i);
-      return;
-    }
+  if (drag>=0) moveTitle();
+  if (!click) return;
   if (menu) {launcherClick(); return;}
   for (int j = windowCount - 1; j >= 0; j--) {
     int a = order[j];
     Window *t = win + a;
     if (!t->shown)
       continue;
-    int u = t->full ? 0 : t->x, v = t->full ? 40 : t->y, w = t->full ? W : t->w,
+    int u = t->full ? 0 : t->x, v = t->full ? 0 : t->y, w = t->full ? W : t->w,
         h = t->full ? workHeight : t->h;
     if (!hit(u, v, w, h))
       continue;
@@ -136,6 +121,7 @@ static void pointerAt(int x, int y, int buttons) {
     // Title bar actions work on the first click even behind another window.
     if (!focused && my >= v + 46 && a != TERM) return;
     if (!t->full && hit(u + w - 22, v + h - 22, 22, 22)) {
+      t->snapped=0;
       sizing = a;
       dx = u + w - mx;
       dy = v + h - my;
@@ -149,11 +135,7 @@ static void pointerAt(int x, int y, int buttons) {
         t->full ^= 1;
       else if (mx >= u + w - 126)
         t->shown = 0;
-      else if (!t->full) {
-        drag = a;
-        dx = mx - u;
-        dy = my - v;
-      }
+      else dragTitle(a,u,v);
       return;
     }
     u += 28;
@@ -195,7 +177,7 @@ static void pointerAt(int x, int y, int buttons) {
     }
     if (a == FILES) {
       if(w>=800 && !form && pkgView<0){if(mx<u+80){placesPanel(u-80,v,1);return;} u+=80;}
-      fileClick(u,v);
+      fileClick(u,v,keyboard.shift);
     }
     if (a == SET)
       settingsClick(u, v);
@@ -207,6 +189,7 @@ static void pointerAt(int x, int y, int buttons) {
     }
     return;
   }
+  desktopShortcuts(1);
 }
 static void mouse(int x, int y, int buttons) {
   pointerAt(mx + x * speed, my + y * speed, buttons);
@@ -221,6 +204,10 @@ static int pointerScroll(int rows) {
     return rows!=0;
   }
 #endif
+  if (rows && !held && !lock && !dialog) {
+    if (menu) return launcherScroll(rows);
+    if (popup==VIEW_PANEL || popup==ALT_PANEL) { moveView(rows); return 1; }
+  }
   if (rows && !held && !lock && dialog==TASKS) return taskScroll(rows);
   if (!rows || held || lock || dialog || menu || popup)
     return 0;
@@ -229,7 +216,7 @@ static int pointerScroll(int rows) {
     return 0;
   Window t = win[a];
   int height = t.full ? workHeight : t.h;
-  if (!hit(t.full ? 0 : t.x, t.full ? 40 : t.y, t.full ? W : t.w, height))
+  if (!hit(t.full ? 0 : t.x, t.full ? 0 : t.y, t.full ? W : t.w, height))
     return 0;
   rows = clamp(rows, -12, 12);
   if (a == NOTE && note.picking) {
