@@ -116,6 +116,13 @@ def boot_files(q, before=None):
     time.sleep(.5)
 
 
+def wait_pointer(q, x, y):
+    # The emulated USB mouse may merge adjacent relative motion reports.
+    # Check that the pointer arrived before starting a new gesture.
+    q.wait(f'cursor at ({x},{y})', lambda p: p((x, y)) == (244, 248, 252)
+           and p((x+2, y+7)) == (20, 40, 68))
+
+
 def check_input(q, device):
     tablet = device in ('tablet', 'virtio', 'xhci-tablet')
     usb = device in ('mouse', 'tablet')
@@ -147,8 +154,7 @@ def check_input(q, device):
         q.move(800, 420, True)
     else:
         q.move(-266, -113)
-    q.wait('cursor at (800,420)', lambda p: p((800, 420)) == (244, 248, 252)
-           and p((802, 427)) == (20, 40, 68))
+    wait_pointer(q, 800, 420)
     q.click('wheel-down')
     q.wait('select second file', lambda p: p((850, 350)) == blue and p((850, 310)) != blue)
     q.click('wheel-up')
@@ -159,17 +165,21 @@ def check_input(q, device):
         q.move(800, 200, True)
     else:
         q.move(0, -220)
+    wait_pointer(q, 800, 200)
     q.button('left', True)
     if tablet:
         q.move(700, 150, True)
     else:
         q.move(-100, -50)
+    wait_pointer(q, 700, 150)
+    q.wait('Files moving during drag', lambda p: p((750, 260)) == blue)
     q.button('left', False)
     q.wait('drag Files', lambda p: p((750, 260)) == blue)
     if tablet:
         q.move(385, 772, True)
     else:
         q.move(-315, 622)
+    wait_pointer(q, 385, 772)
     q.click()
     q.wait('launcher open', lambda p: p((640, 207)) == blue)
     q.click()
@@ -178,6 +188,7 @@ def check_input(q, device):
         q.move(110, 150, True)
     else:
         q.move(-275, -622)
+    wait_pointer(q, 110, 150)
     q.click('right')
     q.wait('context menu after release', lambda p: p((750, 260)) == blue
            and p((320, 175)) == (228, 237, 247))
@@ -199,7 +210,7 @@ def check_native(q, device, trace):
         offset = trace.stat().st_size
         for _ in range(320):
             q.hmp('mouse_move 1 0')
-            time.sleep(.04)
+            time.sleep(.10)  # Space reports to avoid coalescing under TCG.
         q.wait('cursor after ring wrap', lambda p: p((430, 150)) == (244, 248, 252))
         events = trace.read_bytes()[offset:]
         count = events.count(b'ER_TRANSFER, CC_SUCCESS') + events.count(b'ER_TRANSFER, CC_SHORT_PACKET')
@@ -216,6 +227,7 @@ def check_native(q, device, trace):
         time.sleep(1)
         q.move(-600, -300)
         q.move(385, 772)
+        wait_pointer(q, 385, 772)
         q.click()
         q.wait('click after reconnect', lambda p: p((640, 207)) == blue)
         q.click()
