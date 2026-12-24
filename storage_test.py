@@ -168,7 +168,10 @@ def run(kind, tmp):
             cmd += ['-drive', f'file={other},format=raw,if=none,id=two']
             if kind == 'ambiguous':
                 cmd += ['-device', 'nvme,drive=two,serial=APSECOND03']
-        before = sha256(disk.read_bytes()).digest()
+        # Retain exactly the bytes about to be booted. A parallel build can
+        # replace reference.raw while the guest is running.
+        old = disk.read_bytes()
+        before = sha256(old).digest()
     with socket.socket(socket.AF_UNIX) as server:
         path = str(tmp/'qmp.sock')
         server.bind(path)
@@ -203,7 +206,6 @@ def run(kind, tmp):
             assert sha256(other.read_bytes()).digest() == before
     else:
         assert sha256(raw).digest() != before
-        old = Path('reference.raw').read_bytes()
         first = (DATA+4096)*512
         end = AFS3.data_offset(AFS3.count, 0)
         assert raw[:first] == old[:first] and raw[end:] == old[end:]
