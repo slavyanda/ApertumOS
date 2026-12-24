@@ -1,0 +1,8 @@
+{
+  "id": "upper",
+  "name": "Upper",
+  "version": "1.0",
+  "author": "Apertum",
+  "description": "Uppercase text received over a user-paired APM1 channel",
+  "channel": true
+}

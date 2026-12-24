@@ -26,7 +26,7 @@ LIVE = 'ApertumOS-0.7.7.1-Live-x86_64.iso'
 
 
 def line(q, command):
-    send={'.':'dot','/':'slash','-':'minus','_':'shift-minus','=':'equal',
+    send={'@':'shift-2','.':'dot','/':'slash','-':'minus','_':'shift-minus','=':'equal',
           '+':'shift-equal','"':'shift-apostrophe',':':'shift-semicolon',
           '>':'shift-dot','<':'shift-comma','|':'shift-backslash',
           '*':'shift-8','(':'shift-9',')':'shift-0','^':'shift-6'}

@@ -474,9 +474,16 @@ static void explorer(int x, int y) {
     txt(x, y + 110, white, desc);
     if (length(p->description) > 61)
       txt(x, y + 130, white, p->description + 61);
-    txt(x, y + 166, muted, ipc ?
-        "Права   Окно, клавиатура и обмен сообщениями" :
-        "Права   Вывод в окно и ввод с клавиатуры в фокусе");
+    char *rights=ipc ? "Права   Окно, клавиатура и обмен сообщениями" :
+                         "Права   Вывод в окно и ввод с клавиатуры в фокусе";
+#ifdef APERTUM_NATIVE
+    if (p->magic==APX_MAGIC) {
+      if (p->rights&AP_RIGHT_CHANNEL) rights="Права   Окно, клавиатура и канал по команде link";
+      if (p->rights&AP_RIGHT_STATE) rights="Права   Окно, клавиатура и личные данные программы";
+      if (p->rights&AP_RIGHT_GRAPHICS) rights="Права   Окно, ввод и графическая поверхность";
+    }
+#endif
+    txt(x, y + 166, muted, rights);
     char *sig="CRC проверена. Цифровой подписи нет.";
 #ifdef APERTUM_NATIVE
     if (p->magic==APX_MAGIC)

@@ -18,7 +18,8 @@ BASIC=1|2|32
 IPC=64
 STATE=256
 GRAPHICS=512
-GRANTS={"ipc":IPC,"state":STATE,"graphics":GRAPHICS}
+CHANNEL=1024
+GRANTS={"ipc":IPC,"state":STATE,"graphics":GRAPHICS,"channel":CHANNEL}
 FIELDS={'id':24,'name':24,'author':24,'version':16,'description':72}
 
 
@@ -37,7 +38,7 @@ def package_id(data):
         raise ValueError('Invalid APX1 size')
     magic,size,crc,arch,version,rights,deps,count,*fields=MANIFEST.unpack_from(data)
     if ((magic,size,arch,version,deps,count)!=(b'APX1',len(data),0x8664,14,0,len(data)-256)
-            or rights not in (BASIC,BASIC|IPC,BASIC|STATE,BASIC|GRAPHICS) or any(fields.pop())
+            or rights not in (BASIC,BASIC|IPC,BASIC|STATE,BASIC|GRAPHICS,BASIC|CHANNEL) or any(fields.pop())
             or zlib.crc32(data[:8]+bytes(4)+data[12:])!=crc):
         raise ValueError('Invalid APX1 metadata or CRC')
     for key,raw in zip(FIELDS,fields,strict=True):
@@ -55,7 +56,7 @@ def package_id(data):
 def manifest(spec,image):
     if (not isinstance(spec,dict) or not FIELDS.keys()<=spec.keys()<=FIELDS.keys()|GRANTS.keys()
             or any(not isinstance(spec.get(k,False),bool) for k in GRANTS)):
-        raise ValueError('Expected metadata and optional boolean ipc, state or graphics')
+        raise ValueError('Expected metadata and optional boolean ipc, state, graphics or channel')
     requested=[value for k,value in GRANTS.items() if spec.get(k)]
     if len(requested)>1:
         raise ValueError('Choose a single additional grant')

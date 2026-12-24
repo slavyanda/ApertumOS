@@ -255,6 +255,91 @@ static void testSurface(void) {
   puts("PASS APG1 graphics, guards, private front buffer, clipping, allocation failures and scrub");
 }
 
+#include "native/channel_text.h"
+static U chInvoke(int a,U op,U token,U bytes) {
+  request=(ApCall){.version=AP_VERSION,.op=op,.arg={token},.bytes=bytes};
+  for (U j=0;j<bytes && j<AP_TEXT;j++) request.data[j]=j*19+3;
+  return nativeDispatch(nativePorts+(a-A1_END),proc+a,&request);
+}
+static void channelTests(void) {
+  int a=A1_END,b=a+1,c=b+1;
+  currentUid=1;
+  for (int j=a;j<=c;j++) {
+    proc[j]=(Process){.pid=100+j};
+    win[j].active=1;
+  }
+  NativePort *x=nativePorts,*y=x+1,*z=y+1;
+  *x=port(NATIVE_TALK,-1);
+  *y=port(NATIVE_APX_CHANNEL,-1);
+  *z=port(NATIVE_APX_IPC,-1);
+  assert(!channelPair(a,a) && !channelPair(a,c) && !channelPair(a,-1));
+  assert(chInvoke(c,AP_CHANNEL_INFO,0,0)==AP_DENIED);
+  assert(chInvoke(b,AP_RECEIVE,0,0)==AP_DENIED);
+  assert(chInvoke(b,AP_STATE_LOAD,0,0)==AP_DENIED);
+  assert(chInvoke(b,AP_CHANNEL_INFO,0,0)==AP_MISSING);
+  assert(chInvoke(a,AP_WAIT,0,0)==AP_OK && proc[a].wake);
+  y->uid=2;
+  assert(!channelPair(a,b));
+  y->uid=1;
+  assert(channelPair(a,b) && !channelPair(a,b));
+  assert(!proc[a].wake && nativeDequeue(x)==AP_CHANNEL_EVENT && nativeDequeue(y)==AP_CHANNEL_EVENT);
+  x->pending=0;
+  assert(chInvoke(a,AP_CHANNEL_INFO,0,0)==AP_OK && request.arg[1]==proc[b].pid);
+  U token=request.arg[0];
+  assert(token && !request.arg[2] && request.arg[3]==APM_DEPTH);
+  assert(chInvoke(b,AP_CHANNEL_SEND,token,0)==AP_BAD);
+  assert(chInvoke(b,AP_CHANNEL_SEND,token,APM_MAX+1)==AP_BAD);
+  assert(chInvoke(a,AP_CHANNEL_READ,token,0)==AP_BUSY);
+  assert(chInvoke(a,AP_CHANNEL_SEND,0,1)==AP_STALE);
+  request=(ApCall){.version=AP_VERSION,.op=AP_CHANNEL_SEND,.arg={token,123},.bytes=5};
+  assert(nativeDispatch(x,proc+a,&request)==AP_BAD);
+  request.arg[1]=0;
+  assert(nativeDispatch(x,proc+b,&request)==AP_DENIED);
+  currentUid=2;
+  assert(chInvoke(a,AP_CHANNEL_SEND,token,1)==AP_DENIED && channelPeer(a)<0);
+  currentUid=1;
+  proc[b].pid++;
+  assert(chInvoke(a,AP_CHANNEL_SEND,token,1)==AP_STALE);
+  proc[b].pid--;
+  for (U i=0;i<APM_DEPTH;++i) {
+    assert(chInvoke(a,AP_CHANNEL_SEND,token,APM_MAX-i)==AP_OK && request.arg[0]==i+1);
+    memset(&request,0,sizeof request);
+  }
+  assert(chInvoke(a,AP_CHANNEL_SEND,token,1)==AP_FULL);
+  assert(chInvoke(b,AP_CHANNEL_INFO,0,0)==AP_OK && request.arg[2]==APM_DEPTH);
+  assert(chInvoke(b,AP_WAIT,0,0)==AP_OK && request.arg[0]==AP_CHANNEL_EVENT);
+  assert(chInvoke(a,AP_WAIT,0,0)==AP_OK && proc[a].wake);
+  for (U i=0;i<APM_DEPTH;++i) {
+    assert(chInvoke(b,AP_CHANNEL_READ,token,0)==AP_OK && request.arg[0]==i+1);
+    assert(request.arg[1]==proc[a].pid && request.bytes==APM_MAX-i);
+    for (U j=0;j<request.bytes;j++) assert(request.data[j]==(B)(j*19+3));
+    for (U j=0;j<sizeof(NativePacket);j++) assert(!((B *)(y->channel.queue+i))[j]);
+  }
+  assert(!proc[a].wake && nativeDequeue(x)==AP_CHANNEL_EVENT);
+  assert(chInvoke(a,AP_CHANNEL_SEND,token,1024)==AP_OK);
+  assert(chInvoke(b,AP_CHANNEL_SEND,token,1024)==AP_OK);
+  win[a].active=0;
+  assert(channelCut(a) && !channelCut(a));
+  for (U j=0;j<sizeof(NativeChannel);j++) {
+    assert(!((B *)&x->channel)[j] && !((B *)&y->channel)[j]);
+  }
+  win[a].active=1;
+  assert(channelPair(b,a));
+  assert(chInvoke(a,AP_CHANNEL_SEND,token,1)==AP_STALE);
+  assert(chInvoke(a,AP_CHANNEL_CLOSE,token,0)==AP_STALE);
+  token=x->channel.token;
+  assert(chInvoke(a,AP_CHANNEL_CLOSE,token,0)==AP_OK && !y->channel.token);
+  channelSerial=~0u;
+  assert(!channelPair(a,b));
+  channelSerial=0;
+  B text[]="abc123 ёяпривЕт";
+  assert(packetLine(text,sizeof text-1) && !packetLine(text,sizeof text));
+  assert(!packetLine((B *)"\n",1) && !packetLine((B *)"\xd0",1));
+  packetUpper(text,sizeof text-1);
+  assert(!strcmp((char *)text,"ABC123 ЁЯПРИВЕТ"));
+  puts("PASS APM1 token lifetime, identity, queue pressure, wakeups, clearing and Cyrillic");
+}
+
 int main(void) {
   currentUid=1;
   copy(fs.profiles.user[1].name,"alex");
@@ -314,7 +399,7 @@ int main(void) {
   assert(nativeDispatch(&p,&process,&request)==AP_BAD);
   for (U kind=NATIVE_APX;kind<=NATIVE_APX_IPC;kind++) {
     p=port(kind,-1);
-    for (U op=AP_OPEN;op<=AP_SURFACE_DROP;op++) {
+    for (U op=AP_OPEN;op<=AP_CHANNEL_CLOSE;op++) {
       if (op==AP_YIELD || op==AP_SEND || op==AP_RECEIVE) continue;
       assert(invoke(&p,op,0,NULL)==AP_DENIED);
     }
@@ -330,5 +415,6 @@ int main(void) {
   assert(invoke(&p,AP_FIND,0,NULL)==AP_OK);
   assert(invoke(&p,AP_OPEN,0,NULL)==AP_DENIED);
   testSurface();
+  channelTests();
   puts("PASS APC1 permissions, stale descriptors, file rollback, input and bounded replies");
 }

@@ -2,7 +2,10 @@
 // inode or destination window. User memory is quiescent during dispatch.
 #include "native/api.h"
 #include "native_surface.h"
-enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC, NATIVE_APX_STATE, NATIVE_APX_GRAPHICS };
+#include "native/channel.h"
+typedef struct { U bytes,sequence; B data[APM_MAX]; } NativePacket;
+typedef struct { int slot; U token,pid,sent,head,count; NativePacket queue[APM_DEPTH]; } NativeChannel;
+enum { NATIVE_EVENTS=64, NATIVE_APX=NATIVE_KINDS, NATIVE_APX_IPC, NATIVE_APX_STATE, NATIVE_APX_GRAPHICS, NATIVE_APX_CHANNEL };
 typedef struct SearchJob SearchJob;
 typedef struct {
   SearchJob *search;
@@ -14,12 +17,16 @@ typedef struct {
   UserSpace *space;
   B *snapshot;
   U snapshotPages;
+  NativeChannel channel;
+  U signal;
   ApView view;
 } NativePort;
+static NativePort nativePorts[APP_END-A1_END];
 _Static_assert(CAP==AP_FILE_LIMIT && APP_END-BUILTIN<=AP_PROCESSES,"APC1 bounds");
 
 static U nativeRights(U kind) {
   U common=AP_RIGHT_OUTPUT|AP_RIGHT_KEYS|AP_RIGHT_INFO;
+  if (kind==NATIVE_TALK || kind==NATIVE_APX_CHANNEL) return common|AP_RIGHT_CHANNEL;
   if (kind==NATIVE_GRAPH || kind==NATIVE_APX_GRAPHICS) return common|AP_RIGHT_GRAPHICS;
   if (kind==NATIVE_FINDER) return common|AP_RIGHT_FIND;
   if (kind==NATIVE_APX) return common;
@@ -30,8 +37,10 @@ static U nativeRights(U kind) {
   if (kind==NATIVE_JOURNAL) return common|AP_RIGHT_READ|AP_RIGHT_APPEND;
   return 0;
 }
+#include "native_channel.h"
 static U nativePermission(U op) {
   switch (op) {
+    case AP_CHANNEL_INFO: case AP_CHANNEL_READ: case AP_CHANNEL_SEND: case AP_CHANNEL_CLOSE: return AP_RIGHT_CHANNEL;
     case AP_SURFACE_CREATE: case AP_BLIT: case AP_SURFACE_DROP: return AP_RIGHT_GRAPHICS;
     case AP_STATE_LOAD: case AP_STATE_SAVE: return AP_RIGHT_STATE;
     case AP_FIND: case AP_RESULTS: case AP_OPEN_RESULT: return AP_RIGHT_FIND;
@@ -67,6 +76,7 @@ static void nativeQueue(NativePort *p,U key) {
   if (p->count<NATIVE_EVENTS) p->queue[(p->head+p->count++)%NATIVE_EVENTS]=key;
 }
 static U nativeDequeue(NativePort *p) {
+  if (p->signal && !p->count) { p->signal=0; return AP_CHANNEL_EVENT; }
   if (!p->count) return 0;
   U key=p->queue[p->head];
   p->head=(p->head+1)%NATIVE_EVENTS;
@@ -198,6 +208,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   U right=nativePermission(q->op);
   if (!right) return AP_BAD;
   if (!(p->caps&right)) return AP_DENIED;
+  if (right==AP_RIGHT_CHANNEL) return channelCall(p,process,q);
   if (right==AP_RIGHT_GRAPHICS) {
     if (q->op==AP_SURFACE_CREATE && p->view.lines) return AP_BAD;
     return nativeSurfaceCall(&p->surface,p->space,q);
@@ -215,7 +226,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
     case AP_PRESENT: return n==sizeof(ApView)?nativePresent(p,(const ApView *)q->data):AP_BAD;
     case AP_WAIT:
       if (a>6000) return AP_BAD;
-      if (p->count) q->arg[0]=nativeDequeue(p);
+      if (p->count || p->signal) q->arg[0]=nativeDequeue(p);
       else {
         p->pending=1;
         process->wake=runtimeClock+(a?a:0x7fffffffu);

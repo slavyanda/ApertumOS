@@ -290,7 +290,7 @@ static int serviceCommand(char *inputLine) {
 }
 
 static void servicePanel(int click) {
-  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск документов", "Обмен файлами" };
+  static char *label[]={ "Сеть и DHCP", "HTTP и HTTPS", "Приложения", "Автосохранение", "Разбор страниц", "Поиск", "Обмен файлами" };
   static char *state[]={ "Остановлена","Ждёт зависимость","Работает","Повтор запуска","Сбой","Недоступна" };
   int extra=64*(SYSTEM_SERVICES-4),x=(W-780)/2,y=max(0,(dockY-440-extra)/2);
   int admin=svcAdmin();

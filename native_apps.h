@@ -10,14 +10,14 @@ NATIVE_EMBED(journal);
 NATIVE_EMBED(monitor);
 NATIVE_EMBED(finder);
 NATIVE_EMBED(graph);
+NATIVE_EMBED(talk);
 #include "native/search_api.h"
 static void searchDispose(NativePort *);
 enum { NATIVE_SLOTS=APP_END-A1_END };
 _Static_assert(NATIVE_SLOTS<=NATIVE_BATCH,"one ticket per runnable task");
 static NativeTask nativeTasks[NATIVE_SLOTS];
-static NativePort nativePorts[NATIVE_SLOTS];
 static U nativeCalls,nativeSwitches,nativeFaults;
-static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики"};
+static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов","Поиск документов","Графики","Канал связи"};
 
 // Include private tables, lazy data, native text and read-only snapshots.
 // Shared interpreter, supervisor mappings and shell surfaces are excluded.
@@ -48,6 +48,7 @@ static int nativeRecipient(int a) {
 static void nativeRelease(int a) {
   NativeTask *t=&nativeTasks[a-A1_END];
   NativePort *p=&nativePorts[a-A1_END];
+  channelCut(a);
   searchDispose(p);
   nativeSurfaceDrop(&p->surface,p->space);
   if (p->snapshot) nativeSnapshotSize(p,0);
@@ -56,7 +57,7 @@ static void nativeRelease(int a) {
 }
 
 static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial) {
-  if (!userReady() || currentUid<0 || kind>NATIVE_APX_GRAPHICS ||
+  if (!userReady() || currentUid<0 || kind>NATIVE_APX_CHANNEL ||
       ((kind>=NATIVE_APX)!=(pkg!=0))) return 0;
   if (kind==NATIVE_VIEWER && ((U)inode>=INBOX || nodes[inode].type!=TXT || hidden(inode)))
     return 0;
@@ -66,6 +67,7 @@ static int nativeCreate(U kind,int inode,const Package *pkg,const char *initial)
     NativeTask *t=&nativeTasks[a-A1_END];
     NativePort *p=&nativePorts[a-A1_END];
     NativeImage bin=kind==NATIVE_MONITOR?NATIVE_IMAGE(monitor):NATIVE_IMAGE(journal);
+    if (kind==NATIVE_TALK) bin=NATIVE_IMAGE(talk);
     if (kind==NATIVE_GRAPH) bin=NATIVE_IMAGE(graph);
     if (kind==NATIVE_FINDER) bin=NATIVE_IMAGE(finder);
     if (pkg) bin=(NativeImage){(const B *)(pkg+1),pkg->count};
@@ -111,7 +113,8 @@ static int nativeLaunch(U kind,int inode) {
 // native key. Do not start external code without a working preemption timer.
 static int nativeLaunchPackage(int id) {
   const Package *p=(const Package *)files[id];
-  U kind=(p->rights&AP_RIGHT_GRAPHICS)?NATIVE_APX_GRAPHICS:
+  U kind=(p->rights&AP_RIGHT_CHANNEL)?NATIVE_APX_CHANNEL:
+         (p->rights&AP_RIGHT_GRAPHICS)?NATIVE_APX_GRAPHICS:
          (p->rights&AP_RIGHT_STATE)?NATIVE_APX_STATE:
          (p->rights&AP_RIGHT_IPC)?NATIVE_APX_IPC:NATIVE_APX;
   if (p->magic!=APX_MAGIC || p->rights!=nativeRights(kind) ||
@@ -123,7 +126,39 @@ static int findDocuments(char *term) {
   return n<=APD_TERM && nativeText((const B *)term,n,0) &&
          nativeCreate(NATIVE_FINDER,-1,0,term);
 }
+static int channelCommand(char *s) {
+  if (eq(s,"links")) {
+    U count=0;
+    for (int a=A1_END;a<APP_END;a++) {
+      int b=channelPeer(a);
+      if (b<=a) continue;
+      char row[64];
+      copy(row,decimal64(proc[a].pid));
+      copy(row+length(row)," <-> ");
+      copy(row+length(row),decimal64(proc[b].pid));
+      logline(row);
+      count++;
+    }
+    logCount("Channels  ",count);
+    return 1;
+  }
+  if (!starts((B *)s,"link ") && !starts((B *)s,"unlink ")) return 0;
+  char input[LINE];
+  copy(input,s);
+  char *t=input;
+  int cut=eq(word(&t),"unlink");
+  int a=channelIndex(decimal(word(&t)));
+  int success=0;
+  if (cut) success=!*t && channelCut(a);
+  else {
+    int b=channelIndex(decimal(word(&t)));
+    success=!*t && channelPair(a,b);
+  }
+  logline(success?(cut?"Channel closed":"Channel connected"):"Need free channel endpoints in this session");
+  return 1;
+}
 static int nativeCommand(char *s) {
+  if (channelCommand(s)) return 1;
   U kind;
   int i=-1;
   if (eq(s,"find") || starts((B *)s,"find ")) {
@@ -135,7 +170,8 @@ static int nativeCommand(char *s) {
       logline("Plot unavailable / use at most 48 characters");
     return 1;
   }
-  if (eq(s,"journal")) kind=NATIVE_JOURNAL;
+  if (eq(s,"talk")) kind=NATIVE_TALK;
+  else if (eq(s,"journal")) kind=NATIVE_JOURNAL;
   else if (eq(s,"monitor") || eq(s,"top")) kind=NATIVE_MONITOR;
   else if (starts((B *)s,"read ")) { kind=NATIVE_VIEWER; i=resolve(s+5); }
   else if (eq(s,"runtime")) {
@@ -243,6 +279,7 @@ static void nativeWindow(int a,int x,int y) {
   }
   txt(x+332,y+2,process->paused?0xd54732:muted,process->paused?"Пауза  /  F8":
       p->caps&AP_RIGHT_GRAPHICS?"Графическое окно":
+      p->caps&AP_RIGHT_CHANNEL?"Канал по запросу  /  APM1":
       p->kind==NATIVE_FINDER?"Личные документы":
       p->kind==NATIVE_APX?"Окно и клавиши":
       p->kind==NATIVE_APX_STATE?"Личные данные программы":
@@ -258,7 +295,7 @@ static void nativeWindow(int a,int x,int y) {
   for (int j=0;j<AP_ROWS;++j) {
     if (p->surface.front && j && j<AP_ROWS-1) continue;
     ApRow *row=&p->view.row[j];
-    if (j==9 && p->kind==NATIVE_JOURNAL) card(x-1,y+29+j*24,552,24,light);
+    if (j==9 && (p->kind==NATIVE_JOURNAL || p->kind==NATIVE_TALK)) card(x-1,y+29+j*24,552,24,light);
     txt(x+4,y+32+j*24,colors[row->color],clipName(row->text,60));
   }
 }

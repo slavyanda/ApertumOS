@@ -18,7 +18,8 @@ static int apxVerified(Package *p,U n) {
   if (n<=sizeof *p+16 || n>32768 || p->size!=n || p->magic!=APX_MAGIC ||
       p->arch!=APX_MACHINE || p->minOS!=APX_OS || p->deps || p->count!=n-sizeof *p ||
       (p->rights!=APX_BASIC && p->rights!=(APX_BASIC|AP_RIGHT_IPC) &&
-       p->rights!=(APX_BASIC|AP_RIGHT_STATE) && p->rights!=(APX_BASIC|AP_RIGHT_GRAPHICS)) ||
+       p->rights!=(APX_BASIC|AP_RIGHT_STATE) && p->rights!=(APX_BASIC|AP_RIGHT_GRAPHICS) &&
+       p->rights!=(APX_BASIC|AP_RIGHT_CHANNEL)) ||
       !packageMetadata(p,n)) return 0;
   if (!apxPadding(p->id,sizeof p->id) || !apxPadding(p->name,sizeof p->name) ||
       !apxPadding(p->author,sizeof p->author) || !apxPadding(p->version,sizeof p->version) ||
