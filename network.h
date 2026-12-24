@@ -1,5 +1,8 @@
-// Single outbound IPv4 client for the VirtualBox NAT adapter.
+// Outbound IPv4 client over a selected Ethernet adapter.
 #include "e1000.h"
+#ifndef APERTUM_VM
+#define ethernetLink() (REG(8)&2)
+#endif
 static U be16(const B *p) { return (p[0] << 8) | p[1]; }
 static U be32(const B *p) { return (be16(p) << 16) | be16(p + 2); }
 static void wr16(B *p, U x) {
@@ -311,7 +314,7 @@ static void receiveFrame(B *f, int len) {
 static int netPoll(void) {
   if (!nic)
     return 0;
-  if (!(REG(8) & 2)) {
+  if (!ethernetLink()) {
     if (net.state > READY)
       netEnd("Network link lost");
     if (net.local)

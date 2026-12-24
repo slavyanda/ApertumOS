@@ -1,10 +1,11 @@
-// xHCI 1.x, PCI/MMIO, direct root ports. Polling, one command and one
+#include "pci_bus.h"
+// xHCI 1.x, PCI/MMIO, root ports and USB 1.x/2.0 hubs. Polling, one command and one
 // control request at a time. The sole consumer of the event ring also routes
 // interrupt completions while an unrelated device is being enumerated.
 #include "hid_pointer.h"
 enum {
-  X_KEYBOARD = 1, X_POINTER = 2, X_STORAGE = 4,
-  X_KEYS = 32, X_SLOTS = 8, X_TRBS = 256, X_SLOT_PAGES = 6, X_SCRATCH = 64,
+  X_KEYBOARD = 1, X_POINTER = 2, X_STORAGE = 4, X_HUB = 5,
+  X_KEYS = 32, X_HOSTS = 4, X_SLOTS = 16, X_TRBS = 256, X_SLOT_PAGES = 6, X_SCRATCH = 64,
   X_NORMAL = 1, X_SETUP = 2, X_DATA = 3, X_STATUS = 4, X_LINK = 6,
   X_ENABLE = 9, X_DISABLE = 10, X_ADDRESS = 11, X_CONFIGURE = 12,
   X_EVALUATE = 13, X_TRANSFER = 32, X_COMPLETE = 33, X_PORT = 34,
@@ -15,7 +16,8 @@ typedef struct { volatile XTrb *base; U index, cycle; } XRing;
 _Static_assert(sizeof(XTrb) * X_TRBS == PAGE_BYTES, "single segment ring");
 
 typedef struct {
-  U port, slot, speed, dci, packet, interval, intf, kind;
+  U host, port, slot, speed, dci, packet, interval, intf, kind;
+  U parent, child, route, depth, tt, ports, pending;
   B *pages, *data;
   XRing control, interrupt, bulkOut;
   U outDci, outPacket, tag;
@@ -33,10 +35,15 @@ typedef struct {
   volatile L *dcbaa;
   XRing commands, events;
   U ports, slots, stride, changes, errors, completions;
+  L scanned;
   int running, fatal;
   XDevice dev[X_SLOTS];
 } XController;
-static XController xh;
+// Only the boot CPU polls USB. Each synchronous dispatch saves the selected
+// controller so a keyboard command can perform I/O on a different bus.
+static XController xHosts[X_HOSTS], *xActive=xHosts;
+static U xCount;
+#define xh (*xActive)
 
 static void xWrite64(volatile U *reg, L value) {
   reg[0] = (U)value;
@@ -116,6 +123,10 @@ static void xRoute(XTrb e) {
     else {
       d->received = d->packet - residual;
       xh.completions++;
+      if (d->kind==X_HUB) {
+        d->pending=xh.changes=1;
+        return;
+      }
       // BOT may be waiting for several transfers while the shell is busy.
       // Keep listening without dispatching a key recursively into the shell.
       if (d->kind == X_KEYBOARD) {
@@ -133,10 +144,19 @@ static void xRoute(XTrb e) {
 // Only use in the main loop, outside synchronous command/transfer waits.
 // Drain completions and rearm HID input without dispatching callbacks.
 // This keeps a slow redraw from stretching a key release over the next press.
-static void xCollect(void) {
+static void xCollectOne(void) {
   if (!xh.running || xh.fatal) return;
   XTrb e;
   for (U n=0;n<X_TRBS && xPop(&e);n++) xRoute(e);
+}
+
+static void xCollect(void) {
+  XController *saved=xActive;
+  for (U host=0;host<xCount;host++) {
+    xActive=xHosts+host;
+    xCollectOne();
+  }
+  xActive=saved;
 }
 
 // Completion pointers are physical TRB addresses, not just endpoint IDs.
@@ -261,21 +281,17 @@ static int xStart(U pci, L bar) {
 }
 
 static void xInit(void) {
-  for (U slot = 0; slot < 32; ++slot) {
-    U base = 0x80000000u | (slot << 11);
-    if ((pciRead(base) & 65535) == 65535) continue;
-    U functions = pciRead(base + 12) & 0x800000 ? 8 : 1;
-    for (U fn = 0; fn < functions; ++fn) {
-      U dev = base | (fn << 8);
-      if ((pciRead(dev + 8) >> 8) != 0x0c0330 || !(pciRead(dev + 4) & 2)) continue;
-      U low = pciRead(dev + 16);
-      if (low & 3) continue;
-      L bar = low & ~15u;
-      if (low & 4) bar |= (L)pciRead(dev + 20) << 32;
-      if (!bar) continue;
-      if (xStart(dev, bar)) xh.running = xh.changes = 1;
-      else xh.errors++;
-      return; // one host controller
-    }
+  for (U ordinal=0,dev;(dev=pciDevice(ordinal))!=0;ordinal++) {
+    if ((pciRead(dev + 8) >> 8) != 0x0c0330 || !(pciRead(dev + 4) & 2)) continue;
+    U low = pciRead(dev + 16);
+    if (low & 3) continue;
+    L bar = low & ~15u;
+    if (low & 4) bar |= (L)pciRead(dev + 20) << 32;
+    if (!bar) continue;
+    if (xCount==X_HOSTS) break;
+    xActive=xHosts+xCount++;
+    if (xStart(dev, bar)) xh.running = xh.changes = 1;
+    else xh.errors++;
   }
+  xActive=xHosts;
 }

@@ -77,7 +77,7 @@ def exercise(folder,disk,kind,cores):
 
 if __name__=='__main__':
     parser=ArgumentParser(description=__doc__)
-    parser.add_argument('kind',choices=['ahci','nvme'])
+    parser.add_argument('kind',choices=['ahci','nvme','virtio'])
     parser.add_argument('--cores',type=int,choices=[1,2,4,8],default=4)
     parser.add_argument('--disk',type=Path,help='clean installed Disk IMG, always copied first')
     args=parser.parse_args()

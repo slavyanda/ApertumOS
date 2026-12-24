@@ -38,7 +38,7 @@ static void tcpSend(int flags, B *data, int n) {
   transmit(34 + h + n);
 }
 static void netEnd(char *message) {
-  if (net.state == STREAM && (REG(8) & 2))
+  if (net.state == STREAM && ethernetLink())
     tcpSend(0x11, 0, 0);
   net.state = READY;
 #ifdef APERTUM_VM

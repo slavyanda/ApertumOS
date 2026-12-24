@@ -111,6 +111,12 @@ static void activateEntry() {
   else if (nodes[i].type == A4_STREAM)
     notice = "Большой файл. В терминале доступны stat, verify и cp";
   else if (nodes[i].type == BIN) {
+#ifdef APERTUM_NATIVE
+    if (nodes[i].size>=12 && !memcmp(files[i],"RIFF",4) && !memcmp(files[i]+8,"WAVE",4)) {
+      audioOpen(i);
+      return;
+    }
+#endif
     if (!showImage(i))
       notice = "Формат не поддерживается";
   } else if (okPkg(i))
@@ -464,7 +470,12 @@ static void explorer(int x, int y) {
     txt(x, y + 166, muted, a1HasIPC(p) ?
         "Права   Окно, клавиатура и обмен сообщениями A1" :
         "Права   Вывод в окно и ввод с клавиатуры в фокусе");
-    txt(x, y + 196, 0xffcb98, "CRC проверена. Цифровой подписи нет.");
+    char *sig="CRC проверена. Цифровой подписи нет.";
+#ifdef APERTUM_NATIVE
+    if (p->size!=nodes[pkgView].size) sig="APS1. Подпись проверяется перед установкой и запуском.";
+    else if (apsPolicy.mode!=APS_OPEN) sig="Запуск пакетов без подписи заблокирован.";
+#endif
+    txt(x,y+196,muted,sig);
     button(x, y + 245, 214, app ? "Enter   Запустить" : "Enter   Установить",
            1);
     button(x + 225, y + 245, 160, "Esc   Назад", 0);

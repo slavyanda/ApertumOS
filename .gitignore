@@ -78,3 +78,9 @@ dkms.conf
 /ApertumOS-Native11-USB.img
 /*.apn
 /ApertumOS-Native12-USB.img
+/ApertumOS-Native13-USB.img
+
+# Local publisher keys and test artifacts
+*.pem
+*.key
+*.p12

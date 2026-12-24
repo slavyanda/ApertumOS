@@ -130,20 +130,22 @@ static void pointerFrame(void) {
   static int ox = -1, oy;
   if (svgaPointer(mx, my, !lock, white, ink))
     return;
+  if (ox>=0) vgDamage(ox,oy,ox+POINTER_W,oy+POINTER_H);
   if (ox >= 0)
     for (int y = oy; y < min(H, oy + POINTER_H); y++)
       for (int x = ox; x < min(W, ox + POINTER_W); x++)
         video[y * pitch + x] = nativeColor(buf[y][x]);
   ox = lock ? -1 : mx;
   oy = my;
-  if (lock)
-    return;
+  if (lock) { vgPresent(); return; }
   for (int j = 0; j < POINTER_H && my + j < H; j++)
     for (int i = 0; i < POINTER_W && mx + i < W; i++) {
       U color = pointerPixel(i, j, white, ink);
       if (color)
         video[(my + j) * pitch + mx + i] = nativeColor(color & 0xffffff);
     }
+  vgDamage(mx,my,mx+POINTER_W,my+POINTER_H);
+  vgPresent();
 }
 static void copyPixels(U *dst, U *src, L count) {
   // These are disjoint RAM surfaces. Full lines can use wide loads and

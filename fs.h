@@ -132,6 +132,7 @@ static int fileShift;
 static void clearRange(void);
 #endif
 static int listed(int i) {
+  if (nodes[i].type==APP && nodes[i].name[0]=='@') return 0;
   return nodes[i].type && (trashView ? nodes[i].flags :
           (!nodes[i].flags && nodes[i].parent == (U)cwd));
 }

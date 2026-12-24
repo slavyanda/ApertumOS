@@ -26,6 +26,8 @@ static int hardware=1,isolated=1,mounted=1,ioFault;
 static B changed[COUNT];
 static int svcAdmin(void) { return currentUid==0; }
 static int userReady(void) { return isolated; }
+static void ethernetStop(void) { REG(0x400)=REG(0x100)=0; }
+static int ethernetHealthy(void) { return nic && REG(0x400)==2 && REG(0x100)==2; }
 static int ethernetInit(void) {
   if (!hardware) return 0;
   nic=regs;
@@ -255,6 +257,8 @@ int main(void) {
   protocol();
   controls();
   autosave();
+  svcSessionReset();
+  assert(!net.host[0] && !net.path[0] && !net.peer);
   svcManager=(SvcManager){0};
   hardware=0;
   nic=NULL;

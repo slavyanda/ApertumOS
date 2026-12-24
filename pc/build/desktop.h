@@ -287,9 +287,12 @@ void edit(char *, int *, int, int, char, int);
 static const int quick[]={FILES,NOTE,SET,CALC,PAINT,VIEW};
 #include "launcher.h"
 #include "network.h"
-static int busMaster,volumePct;
+static int volumePct;
+static int audioAvailable(void){return 0;}
+static char *audioName(void){return "Unavailable";}
 static void audioInit(void){}
-static void playTone(int change){(void)change;}
+static void audioStop(void){}
+static void audioVolume(int percent){(void)percent;}
 #include "shell.h"
 #include "netcmd.h"
 static int usbCommand(char *cmd);

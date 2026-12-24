@@ -84,7 +84,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('images',nargs='+',type=Path)
     parser.add_argument('--cores',type=int,choices=(1,2,4,8),default=4)
-    parser.add_argument('--kind',choices=('ahci','nvme'),default='ahci')
+    parser.add_argument('--kind',choices=('ahci','nvme','virtio'),default='ahci')
     parser.add_argument('--mib',type=int,choices=range(16,193),metavar='16..192',default=96)
     parser.add_argument('--trials',type=int,choices=range(1,11),default=3)
     args=parser.parse_args()

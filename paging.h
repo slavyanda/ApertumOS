@@ -96,6 +96,9 @@ static int memoryInit(const B *memory, L length, L step) {
   L *guard = pageEntry(stackBase, 0);
   if (!guard) return 0;
   *guard = 0;
+#ifdef APERTUM_VIRTIO_GPU
+  if (vgStaged) return 1; // Already covered by the LoaderData identity map.
+#endif
   return mapDevice((L)video, (L)pitch * H * sizeof(U));
 }
 

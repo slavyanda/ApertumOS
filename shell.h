@@ -63,7 +63,33 @@ static int animate(void) {
   return update;
 }
 static int settingsPage;
-static char *categories[] = {"Система", "Персонализация", "Звук", "Мышь"};
+static char *categories[] = {"Система", "Персонализация", "Звук", "Мышь",
+#ifdef APERTUM_NATIVE
+  "Обновление"
+#endif
+};
+enum { SETTINGS_PAGES=sizeof categories/sizeof *categories };
+#ifdef APERTUM_NATIVE
+static void apuPanelAction(int check);
+static void apuPanelReset(void);
+static void apuPanelDraw(int x,int y);
+static void apuPanelClick(int x,int y);
+static void audioOpen(int id) {
+  if (!audioFile(id)) {
+    notice=audioAvailable()?"Нужен PCM 16 бит, 8-48 кГц":"Нет звукового выхода";
+    return;
+  }
+  openapp(SET);
+  settingsPage=2;
+}
+#endif
+static void settingsSelect(int page) {
+  if (page<0 || page>=SETTINGS_PAGES) return;
+  settingsPage=page;
+#ifdef APERTUM_NATIVE
+  if (page==4) apuPanelAction(0);
+#endif
+}
 static void settingRow(int x,int y,char *label,char *detail,int on) {
   card(x,y,414,58,light);
   txt(x+12,y+7,white,label);
@@ -75,7 +101,7 @@ static void settingRow(int x,int y,char *label,char *detail,int on) {
 static void settings(int x,int y) {
   txt(x,y+5,white,"Параметры");
   txt(x,y+36,muted,"Apertum OS");
-  for(int i=0;i<4;i++)button(x,y+72+44*i,150,categories[i],settingsPage==i);
+  for(int i=0;i<SETTINGS_PAGES;i++)button(x,y+72+44*i,150,categories[i],settingsPage==i);
   int u=x+164,v=y+4;
   text(u,v,white,categories[settingsPage],2);
   if(settingsPage==0){
@@ -101,13 +127,22 @@ static void settings(int x,int y) {
     button(u+208,v+292,204,solid?"Прозрачность  выкл":"Прозрачность  вкл",!solid);
   }
   if(settingsPage==2){
-    if(busMaster){
-      settingRow(u,v+48,"Громкость","Нажмите на шкалу для изменения",-1);
+    if(audioAvailable()){
+      settingRow(u,v+48,audioName(),"Громкость при следующем запуске",-1);
       card(u,v+124,320,10,light);
       box(u,v+124,volumePct*320/100,10,mint);
       txt(u+330,v+119,white,num(volumePct));
-      button(u,v+154,200,"Проверить звук",0);
-    }else settingRow(u,v+48,"Аудиоустройство","AC97 не обнаружено",-1);
+#ifdef APERTUM_NATIVE
+      button(u,v+154,200,"Открыть файлы",0);
+      button(u+210,v+154,202,"Остановить",playing);
+      if (audioTitle[0]) {
+        settingRow(u,v+201,clipName(audioTitle,40),playing?"Воспроизведение":"Остановлено",-1);
+        int right=txt(u+248,v+231,muted,num(audioFrames/48));
+        txt(right,v+231,muted," мс");
+      } else settingRow(u,v+201,"Откройте WAV двойным щелчком","Или в F4 введите play имя.wav",-1);
+      txt(u,v+276,muted,"PCM 16 бит, 8-48 кГц, моно или стерео");
+#endif
+    }else settingRow(u,v+48,"Аудиоустройство","Выход не обнаружен",-1);
   }
   if(settingsPage==3){
     settingRow(u,v+48,"Скорость указателя","Выберите скорость",-1);
@@ -120,10 +155,15 @@ static void settings(int x,int y) {
     button(u,v+182,300,passlen?"Заблокировать":"Задать пароль",0);
 #endif
   }
+#ifdef APERTUM_NATIVE
+  if (settingsPage==4) apuPanelDraw(u,v);
+  txt(x,y+300,muted,"1-5  Раздел");
+#else
   txt(x,y+272,muted,"1-4  Раздел");
+#endif
 }
 static void settingsClick(int x,int y) {
-  for(int i=0;i<4;i++)if(hit(x,y+72+44*i,150,34)){settingsPage=i;return;}
+  for(int i=0;i<SETTINGS_PAGES;i++)if(hit(x,y+72+44*i,150,34)){settingsSelect(i);return;}
   int u=x+164,v=y+4;
   if(settingsPage==1){
     for(int i=0;i<3;i++)if(hit(u+138*i,v+64,132,34)){autoTheme=0;setPalette(i);}
@@ -136,9 +176,13 @@ static void settingsClick(int x,int y) {
     if(hit(u,v+292,200,34))still^=1;
     if(hit(u+208,v+292,204,34))solid^=1;
   }
-  if(settingsPage==2&&busMaster){
-    if(hit(u,v+116,320,28))playTone(clamp((mx-u)*100/320,0,100)-volumePct);
-    if(hit(u,v+154,200,34))playTone(0);
+#ifdef APERTUM_NATIVE
+  if(settingsPage==4) apuPanelClick(u,v);
+#endif
+  if(settingsPage==2&&audioAvailable()){
+    if(hit(u,v+116,320,28))audioVolume((mx-u)*100/319);
+    if(hit(u,v+154,200,34))openapp(FILES);
+    if(hit(u+210,v+154,202,34))audioStop();
   }
   if(settingsPage==3){
     if(hit(u,v+120,200,34))speed=1;

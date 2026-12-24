@@ -268,6 +268,11 @@ static void asyncTest(Drive *d) {
   puts("PASS asynchronous AFS4, pins, interleaved commit, cancellation, stale nodes, flush and torn publish");
 }
 #endif
+#ifdef APERTUM_APS_TEST
+#include "test_aps_driver.h"
+#elif defined(APERTUM_APU_TEST)
+#include "test_apu_driver.h"
+#endif
 int main(void) {
   Drive *d=driveAdd("test",0,fake,sectors,2048);
   assert(!ambiguousVolume);
@@ -287,6 +292,11 @@ int main(void) {
   restart(d);
   assert(mounted && afs4 && generation==2 && !recovered);
   assert(a4Now[0].first>0xffffffffu);
+#ifdef APERTUM_APS_TEST
+  return testAps(d);
+#elif defined(APERTUM_APU_TEST)
+  return testApu(d);
+#endif
   a4Space();
   assert(!a4Reserve(1,~0ULL));
   assert(a4Reserve(1,1ULL<<34) && a4Now[1].bytes==(1ULL<<34));

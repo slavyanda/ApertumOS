@@ -277,6 +277,7 @@ static void usbFiles(char *cmd);
 
 static int showImage(int);
 static void notify(char *);
+static void audioOpen(int id);
 #include "explorer.h"
 #include "pictures.h"
 #include "utilities.h"
@@ -305,7 +306,7 @@ static int nativeLaunch(U,int);
 static void browserStatus(const char *);
 static int browserReceive(const B *, U, int);
 #include "network.h"
-#include "ac97.h"
+#include "audio.h"
 static void accountsOpen(void);
 #include "shell.h"
 static int svcHttpEnabled(void);
@@ -320,6 +321,8 @@ static int svcAdmin(void) { return currentUid==0; }
 #ifdef APERTUM_INSTALLER
 #include "ssd_install.h"
 #endif
+static void apuCommand(char *input);
+static void hardwareReport(void);
 void command() {
   scrollRows = 0;
   if (!*line)
@@ -339,6 +342,11 @@ void command() {
   else
 #endif
   if (eq(line, "usb") || starts((B *)line,"usb ")) usbFiles(line);
+  else if (eq(line,"update") || starts((B *)line,"update ")) apuCommand(line);
+  else if (eq(line,"report")) hardwareReport();
+  else if (eq(line,"audio")) audioInfo();
+  else if (eq(line,"audio stop")) { audioStop();audioInfo(); }
+  else if (starts((B *)line,"play ")) audioPlay(line+5);
   else if (eq(line,"io") || eq(line,"io status")) streamInfo();
   else if (eq(line,"io cancel")) streamCancel();
   else if (eq(line, "disks")) {
@@ -406,10 +414,11 @@ void command() {
     logline("browser [http:// or https:// URL]");
     logline("disks volume sync trash calc paint gallery games Alt+Shift: RU/EN");
     logline("ls  cat  new  files  settings  timer  clear");
+    logline("audio | play FILE.wav | audio stop | pci | report | update");
     logline("info cpu input mem video whoami  lock reboot shutdown gui help");
     logline("tasks  exit  logout  wait (Ctrl+C to cancel)");
 #ifdef APERTUM_INSTALLER
-    logline("install    Check or format a SATA or NVMe drive");
+    logline("install    SATA, NVMe or VirtIO installer");
 #endif
     if (afs4) {
       logline("stat NAME | verify NAME | mkfile NAME MiB [byte]");
@@ -417,6 +426,7 @@ void command() {
     }
     logline("mkdir cd pwd touch write append cp mv rm rmdir open");
     logline("pkg search | install | list | info | verify | remove");
+    logline("pkg policy | trust FILE PIN | revoke PIN | rollback ID | restore ID");
     logline("run ID   ps   kill PID   nice PID 1..4");
     logline("usb ls | usb get NAME.TXT | usb put NAME.TXT");
   } else if (eq(line, "new"))
@@ -444,6 +454,14 @@ void command() {
     U jobs=0;
     for (U j=1;j<smpOnline;j++) jobs+=__atomic_load_n(&apThreads[j].runs,__ATOMIC_RELAXED);
     logCount("Completed AP jobs ",jobs);
+  } else if (eq(line,"pci")) {
+    logline("PCI segment 0");
+    logCount("Buses           ",pciBusCount);
+    logCount("Functions       ",pciFunctionCount);
+    logCount("Ignored bridges ",pciRejected);
+    logCount("AHCI ports      ",ahciCount);
+    logCount("NVMe controllers ",nvCount);
+    logCount("VirtIO disks    ",vbCount);
   } else if (eq(line, "isolation")) {
     logline(userReady() ? "A1 ring 3 / CR3 / NX / guard pages OK" : "A1 disabled");
     logCount("Self-test error  ",userTestError);
@@ -455,17 +473,26 @@ void command() {
     logline(!psMouseReady ? "PS/2 mouse: no ACK" :
             psMouse.id ? "PS/2 mouse: wheel" : "PS/2 mouse: standard");
     logline(vi.common ? "VirtIO tablet: active" : "VirtIO tablet: inactive");
-    int keyboards = 0, pointers = 0;
-    for (U i = 0; i < X_SLOTS; ++i) {
-      if (!xh.dev[i].slot) continue;
-      keyboards += xh.dev[i].kind == X_KEYBOARD;
-      pointers += xh.dev[i].kind == X_POINTER;
+    U hubs=0,hosts=0,keyboards=0,pointers=0,transfers=0,errors=0;
+    for (U h=0;h<xCount;h++) {
+      XController *c=xHosts+h;
+      hosts+=c->running;
+      transfers+=c->completions;
+      errors+=c->errors;
+      for (U i=0;i<X_SLOTS;i++) {
+        if (!c->dev[i].slot) continue;
+        keyboards+=c->dev[i].kind==X_KEYBOARD;
+        pointers+=c->dev[i].kind==X_POINTER;
+        hubs+=c->dev[i].kind==X_HUB;
+      }
     }
-    logline(xh.running ? "xHCI: running" : xh.errors ? "xHCI: stopped" : "xHCI: absent");
+    logCount("USB hubs: ",hubs);
+    logCount("USB hosts: ",hosts);
+    logline(hosts ? "xHCI: running" : errors ? "xHCI: stopped" : "xHCI: absent");
     logCount("USB keyboards: ", keyboards);
     logCount("USB pointers: ", pointers);
-    logCount("Interrupt transfers: ", xh.completions);
-    logCount("Controller / transfer errors: ", xh.errors);
+    logCount("Interrupt transfers: ", transfers);
+    logCount("Controller / transfer errors: ", errors);
   } else if (eq(line, "mem")) {
     logline("Native " NATIVE_VERSION " / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
@@ -477,10 +504,11 @@ void command() {
     logline(nxBit ? "NX on managed RAM: yes" : "NX on managed RAM: no");
     logline(memoryCheck() ? "Memory check passed" : "Memory check failed");
   } else if (eq(line, "video")) {
-    logline("UEFI GOP / 32 bpp");
-    logline(svgaDamage ? "Present: VMSVGA damage FIFO" : "Present: framebuffer");
+    logline(vg.active?"VirtIO GPU / 32 bpp":"UEFI GOP / 32 bpp");
+    logline(vg.active?"Present: VirtIO 2D":vg.failed?"VirtIO 2D unavailable":
+            svgaDamage ? "Present: VMSVGA damage FIFO" : "Present: framebuffer");
     logline(svgaFifo && !svgaCursorFailed ? "Cursor: VMSVGA overlay" : "Cursor: software");
-    logline(edidFound ? "Preferred mode: EDID" : "Preferred mode: EFI");
+    logline(vgStaged?"Preferred mode: native":edidFound ? "Preferred mode: EDID" : "Preferred mode: EFI");
     char mode[60];
     copy(mode, num(preferredW));
     copy(mode + length(mode), " x ");
@@ -496,7 +524,8 @@ void command() {
     logline("Compatible modes");
     logline(num(modeCount));
   } else if (eq(line, "info")) {
-    logline("Apertum Native " NATIVE_VERSION " / x86_64 / GOP");
+    logline(vg.active?"Apertum Native " NATIVE_VERSION " / x86_64 / VirtIO":
+                      "Apertum Native " NATIVE_VERSION " / x86_64 / GOP");
     logline("Managed MiB at boot:");
     logline(num(ram / 256));
   } else if (eq(line, "lock"))
@@ -543,6 +572,7 @@ void init() {
   copy(files[0], "Live session. Files are in RAM only. Reboot clears all changes.");
 #endif
   loadVolume();
+  apsMount();
   if(safeBoot){solid=1;still=1;autoTheme=0;}
   if(liveMode && mounted){create(ROOT,"Документы",DIR);create(ROOT,"Изображения",DIR);create(ROOT,"Проекты",DIR);}
   if (!mounted) {
@@ -913,7 +943,7 @@ void key(int k) {
   if (a>=A1_END && a<APP_END) nativeKey(a,k,c);
   else if (a >= BUILTIN && a < A1_END)
     processKey(&proc[a], c ? (B)c : 256 + k);
-  if (a == SET && c >= '1' && c <= '4') settingsPage=c-'1';
+  if (a == SET && c >= '1' && c <= '5') settingsSelect(c-'1');
 }
 #include "pointer.h"
 #include "windows.h"

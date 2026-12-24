@@ -327,7 +327,18 @@ static void usbFiles(char *cmd) {
 #endif
     {
       if (!fatReadFile(&v,&f,-1)) { logline("USB read failed or file too large"); return; }
-      int id = create(cwd,path,fatText(f.size) ? TXT : BIN);
+      int kind=fatText(f.size)?TXT:BIN;
+#ifdef APERTUM_NATIVE
+      if (!memcmp(name+8,"APS",3)) {
+        ApsRecord r;
+        if (!apsRead(fatBuffer,f.size,&r) || !r.revision || r.length!=f.size) {
+          logline("Malformed APS1 package");
+          return;
+        }
+        kind=PKG;
+      }
+#endif
+      int id = create(cwd,path,kind);
       if (id < 0) { logline("File exists or directory full"); return; }
       memcpy(files[id],fatBuffer,f.size);
       nodes[id].size=f.size;

@@ -1,4 +1,5 @@
-"""Apertum e1000 integration test. Only virtual DHCP, DNS and HTTP are reachable."""
+"""Apertum e1000 / VirtIO Net integration test. Only virtual DHCP, DNS and HTTP are reachable."""
+import argparse
 import os
 from pathlib import Path
 import select
@@ -94,7 +95,11 @@ def get(q, host='lab'):
     q.keys(*'get http', 'shift-semicolon', 'slash', 'slash', *host, 'ret')
 
 
-def check_lease(q, events, start):
+MODELS={'e1000':'82540EM','e1000-82544gc':'82544GC','e1000-82545em':'82545EM',
+        'e1000e':'82574L','virtio':'VirtIO Net'}
+
+
+def check_lease(q, events, start, adapter):
     # "net" prints a snapshot. Wait for the relay to see the DHCP reply
     # to this request before asking the guest to print its lease.
     deadline = time.monotonic() + 30
@@ -105,14 +110,15 @@ def check_lease(q, events, start):
     assert events[start:].count('dhcp-tx') >= 2, events[start:]
     line(q, 'net')
     output(q, 'Ready', 7)
+    output(q, MODELS[adapter]+' / link up', 6)
     output(q, 'IPv4  10.0.2.15', 5)
 
 
-def check(q, events):
+def check(q, events, adapter):
     desktop(q)
     q.key_delay = .27
-    check_lease(q, events, 0)
-    print('PASS e1000 DHCP address', flush=True)
+    check_lease(q, events, 0, adapter)
+    print('PASS', adapter, 'DHCP address', flush=True)
     capture(q, 'network')
     line(q, 'svc stop net')
     line(q, 'svc list')
@@ -125,7 +131,7 @@ def check(q, events):
     output(q, 'HTTP disabled')
     assert len(events) == count, events
     line(q, 'svc start net')
-    check_lease(q, events, count)
+    check_lease(q, events, count, adapter)
     print('PASS stop, disabled renewal and fresh DHCP exchange', flush=True)
     get(q)
     output(q, 'GET complete')
@@ -168,7 +174,7 @@ def check(q, events):
     q.request('quit')
 
 
-def run(folder):
+def run(folder,adapter):
     disk = folder/'network.raw'
     shutil.copyfile('reference.raw', disk)
     assert disk.stat().st_size == 268435456
@@ -187,7 +193,8 @@ def run(folder):
            '-device', 'ide-hd,drive=disk,bus=ide.0,serial=NET10',
            '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
            '-netdev', f'socket,id=guest,fd={dev.fileno()}',
-           '-device', 'e1000,netdev=guest,romfile=',
+           *(['-device', 'pcie-root-port,id=lanport,slot=1,chassis=1'] if adapter in ('virtio','e1000e') else []),
+           '-device', ('virtio-net-pci,disable-legacy=on,bus=lanport' if adapter=='virtio' else 'e1000e,bus=lanport' if adapter=='e1000e' else adapter)+',netdev=guest,romfile=',
            '-netdev', f'socket,id=uplink,fd={uplink.fileno()}',
            '-netdev', 'user,id=lan,ipv6=off,guestfwd=tcp:10.0.2.4:80-cmd:python3 svc_net_test.py --http',
            '-netdev', 'hubport,id=src,hubid=1,netdev=lan',
@@ -205,7 +212,7 @@ def run(folder):
         try:
             q = Monitor(console, folder)
             try:
-                check(q, events)
+                check(q, events, adapter)
             except Exception:
                 print(events, flush=True)
                 if process.poll() is None:
@@ -220,5 +227,8 @@ def run(folder):
 
 
 if __name__ == '__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('adapter',nargs='?',choices=MODELS,default='e1000')
+    args=parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        run(Path(work))
+        run(Path(work),args.adapter)

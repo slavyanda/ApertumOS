@@ -11,7 +11,7 @@ static SvcManager svcManager;
 static int svcNetEnabled(void) { return svcManager.entries[SVC_NET].info.state==SVC_RUNNING; }
 static int svcHttpEnabled(void) { return svcManager.entries[SVC_HTTP].info.state==SVC_RUNNING; }
 
-static void svcSessionReset(void) {
+static void svcClientReset(void) {
   // DHCP belongs to the machine. The current GET and all transport buffers
   // belong to the outgoing session, including asynchronous package downloads.
   if (net.state>READY) netEnd("HTTP request cancelled");
@@ -26,26 +26,29 @@ static void svcSessionReset(void) {
   net.peer=net.port=net.sport=net.qid=0;
 }
 
+static void svcSessionReset(void) {
+  svcClientReset();
+#ifdef APERTUM_NATIVE
+  audioSessionReset();
+  apuPanelReset();
+  settingsPage=0;
+#endif
+}
+
 static int svcNetwork(int phase) {
   if (phase==SVC_OPEN) {
-    if (!nic) {
-      if (!ethernetInit()) return SVC_MISSING;
-    } else {
-      REG(0x400)|=2; // Enable TX and RX on the already configured 82540EM.
-      REG(0x100)|=2;
-    }
+    if (!ethernetInit()) return SVC_MISSING;
     startDhcp();
   } else if (phase==SVC_CLOSE) {
     // All clients are closed before the adapter. Keep DMA rings allocated.
-    REG(0x100)&=~2u;
-    REG(0x400)&=~2u;
+    ethernetStop();
     memset(&net,0,sizeof net);
-  } else return netPoll();
+  } else return ethernetHealthy()?netPoll():SVC_ERROR;
   return 0;
 }
 
 static int svcHttp(int phase) {
-  if (phase==SVC_CLOSE) svcSessionReset();
+  if (phase==SVC_CLOSE) svcClientReset();
   return 0;
 }
 

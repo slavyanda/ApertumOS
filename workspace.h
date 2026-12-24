@@ -377,7 +377,7 @@ static void quickPanel(int click) {
     button(x+188,y+192,156,"Все параметры",0);
   }
   char *labels[]={nic?"Сеть":"Без сети","Звук","Тема","Эффекты","Анимация","Задачи"};
-  int state[]={!!nic,!!busMaster,!!palette,!solid,!still,0};
+  int state[]={!!nic,!!audioAvailable(),!!palette,!solid,!still,0};
   for (int i=0;i<6;i++) {
     int u=x+20+111*(i%3), v=y+58+61*(i/3);
     if (!click) {
@@ -453,7 +453,7 @@ static void drawTaskbar(char *time) {
   if (!nic) for (int i=0;i<10;i++) box(u+6+i,y+21+i,2,1,muted);
   box(u+36,y+25,6,8,white);
   for (int i=0;i<6;i++) box(u+42+i,y+25-i,1,8+2*i,white);
-  if (busMaster) {
+  if (audioAvailable()) {
     for (int i=-5;i<=5;i++) box(u+55-i*i/9,y+28+i,2,1,white);
   } else for (int i=0;i<7;i++) {
     box(u+51+i,y+25+i,2,2,muted);

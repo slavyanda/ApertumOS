@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import zlib
 from disk import check_afs4
 from export import latest, snapshot
 from grow import grow
@@ -17,7 +18,7 @@ from inbox import stage
 
 from storage_test import LIVE, Monitor, desktop, line, verify_word, make_image, fat_check
 
-USB = 'ApertumOS-Native12-USB.img'
+USB = 'ApertumOS-Native13-USB.img'
 MIB = 1 << 20
 WIDE = bytes(range(256))*300
 SAMPLE = bytes(range(256))*8192+b'final partial sector'
@@ -46,30 +47,66 @@ def digest(path):
 
 
 @contextmanager
-def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False, ps2=False, cores=1):
+def guest(tmp, kind, disk, live=False, extra=None, flash=None, tablet=False, ps2=False, cores=1,
+          graphics='std', bridged=False, sound=None, usb='direct'):
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF'))
     cmd = ['qemu-system-x86_64', '-machine', 'q35' if ps2 else 'q35,i8042=off', '-cpu', 'max', '-smp', str(cores), '-m', '1536',
-           '-vga', 'std', '-display', 'none', '-net', 'none',
+           *(['-vga','none','-device','virtio-gpu-pci,xres=1280,yres=800']
+             if graphics=='gpu' else ['-vga', graphics]),
+           '-display', 'none', '-net', 'none',
            '-drive', f'if=pflash,readonly=on,format=raw,file={ovmf}/OVMF_CODE_4M.fd',
            '-drive', f'if=pflash,snapshot=on,format=raw,file={ovmf}/OVMF_VARS_4M.fd',
-           '-device', 'qemu-xhci,id=xhci',
-           *([] if ps2 else ['-device', 'usb-kbd,bus=xhci.0']),
-           '-device', ('usb-tablet' if tablet else 'usb-mouse')+',bus=xhci.0']
+           *(['-device', 'pcie-root-port,id=io,slot=1,chassis=1',
+              '-device', 'pcie-root-port,id=media,slot=2,chassis=2'] if bridged else []),
+           '-device', 'qemu-xhci,id=xhci'+(',bus=io' if bridged else ''),
+           ]
+    if usb=='direct':
+        if not ps2:
+            cmd+=['-device','usb-kbd,bus=xhci.0']
+        cmd+=['-device',('usb-tablet' if tablet else 'usb-mouse')+',bus=xhci.0']
+    else:
+        assert not ps2 and not live and not bridged and usb in ('split','hub','nested')
+        if usb=='split':
+            cmd+=['-device','qemu-xhci,id=more',
+                  '-device','usb-kbd,id=keys,bus=xhci.0,port=1',
+                  '-device','usb-tablet,id=pointer,bus=more.0,port=2']
+        else:
+            cmd+=['-device','usb-hub,id=parent,bus=xhci.0,port=1,ports=4,port-power=on']
+            if usb=='nested':
+                cmd+=['-device','usb-hub,id=child,bus=xhci.0,port=1.4,ports=4']
+            prefix='1.4' if usb=='nested' else '1'
+            cmd+=['-device','usb-kbd,id=keys,bus=xhci.0,port=1.1',
+                  '-device','usb-tablet,id=pointer,bus=xhci.0,port='+prefix+'.2']
     for key in ('BIOS', 'QDIR'):
         if os.getenv(key):
             cmd += ['-L', os.environ[key]]
+    if sound:
+        cmd+=['-audiodev','none,id=null']
+        if sound=='ac97':
+            cmd+=['-device','AC97,audiodev=null']
+        else:
+            assert sound in ('output','duplex','micro')
+            hda='intel-hda' if sound=='output' else 'ich9-intel-hda'
+            cmd+=['-device',hda,'-device','hda-'+sound+',audiodev=null']
     if live and kind in ('nvme', 'usb-sata'):
         cmd += ['-drive', f'file={USB},format=raw,if=none,snapshot=on,id=usb',
                 '-device', 'usb-storage,id=stick,drive=usb,bus=xhci.0,bootindex=1']
-    elif live:
+    elif live and kind!='fat32-live':
         cmd += ['-cdrom', LIVE, '-boot', 'order=d']
     if extra:
         cmd += ['-drive', f'file={extra},format=raw,if=none,id=other',
                 '-device', 'nvme,drive=other,serial=KEEP']
     if flash:
         cmd += ['-drive', f'file={flash},format=raw,if=none,id=flash']
-    dev = ('nvme,drive=disk,serial=NVME04' if kind == 'nvme'
+        if kind=='fat32-live':
+            assert live and flash.parent==tmp
+            cmd+=['-device','usb-storage,id=portable,drive=flash,bus=xhci.0,bootindex=1']
+    dev = ('virtio-blk-pci,disable-legacy=on,drive=disk,serial=APERTUM-VB13' if kind == 'virtio'
+           else 'nvme,drive=disk,serial=NVME04' if kind == 'nvme'
            else 'ide-hd,drive=disk,bus=ide.0,serial=SATA04')
+    if bridged:
+        assert kind in ('virtio','nvme')
+        dev+=',bus=media'
     cmd += ['-drive', f'file={disk},format=raw,if=none,id=disk', '-device', dev]
     with socket.socket(socket.AF_UNIX) as server:
         path = tmp/'qmp.sock'
@@ -158,6 +195,22 @@ def validate(disk, initial=False, wide=False):
         payload = Path('payload.bin').read_bytes()
         assert struct.unpack_from('<HI', raw, entry+26) == (5, len(payload))
         assert raw[root+1536:root+1536+len(payload)] == payload
+        # APU1 never rewrites the FAT or the boot directory during an update.
+        used = (len(payload) + 511) // 512
+        assert struct.unpack_from('<II',raw,esp+512+488)==(131072-2080-3-used-16386,5+used)
+        serial, = struct.unpack_from('<I',raw,esp+67)
+        assert serial and struct.unpack_from('<I', raw, 512+56)==(serial,)
+        for i,(name,first,length) in enumerate(((b'APBANKA BIN',8192,8192),(b'APBANKB BIN',16384,8192),
+                                                (b'APSTATEADAT',24576,1),(b'APSTATEBDAT',24640,1))):
+            slot=entry+32*(i+1)
+            assert raw[slot:slot+12]==name+b'\x07'
+            assert struct.unpack_from('<HI',raw,slot+26)==(first,length*512)
+            assert struct.unpack_from('<'+'I'*length,raw,fat+first*4)==(*range(first+1,first+length),0xfffffff)
+            if initial and i>=2:
+                loc=root+(first-2)*512
+                assert struct.unpack_from('<III',raw,loc)==(0x31524241,i-1,serial)
+                assert raw[loc+12:loc+508]==bytes(496)
+                assert struct.unpack_from('<I',raw,loc+508)==(zlib.crc32(raw[loc:loc+508]),)
         assert all(snapshot(raw, i, locations=True) for i in range(2))
         generation, items = latest(raw)
         def contents(key):
@@ -165,7 +218,7 @@ def validate(disk, initial=False, wide=False):
             return raw[off:off+length]
         if initial:
             assert generation == 2 and len(items) == 6
-            assert contents('welcome.txt').startswith(b'ApertumOS Native 12')
+            assert contents('welcome.txt').startswith(b'ApertumOS Native 13')
             return
         assert contents('proof') == b'passed' and items['proof'][0] > 256*MIB
         off, size = items['big']
@@ -241,7 +294,7 @@ def run(tmp, kind):
     disk = tmp/'ssd.raw'
     extra = None
     with disk.open('xb') as f:
-        f.truncate({'ahci': 512, 'nvme': 769, 'reject': 129, 'cancel': 256}[kind]*MIB)
+        f.truncate({'ahci': 512, 'virtio': 512, 'nvme': 769, 'reject': 129, 'cancel': 256}[kind]*MIB)
     if kind == 'reject':
         with disk.open('r+b') as f:
             f.seek(-1, 2)
@@ -266,7 +319,7 @@ def run(tmp, kind):
 
 
 if __name__ == '__main__':
-    targets = ('ahci', 'nvme', 'reject', 'cancel')
+    targets = ('ahci', 'nvme', 'virtio', 'reject', 'cancel')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target', choices=(*targets, 'all'), default='all', nargs='?')
     target = parser.parse_args().target

@@ -6,6 +6,10 @@ static L surfaceBytes;
 static U preferredW, preferredH, modeCount;
 static int edidFound;
 static int displayValid;
+#ifdef APERTUM_VIRTIO_GPU
+static int vgStaged;
+static void vgDamage(int l,int t,int r,int b);
+#endif
 #ifdef APERTUM_VM
 static int svgaUpdate(int, int, int, int);
 static void xCollect(void);
@@ -134,6 +138,9 @@ static void presentDisplay(int left, int top, int right, int bottom) {
     presentRow(buf[j],presented+j*W,video+j*pitch,j,left,right,displayValid,&change);
   }
   displayValid = 1;
+#ifdef APERTUM_VIRTIO_GPU
+  vgDamage(change.left,change.top,change.right,change.bottom);
+#endif
 #ifdef APERTUM_VM
   if (change.left<change.right &&
       !svgaUpdate(change.left,change.top,change.right,change.bottom)) {

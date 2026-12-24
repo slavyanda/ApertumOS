@@ -99,7 +99,7 @@ static int massCommand(XDevice *d, U opcode, U lba, U bytes, B *data) {
   if (bytes > PAGE_BYTES || d->failed || xh.fatal) return -1;
   // Do not touch the previous DMA page if a connection changed between polls.
   U state = xh.op[256 + 4*(d->port-1)];
-  if ((state & 0x20003) != 3) return -1;
+  if ((state & 0x20003) != 3 || !xHubAttached(d)) return -1;
   massCBW(d->data, ++d->tag, opcode, lba, bytes, input);
   if (!xBulk(d, 0, 31)) return -1;
   if (bytes) {
@@ -113,8 +113,13 @@ static int massCommand(XDevice *d, U opcode, U lba, U bytes, B *data) {
 
 static int massIO(void *context, U op, L lba, U count, B *data) {
   XDevice *d = context;
-  if (op == BLOCK_FLUSH) return massCommand(d, 0x35, 0, 0, 0) == 1;
-  return massCommand(d, op == BLOCK_WRITE ? 0x2a : 0x28, lba, count*512, data) == 1;
+  if (!d || d->host>=xCount || !d->slot || d->kind!=X_STORAGE) return 0;
+  XController *saved=xActive;
+  xActive=xHosts+d->host;
+  int ok=xh.running && (op==BLOCK_FLUSH ? massCommand(d,0x35,0,0,0) :
+                       massCommand(d,op==BLOCK_WRITE?0x2a:0x28,lba,count*512,data))==1;
+  xActive=saved;
+  return ok;
 }
 
 static U massBE(const B *b) {

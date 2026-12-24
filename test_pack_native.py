@@ -50,6 +50,11 @@ class PackageTests(unittest.TestCase):
             self.assertIn('abc123', text)
             self.assertIn(sha256(self.efi).hexdigest(), text)
             self.assertEqual(z.read(info + 'LICENSE'), b'LICENSE')
+            tag,start,length,digest = z.read(info + 'APU1.TXT').decode('ascii').split()
+            self.assertEqual(tag,'APU1')
+            installed=self.efi[int(start):int(start)+int(length)]
+            self.assertEqual(installed,Path('payload.bin').read_bytes())
+            self.assertEqual(sha256(installed).hexdigest(),digest)
         sums = (self.output / 'SHA256SUMS').read_text(encoding='ascii').splitlines()
         self.assertEqual(sums, [f'{sha256(archive.read_bytes()).hexdigest()}  {archive.name}',
                                 f'{sha256(self.efi).hexdigest()}  EFI/BOOT/BOOTX64.EFI'])

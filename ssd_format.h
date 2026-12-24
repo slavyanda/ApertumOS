@@ -1,9 +1,10 @@
 #include "native_version.h"
+#include "apu_layout.h"
 // Bare-metal formatter for a checked or explicitly reformatted device. Write the
 // bootloader and data volume first. Publish partition tables only at the end.
 extern const B payload[];
-enum { SSD_FAT=1024, SSD_DATA=32+2*SSD_FAT, SSD_CODE=(SSD_BYTES+511)/512 };
-_Static_assert(SSD_CODE+3 < ESP_SIZE-SSD_DATA, "EFI loader fits");
+enum { SSD_FAT=APU_FAT, SSD_DATA=APU_DATA, SSD_CODE=(SSD_BYTES+511)/512 };
+_Static_assert(SSD_CODE+5 <= APU_CLUSTERS, "EFI loader fits before update banks");
 static void ssd32(B *p,U x) { memcpy(p,&x,4); }
 static void ssd64(B *p,L x) { memcpy(p,&x,8); }
 static int ssdWrite(Drive *d,L at,U n,void *data) {
@@ -35,12 +36,18 @@ static void ssdEntry(B *p,char *name,U cluster,U size) {
   memcpy(p,name,11);
   p[11]=size ? 32 : 16;
   p[16]=p[18]=p[24]=33;
-  p[26]=cluster;
+  p[26]=cluster; p[27]=cluster>>8;
   ssd32(p+28,size);
 }
 static int ssdEsp(Drive *d,U serial) {
-  B boot[512]={0}, info[512]={0}, dirs[1536]={0};
+  // Installer runs only on the boot processor. Leave the kernel stack free
+  // for nested controller operations and reset scratch space on every retry.
+  static B boot[512],info[512],dirs[1536];
   static U fat[SSD_FAT*128];
+  memset(boot,0,sizeof boot);
+  memset(info,0,sizeof info);
+  memset(dirs,0,sizeof dirs);
+  memset(fat,0,sizeof fat);
   boot[0]=0xeb; boot[1]=0x58; boot[2]=0x90;
   memcpy(boot+3,"APERTUM ",8);
   boot[12]=2; boot[13]=1; boot[14]=32; boot[16]=2;
@@ -55,7 +62,7 @@ static int ssdEsp(Drive *d,U serial) {
   boot[90]=0xeb; boot[91]=0xfe; boot[510]=85; boot[511]=170;
   ssd32(info,0x41615252);
   ssd32(info+484,0x61417272);
-  ssd32(info+488,ESP_SIZE-SSD_DATA-3-SSD_CODE);
+  ssd32(info+488,ESP_SIZE-SSD_DATA-3-SSD_CODE-APU_RESERVE);
   ssd32(info+492,5+SSD_CODE);
   ssd32(info+508,0xaa550000);
   fat[0]=0xffffff8;
@@ -70,6 +77,21 @@ static int ssdEsp(Drive *d,U serial) {
   ssdEntry(dirs+1024,".          ",4,0);
   ssdEntry(dirs+1056,"..         ",3,0);
   ssdEntry(dirs+1088,"BOOTX64 EFI",5,SSD_BYTES);
+  // Reserve two independent banks and journal sectors. Future updates never
+  // have to allocate FAT chains or edit a directory entry on the boot path.
+  for (U j=0;j<4;j++) {
+    U first=apuCluster(j),count=j<2?APU_CLUSTERS:1;
+    B *entry=dirs+1120+j*32;
+    ssdEntry(entry,(char *)apuNames[j],first,count*512);
+    entry[11]=7; // read-only, hidden, system
+    for (U k=0;k<count;k++) fat[first+k]=k+1==count?0xfffffff:first+k+1;
+  }
+  ApuJournal init={.magic=APU_MAGIC,.serial=serial};
+  for (U j=0;j<2;j++) {
+    init.generation=j+1;
+    init.crc=checksum(&init,508);
+    if (!ssdWrite(d,ESP_START+APU_STATE+64*j,1,&init)) return 0;
+  }
   static B code[SSD_CODE*512];
   memcpy(code,payload,SSD_BYTES);
   return ssdWrite(d,ESP_START+SSD_DATA+3,SSD_CODE,code) &&

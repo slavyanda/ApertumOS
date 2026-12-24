@@ -1,4 +1,4 @@
-// Device enumeration on direct root ports. All DMA buffers are in the same
+// Device enumeration on the root controller and downstream hubs. All DMA buffers are in the same
 // six-page allocation. Free only once Disable Slot has completed.
 
 static int xInterface(XDevice *d, const B *data, U length, U *reportBytes) {
@@ -10,7 +10,10 @@ static int xInterface(XDevice *d, const B *data, U length, U *reportBytes) {
     if (length - offset < 2 || p[0] < 2 || p[0] > length - offset) return 0;
     if (p[1] == 4) {
       kind = report = 0;
-      if (p[0] == 9 && p[5] == 3 && !p[3]) {
+      if (p[0]==9 && p[5]==9 && !p[3] && !p[6] && p[7]<=2) {
+        kind=X_HUB;
+        intf=p[2];
+      } else if (p[0] == 9 && p[5] == 3 && !p[3]) {
         intf = p[2];
         if (p[6] == 1 && (p[7] == 1 || p[7] == 2)) kind = p[7];
         else if (!p[6] && !p[7]) kind = 3; // must verify Mouse usage later
@@ -20,7 +23,7 @@ static int xInterface(XDevice *d, const B *data, U length, U *reportBytes) {
     } else if (kind && p[1] == 5 && p[0] >= 7 && (p[3] & 3) == 3 &&
                p[2] >= 0x81 && p[2] <= 0x8f && p[6]) {
       U packet = p[4] | (p[5] << 8);
-      if (packet < (kind == 1 ? 8 : 3) || packet > 64) return 0;
+      if (packet < (kind==X_HUB ? 1 : kind==X_KEYBOARD ? 8 : 3) || packet > 64) return 0;
       if (d->speed >= 3 && p[6] > 16) return 0;
       d->kind = kind;
       d->intf = intf;
@@ -53,11 +56,13 @@ static void xEndpoint(U *ep, U size, U interval, L ring, int control) {
   ep[4] = control ? 8 : size | (size << 16);
 }
 
+#include "usb_hub.h"
 #include "usb_mass.h"
 
 static int xEnumerate(XDevice *d) {
+  d->host=(U)(xActive-xHosts);
   if (!xCommand(X_ENABLE, 0, 0, &d->slot)) return 0;
-  if (!d->slot || d->slot > xh.slots) {
+  if (!d->slot || d->slot > xh.slots || xh.dcbaa[d->slot]) {
     xh.fatal = 1;
     return 0;
   }
@@ -69,8 +74,9 @@ static int xEnumerate(XDevice *d) {
   d->interrupt = (XRing){(volatile XTrb *)(d->pages + 3*PAGE_BYTES), 0, 1};
   d->data = d->pages + 4*PAGE_BYTES;
   U *slot = xContext(d, 3);
-  slot[0] = (d->speed << 20) | (1 << 27);
+  slot[0] = d->route | (d->speed << 20) | (1 << 27);
   slot[1] = d->port << 16;
+  slot[2] = d->tt;
   U mps = d->speed >= 4 ? 512 : d->speed == 3 ? 64 : 8;
   xEndpoint(slot + xh.stride, mps, 0, (L)d->control.base, 1);
   if (!xCommand(X_ADDRESS, d->slot, input, 0)) return 0;
@@ -92,7 +98,10 @@ static int xEnumerate(XDevice *d) {
   U configuration = buf[5];
   if (!xControl(d, 0, 9, configuration, 0, 0)) return 0; // SET_CONFIGURATION
   if (d->kind == X_STORAGE) return massConfigure(d);
-  if (d->kind == X_KEYBOARD) {
+  U think=0;
+  if (d->kind==X_HUB) {
+    if (!xHubDescribe(d,&think)) return 0;
+  } else if (d->kind == X_KEYBOARD) {
     if (!xControl(d, 0x21, 11, 0, d->intf, 0)) return 0; // SET_PROTOCOL(Boot)
   } else {
     if (!report || report > 512 || !xControl(d, 0x81, 6, 0x2200, d->intf, report) ||
@@ -105,13 +114,19 @@ static int xEnumerate(XDevice *d) {
   slot = xContext(d, 1u | (1u << d->dci));
   memcpy(slot, d->pages, 4*xh.stride);
   slot[0] = (slot[0] & 0x07ffffffu) | (d->dci << 27);
+  if (d->kind==X_HUB) {
+    slot[0]|=1u<<26;
+    slot[1]=(slot[1]&0xffffffu)|(d->ports<<24);
+    slot[2]=(slot[2]&~(3u<<16))|(think<<16);
+  }
   xEndpoint(slot + xh.stride*d->dci, d->packet, d->interval, (L)d->interrupt.base, 0);
   return xCommand(X_CONFIGURE, d->slot, input, 0);
 }
 
 static void xListen(XDevice *d) {
   d->received = 0;
-  d->queued = xPush(&d->interrupt, (L)d->data, d->packet,
+  B *dma=d->kind==X_HUB?d->pages+5*PAGE_BYTES:d->data;
+  d->queued = xPush(&d->interrupt, (L)dma, d->packet,
                     (X_NORMAL << 10) | X_IOC | 4); // interrupt on short packet
   xRingDoorbell(d->slot, d->dci);
 }
@@ -173,11 +188,19 @@ static int xKeyboard(XDevice *d, const B *report) {
 
 static int xButtons(void) {
   int buttons = 0;
-  for (U i = 0; i < X_SLOTS; ++i) buttons |= xh.dev[i].pressed;
+  for (U host=0;host<xCount;host++)
+    for (U i=0;i<X_SLOTS;i++) buttons|=xHosts[host].dev[i].pressed;
   return buttons;
 }
 
 static void xRelease(XDevice *d) {
+  // Tear down children before disabling their upstream slot. A controller
+  // with an uncertain completion keeps its DMA pages quarantined.
+  if (d->slot && d->kind==X_HUB)
+    for (U i=0;i<X_SLOTS;i++) {
+      XDevice *child=xh.dev+i;
+      if (child->parent==d->slot && child->depth==d->depth+1) xRelease(child);
+    }
   if (d->kind == X_KEYBOARD) {
 #ifdef APERTUM_DESKTOP
     if (d->keys[0]&0x88) keyboard.winTap=0;
@@ -197,6 +220,43 @@ static void xRelease(XDevice *d) {
   memset(d, 0, sizeof *d);
 }
 
+static XDevice *xUnused(void) {
+  for (U i=0;i<X_SLOTS;i++) if (!xh.dev[i].port) return xh.dev+i;
+  return 0;
+}
+static void xConnect(XDevice *d) {
+  if (xEnumerate(d)) {
+    if (d->kind!=X_STORAGE && d->kind!=X_HUB) xListen(d);
+  } else {
+    // Unsupported devices occupy a port, but not a hardware slot.
+    XDevice marker={.host=d->host,.port=d->port,.parent=d->parent,
+                    .child=d->child,.depth=d->depth};
+    xRelease(d);
+    *d=marker;
+  }
+}
+static void xScanHub(XDevice *hub) {
+  hub->pending=0;
+  for (U port=1;port<=hub->ports && !xh.fatal;port++) {
+    U status;
+    if (!xHubStatus(hub,port,&status) || !xHubAck(hub,port,status)) {
+      hub->failed=xh.changes=1;
+      xh.errors++;
+      return;
+    }
+    XDevice *d=0;
+    for (U i=0;i<X_SLOTS;i++)
+      if (xh.dev[i].parent==hub->slot && xh.dev[i].child==port) d=xh.dev+i;
+    if (d && (status&3)==3 && !(status&0x1001c) && !d->failed) continue;
+    if (d) xRelease(d);
+    if (xh.fatal || !(status&1) || (status&8)) continue;
+    U speed;
+    d=xUnused();
+    if (d && xHubReset(hub,port,&speed) && xHubPath(d,hub,port,speed)) xConnect(d);
+  }
+  if (!xh.fatal && !hub->queued) xListen(hub);
+}
+
 static void xPorts(void) {
   xh.changes = 0;
   for (U port = 1; port <= xh.ports && !xh.fatal; ++port) {
@@ -204,15 +264,14 @@ static void xPorts(void) {
     U state = *reg;
     XDevice *d = 0;
     for (U i = 0; i < X_SLOTS; i++)
-      if (xh.dev[i].port == port) d = xh.dev + i;
+      if (xh.dev[i].port == port && !xh.dev[i].parent) d = xh.dev + i;
     if (d && (state & 1) && !(state & (1 << 17)) && !d->failed) continue;
     if (d) xRelease(d);
     if (xh.fatal) return;
     // Write only power and RW1C change bits. Never echo Port Enabled.
     if (state & 0xfe0000) *reg = (state & 0xfe0000) | 512;
     if (!(state & 1)) continue;
-    for (U i = 0; i < X_SLOTS; i++)
-      if (!xh.dev[i].port) { d = xh.dev + i; break; }
+    d=xUnused();
     if (!d) continue;
     if (!(state & 2) || ((state >> 10) & 15) < 4) {
       *reg = 512 | 16;
@@ -223,26 +282,26 @@ static void xPorts(void) {
     }
     d->speed = (state >> 10) & 15;
     d->port = port;
-    if (xEnumerate(d)) {
-      if (d->kind != X_STORAGE) xListen(d);
-    } else {
-      xRelease(d);
-      // Unsupported device. Retry only after a connect change.
-      d->port = port;
-    }
+    xConnect(d);
   }
+  // Breadth first, even if a hotplug operation reused an earlier array slot.
+  for (U depth=0;depth<X_DEPTH && !xh.fatal;depth++)
+    for (U i=0;i<X_SLOTS && !xh.fatal;i++) {
+      XDevice *hub=xh.dev+i;
+      if (hub->kind==X_HUB && hub->depth==depth && hub->pending && !hub->failed)
+        xScanHub(hub);
+    }
 }
 
 // Return true for a keyboard action, drag, button transition or wheel.
 // Motion alone uses the desktop's inexpensive cursor path.
-static int xPoll(int otherButtons) {
-  static L scanned;
+static int xPollOne(int otherButtons) {
   if (!xh.running) return 0;
   int action = 0;
-  xCollect();
+  xCollectOne();
   if (xh.op[1] & 0x1004) xh.fatal = 1;
-  if (!xh.fatal && (xh.changes || ticks - scanned >= 25)) {
-    scanned = ticks;
+  if (!xh.fatal && (xh.changes || ticks - xh.scanned >= 25)) {
+    xh.scanned = ticks;
     xPorts();
   }
   if (xh.fatal) {
@@ -255,8 +314,15 @@ static int xPoll(int otherButtons) {
   if (state != held) { mouse(0,0,state); action = 1; }
   for (U i = 0; i < X_SLOTS; ++i) {
     XDevice *d = xh.dev+i;
-    if (!d->slot || d->kind == X_STORAGE) continue;
-    if (d->failed) { xh.changes = 1; xh.errors++; continue; }
+    if (!d->slot) continue;
+    if (d->failed) {
+      XDevice *parent=xHubParent(d);
+      if (parent) parent->pending=1;
+      xh.changes=1;
+      xh.errors++;
+      continue;
+    }
+    if (d->kind==X_HUB || d->kind==X_STORAGE) continue;
     if (d->kind == X_KEYBOARD) {
       for (U j=0; d->keyCount && j<X_KEYS && !xh.fatal; j++) {
         B report[8];
@@ -280,5 +346,22 @@ static int xPoll(int otherButtons) {
     }
     xListen(d);
   }
+  return action;
+}
+
+static void xDiscoverAll(void) {
+  for (U host=0;host<xCount;host++) {
+    xActive=xHosts+host;
+    if (xh.running) xPorts();
+  }
+  xActive=xHosts;
+}
+static int xPoll(int otherButtons) {
+  int action=0;
+  for (U host=0;host<xCount;host++) {
+    xActive=xHosts+host;
+    action|=xPollOne(otherButtons);
+  }
+  xActive=xHosts;
   return action;
 }

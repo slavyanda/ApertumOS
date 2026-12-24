@@ -90,7 +90,40 @@ static void prpChecks(void) {
   assert(!nvIO(&n,BLOCK_READ,0,17,&byte) && !nvIO(&n,BLOCK_WRITE,0,0,&byte));
   assert(!ahciIO(0,BLOCK_READ,0,AHCI_SECTORS+1,&byte));
 }
+static void vbChecks(void) {
+  static VbDisk d;
+  U config[8]={4096,1,65536,1,0,512,0,0};
+  ViCommon common={0};
+  d.bus=(ViPci){.common=&common,.config=(B *)config,.configBytes=24};
+  U accepted=VB_SUPPORTED & ~VB_RO;
+  assert(vbGeometry(&d.bus,accepted,&d.sectors,&d.limit));
+  assert(d.sectors==(1ULL<<32)+4096 && d.limit==128);
+  assert(!vbGeometry(&d.bus,VB_SUPPORTED,&d.sectors,&d.limit));
+  assert(!vbGeometry(&d.bus,accepted&~VB_FLUSH,&d.sectors,&d.limit));
+  config[5]=4096;
+  assert(!vbGeometry(&d.bus,accepted,&d.sectors,&d.limit));
+  config[5]=512;
+  config[2]=128;
+  assert(!vbGeometry(&d.bus,accepted,&d.sectors,&d.limit));
+  config[2]=0;
+  assert(vbGeometry(&d.bus,accepted,&d.sectors,&d.limit) && d.limit==VB_SECTORS);
+  B byte=0;
+  assert(!vbIO(&d,BLOCK_READ,0,0,&byte) && !vbIO(&d,BLOCK_READ,d.sectors,1,&byte));
+  assert(!vbIO(&d,BLOCK_WRITE,d.sectors-1,2,&byte) && !vbIO(&d,BLOCK_WRITE,0,257,&byte));
+  d.buffer=&byte;
+  assert(vbDescribe(&d,VB_WRITE,0x123456789ULL,1024)==1);
+  assert(d.header.type==1 && d.header.sector==0x123456789ULL && d.result==255);
+  volatile ViDescriptor *v=d.queue.desc;
+  assert(v[0].len==16 && v[0].next==1 && v[0].flags==VQ_NEXT);
+  assert(v[1].addr==(L)&byte && v[1].len==1024 && v[1].flags==VQ_NEXT);
+  assert(v[2].flags==VQ_WRITE && v[2].len==1 && v[2].addr==(L)&d.result);
+  assert(vbDescribe(&d,VB_READ,5,512)==513 && v[1].flags==(VQ_NEXT|VQ_WRITE));
+  assert(vbDescribe(&d,VB_SYNC,0,0)==1 && v[1].flags==VQ_WRITE && v[1].addr==(L)&d.result);
+  assert(vbDescribe(&d,VB_ID,0,20)==21 && v[1].len==20);
+  puts("PASS VirtIO Block capacity, FLUSH, read-only rejection, geometry and descriptor chains");
+}
 int main(void) {
+  vbChecks();
   storagePCI();
   assert(!nvCount && !ahciCount);
   B fis[64] = {0};

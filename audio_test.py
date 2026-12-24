@@ -1,32 +1,80 @@
-import os,time,subprocess as sp
-from PIL import Image
+"""Exercise a silent PCM transfer to the virtual HDA and AC97 null sinks."""
+import argparse
+import mmap
 from pathlib import Path
+import shutil
 import tempfile
-with tempfile.TemporaryDirectory() as d:
- cmd=['qemu-system-x86_64','-machine','q35','-smp','8','-m','2048','-vga','std','-display','none','-net','none','-monitor','stdio','-drive','if=pflash,readonly=on,format=raw,file='+os.getenv('OVMF','/usr/share/OVMF')+'/OVMF_CODE_4M.fd','-drive','if=pflash,snapshot=on,format=raw,file='+os.getenv('OVMF','/usr/share/OVMF')+'/OVMF_VARS_4M.fd','-cdrom','ApertumOS-0.7.4-Live-x86_64.iso','-boot','d']
- for k in ('BIOS','QDIR'):
-  if os.getenv(k):cmd.extend(['-L',os.environ[k]])
- cmd+=['-audiodev','wav,id=snd,path=test.wav','-device','AC97,audiodev=snd']
- vm=sp.Popen(cmd,stdin=sp.PIPE,stdout=sp.DEVNULL,text=True)
- def send(s):
-  print(s,file=vm.stdin,flush=True)
-  time.sleep(.65)
- try:
-  time.sleep(8)
-  for tag,keys in [('audio',['f5','s']),('quieter',['minus'])]:
-   for k in keys:send('sendkey '+k)
-   send('screendump '+d+'/screen.ppm')
-   im=Image.open(d+'/screen.ppm')
-   im.save(tag+'.png')
-   im.thumbnail((480,360))
-   im.save(d+'/small.png')
-   print(tag,flush=True)
- finally:
-  vm.terminate()
-  vm.wait()
+import time
+import wave
 
-import wave,array
-with wave.open('test.wav') as f:
- data=array.array('h',f.readframes(f.getnframes()))
- print(f.getparams(),max(data),min(data))
- assert max(data)>500
+from account_test import output
+from desktop_test import BLUE, click
+from inbox import stage
+from ssd_test import capture, desktop, guest, line
+
+
+def test(folder,model):
+    disk=folder/'audio.raw'
+    shutil.copyfile('reference.raw',disk)
+    good,bad=folder/'zero.wav',folder/'bad.wav'
+    with wave.open(str(good),'wb') as stream:
+        stream.setparams((1,2,8000,0,'NONE','not compressed'))
+        stream.writeframes(bytes(16000))
+    bad.write_bytes(good.read_bytes()[:-2])
+    with disk.open('r+b') as f,mmap.mmap(f.fileno(),0) as raw:
+        stage(raw,[good,bad])
+    with guest(folder,'ahci',disk,sound=model,tablet=True) as q:
+        desktop(q)
+        q.key_delay=.23
+        line(q,'audio')
+        output(q,'Stopped')
+        capture(q,model+'-start')
+        output(q,'AC97' if model=='ac97' else 'Intel HD Audio',9)
+        output(q,'HDA status      0',8)
+        line(q,'play bad.wav')
+        output(q,'Expected PCM16 WAV')
+        line(q,'play zero.wav')
+        output(q,'Submitted frames 48000')
+        time.sleep(1.7)
+        line(q,'audio')
+        output(q,'Submitted       1',2)
+        output(q,'Completed       1',1)
+        output(q,'HDA status      0',8)
+        output(q,'Stopped')
+        capture(q,model+'-done')
+        q.keys('f5','3')
+        q.wait('audio settings',lambda p:p((610,414))==BLUE)
+        capture(q,model+'-settings')
+        click(q,804,375)
+        q.keys('f4')
+        line(q,'audio')
+        output(q,'Volume percent  25',5)
+        line(q,'play zero.wav')
+        output(q,'Submitted frames 48000')
+        line(q,'audio stop')
+        output(q,'Submitted       2',2)
+        output(q,'Stopped')
+        if model=='output':
+            q.keys('f2')
+            click(q,555,355)
+            q.wait('Downloads in Files',lambda p:p((494,358))==BLUE and p((850,311))==BLUE)
+            capture(q,'wav-folder')
+            click(q,850,311)
+            q.click()
+            q.wait('open WAV from Files',lambda p:p((610,414))==BLUE)
+            capture(q,'wav-file')
+            q.keys('f4')
+            line(q,'audio')
+            output(q,'Submitted       3',2)
+        q.request('quit')
+        print('PASS',model,'PCM16 mono 8 kHz, stereo 48 kHz DMA completion, truncated input and reuse')
+
+
+if __name__=='__main__':
+    models=['output','duplex','micro','ac97']
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('model',choices=models+['all'],default='all',nargs='?')
+    args=parser.parse_args()
+    for model in (models if args.model=='all' else [args.model]):
+        with tempfile.TemporaryDirectory() as work:
+            test(Path(work),model)

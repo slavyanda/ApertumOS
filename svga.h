@@ -1,3 +1,4 @@
+#include "pci_bus.h"
 // VMware SVGA II damage notifications and host-rendered alpha cursor.
 // ponytail: the desktop still composites in RAM; add a GPU surface backend for 3D.
 enum {
@@ -53,8 +54,7 @@ static void svgaInit(void) {
   U width = W, height = H;
   if (pitch != width)
     return;
-  for (U slot = 0; slot < 32; slot++) {
-    U dev = 0x80000000u | (slot << 11);
+  for (U ordinal=0,dev;(dev=pciDevice(ordinal))!=0;ordinal++) {
     if (pciRead(dev) != 0x040515adu || (pciRead(dev + 4) & 3) != 3)
       continue;
     U io = pciRead(dev + 16), frame = pciRead(dev + 20), fifo = pciRead(dev + 24);

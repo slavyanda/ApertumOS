@@ -4,10 +4,16 @@ static void netReport(void) {
 #endif
   netLog(phase[net.state]);
   if (!nic) {
-    netLog("Enable Intel PRO/1000 MT Desktop");
+    netLog("Enable Intel PRO/1000 or VirtIO Net");
     return;
   }
-  netLog(REG(8) & 2 ? "82540EM / link up" : "82540EM / cable unplugged");
+  if (vn.dev) netLog(ethernetLink() ? "VirtIO Net / link up" : "VirtIO Net / link down");
+  else {
+    char link[48];
+    copy(link,intelName);
+    copy(link+length(link),ethernetLink()?" / link up":" / cable unplugged");
+    netLog(link);
+  }
   netIP("IPv4  ", net.local);
   netIP("Mask  ", net.mask);
   netIP("Route ", net.router);
@@ -163,13 +169,13 @@ static void networkPanel(int click) {
   char *commands[] = {"net test", "pkg fetch counter", "pkg fetch dice", "net"};
   if (!click) {
     surface(midX + 308, 51, 410, 364, ink, 1);
-    txt(midX + 332, 73, mint, "СЕТЬ    /    INTEL PRO 1000");
+    txt(midX + 332, 73, mint, vn.dev ? "СЕТЬ    /    VIRTIO NET" : "СЕТЬ    /    INTEL PRO 1000");
     txt(midX + 332, 108, white,
         !nic                ? "Адаптер не найден"
 #ifdef APERTUM_VM
         : !svcNetEnabled()  ? "Служба net остановлена"
 #endif
-        : !(REG(8) & 2)     ? "Кабель отключён"
+        : !ethernetLink()     ? "Кабель отключён"
         : !net.local        ? "Получение адреса"
         : net.state > READY ? "Передача данных"
         : net.online        ? "Интернет проверен"

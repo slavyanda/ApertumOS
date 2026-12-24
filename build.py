@@ -11,7 +11,9 @@ if setup:
  subprocess.run([sys.executable,'build.py',*sys.argv[1:]],check=True)
  import disk
  raw=disk.upgrade(disk.format_disk(),Path('esp.img').read_bytes())
- Path('reference.raw').write_bytes(raw)
+ target=Path('reference.raw.tmp')
+ target.write_bytes(raw)
+ target.replace('reference.raw')
  chunks=[]
  for i in range(0,len(raw),65536):
   block=raw[i:i+65536]
@@ -40,6 +42,14 @@ with open('font.h','w') as f:
 def run(*a): subprocess.run([z,*a],check=True)
 subprocess.run([sys.executable,'build_user.py'],check=True)
 flags=[f'-DA1_USER_HASH={sha256(Path("a1_user.bin").read_bytes()).hexdigest()}']
+# The kernel is a single translation unit. Include all the private headers
+# in the compiler key, including generated glyphs. This also covers a Zig
+# cache entry populated while a previously unseen header was being edited.
+inputs=sha256()
+for path in [Path('kernel.c'),*sorted(Path().glob('*.h'))]:
+ inputs.update(path.name.encode()+b'\0')
+ inputs.update(sha256(path.read_bytes()).digest())
+flags.append('-DAPERTUM_INPUTS='+inputs.hexdigest())
 programs=['web','journal','monitor','calc']
 subprocess.run([sys.executable,'build_native.py',*programs],check=True)
 flags.append('-DNATIVE_HASH='+sha256(b''.join(Path(p+'.apn').read_bytes() for p in programs)).hexdigest())
@@ -85,9 +95,9 @@ if live:
  else:
   from pc.build.fat32 import make_image
   entries = {'EFI/BOOT/BOOTX64.EFI': app,
-             'README.TXT': b'ApertumOS Native 12 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
+             'README.TXT': b'ApertumOS Native 13 Live. RAM only. Press I at boot or F4 and type install for SSD setup.\r\n',
              'LICENSE.TXT': Path('LICENSE').read_bytes(),
              'NOTICES.TXT': Path('THIRD-PARTY-NOTICES.txt').read_bytes(),
              'BEARSSL.TXT': Path('BearSSL-LICENSE.txt').read_bytes(),
              'FONT.TXT': Path('FONT-LICENSE.txt').read_bytes()}
-  Path('ApertumOS-Native12-USB.img').write_bytes(make_image(entries))
+  Path('ApertumOS-Native13-USB.img').write_bytes(make_image(entries))

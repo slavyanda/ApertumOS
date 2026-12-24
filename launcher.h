@@ -75,7 +75,7 @@ static int startResults(void) {
       launchList[n++]=(StartItem){START_MONITOR,"Монитор процессов"};
 #endif
     for(int j=0;j<COUNT;j++) {
-      if(nodes[j].parent!=APPS || nodes[j].type!=APP || hidden(j)) continue;
+      if(nodes[j].parent!=APPS || nodes[j].type!=APP || nodes[j].name[0]=='@' || hidden(j)) continue;
       char *name=okPkg(j) ? ((Package *)files[j])->name : nodes[j].name;
       if(containsText(name,query) || containsText(nodes[j].name,query))
         launchList[n++]=(StartItem){BUILTIN+j,name};

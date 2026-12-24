@@ -2,42 +2,23 @@
 static U nextPid = 100;
 static int pkgView = -1, pkgPage;
 static char *notice = "";
-static int printable(char *s, int cap) {
-  for (int i = 0; i < cap; i++) {
-    if (!s[i])
-      return i > 0;
-    if (s[i] < 32 || s[i] > 126)
-      return 0;
-  }
-  return 0;
+#include "a1_verify.h"
+#ifdef APERTUM_NATIVE
+#include "aps_policy.h"
+static void stopPackages(char *id) {
+  for (int a=BUILTIN;a<A1_END;a++)
+    if (win[a].active && (!id || eq(((Package *)proc[a].code)->id,id))) closeApp(a);
 }
-static int verified(Package *p, U size) {
-  if (size < 264 || size > 32768 || p->magic != 0x314b5041 || p->size != size ||
-      p->arch != 1 || ((p->minOS > 50 || p->rights != 1) && !a1HasIPC(p)) ||
-      p->deps || !p->count ||
-      p->count > 2048 || 256 + p->count * 8 > size)
-    return 0;
-  U crc = p->crc;
-  p->crc = 0;
-  U expected = checksum(p, size);
-  p->crc = crc;
-  if (crc != expected || !printable(p->id, 24) || !printable(p->name, 24) ||
-      !printable(p->author, 24) || !printable(p->version, 16) ||
-      !printable(p->description, 72))
-    return 0;
-  for (char *s = p->id; *s; s++)
-    if (!((*s >= 'a' && *s <= 'z') ||
-          (s > p->id && ((*s >= '0' && *s <= '9') || *s == '_' || *s == '-'))))
-      return 0;
-  Ins *code = (Ins *)(p + 1);
-  for (U j = 0; j < p->count; j++)
-    if (!a1ValidIns(p, code[j])) return 0;
-  return 1;
-}
+#endif
 static int okPkg(int j) {
+#ifdef APERTUM_NATIVE
+  ApsRecord r,other;
+  return apsFile(j,&r,&other);
+#else
   return j >= 0 && j < COUNT &&
          (nodes[j].type == PKG || nodes[j].type == APP) &&
          verified((Package *)files[j], nodes[j].size);
+#endif
 }
 static void imports() {
   U table[128];
@@ -100,6 +81,14 @@ static void imports() {
           j--;
         dest[j] = 0;
       }
+#ifdef APERTUM_NATIVE
+      int suffix=length(name)-4;
+      if (kind==BIN && suffix>0 && eq(name+suffix,".aps")) {
+        ApsRecord r;
+        if (apsRead(data+header,n,&r) && r.revision && r.length==n) kind=PKG;
+        else logline("Malformed APS1 / imported as data only");
+      }
+#endif
       int j = create(INBOX, dest, kind);
       if (j < 0) {
         logline("Inbox full");
@@ -134,6 +123,11 @@ static void imports() {
 }
 static int installed(char *id) { return idByName(APPS, id); }
 static int installPkg(int j) {
+#ifdef APERTUM_NATIVE
+  if (!apsInstall(j)) return 0;
+  stopPackages(((Package *)files[j])->id);
+  return 1;
+#else
   if (!okPkg(j) || nodes[j].type != PKG || !syncVolume())
     return 0;
   Package *p = (Package *)files[j];
@@ -164,8 +158,12 @@ static int installPkg(int j) {
   }
   listDir();
   return 1;
+#endif
 }
 static int removePkg(int j) {
+#ifdef APERTUM_NATIVE
+  if (j>=0 && j<COUNT && eq(nodes[j].name,apsName)) return 0;
+#endif
   if (j < 0 || j >= COUNT || nodes[j].type != APP || !syncVolume())
     return 0;
   Node old = nodes[j];
@@ -198,8 +196,12 @@ static U allocatePid(void) {
   }
 }
 static int spawn(int j) {
-  if (!okPkg(j) || nodes[j].type != APP)
-    return 0;
+#ifdef APERTUM_NATIVE
+  if (!apsLaunch(j)) return 0;
+#else
+  if (!okPkg(j) || nodes[j].type != APP) return 0;
+#endif
+  U payloadSize=((Package *)files[j])->size;
   for (int a = BUILTIN; a < APP_END; a++)
     if (!win[a].active) {
 #ifdef APERTUM_NATIVE
@@ -208,7 +210,7 @@ static int spawn(int j) {
       Process *p = proc + a;
       releaseProcess(a);
 #ifdef APERTUM_USER_MODE
-      if (!userLoad(a - BUILTIN, files[j], nodes[j].size)) {
+      if (!userLoad(a - BUILTIN, files[j], payloadSize)) {
         a1Faults++;
         return 0;
       }
@@ -216,7 +218,7 @@ static int spawn(int j) {
       p->pid = allocatePid();
       p->priority = 2;
       p->seed = rnd() + p->pid;
-      memcpy(p->code, files[j], nodes[j].size);
+      memcpy(p->code, files[j], payloadSize);
       title[a] = ((Package *)p->code)->name;
       win[a].x = midX + 110 + 58 * (a - BUILTIN);
       win[a].y = midY + 84 + 52 * (a - BUILTIN);
@@ -304,9 +306,29 @@ static void shell(char *line) {
   char *t = input, *cmd = word(&t), *a = word(&t), *b = word(&t);
   if (eq(cmd, "pkg")) {
     int i = installed(b);
+#ifdef APERTUM_NATIVE
+    if (eq(a,"policy")) { apsStatus();return; }
+    if (eq(a,"trust") || eq(a,"revoke")) {
+      int revoke=eq(a,"revoke");
+      char *pin=revoke?b:word(&t);
+      if (*t || !apsSetPolicy(revoke?-1:inboxItem(b),pin,revoke))
+        logline(currentUid?"Administrator required":"Publisher change rejected");
+      else {
+        stopPackages(0);
+        logline(revoke?"Publisher revoked":"Publisher pinned");
+      }
+      return;
+    }
+    if (eq(a,"rollback") || eq(a,"restore")) {
+      if (*t || !apsSwitch(i,eq(a,"restore"))) logline("Version switch rejected");
+      else { stopPackages(b);logline("Version activated"); }
+      return;
+    }
+#endif
     if (eq(a, "list") || eq(a, "search")) {
       for (int j = 0; j < COUNT; j++)
         if (!hidden(j) && nodes[j].type == (eq(a, "list") ? APP : PKG)) {
+          if (nodes[j].type==APP && nodes[j].name[0]=='@') continue;
           int k = 0;
           while (b[k] && nodes[j].name[k] == b[k])
             k++;
@@ -328,7 +350,11 @@ static void shell(char *line) {
     if (i < 0)
       i = inboxItem(b);
     if (eq(a, "verify")) {
+#ifdef APERTUM_NATIVE
+      apsVerify(i);
+#else
       logline(okPkg(i) ? "CRC and ABI OK / unsigned" : "Invalid package");
+#endif
       return;
     }
     if (eq(a, "info") && okPkg(i)) {
@@ -336,8 +362,12 @@ static void shell(char *line) {
       logline(p->name);
       logline(p->author);
       logline(p->version);
-      logline(a1HasIPC(p) ? "A1 / display, keyboard, IPC / unsigned" :
-                             "A1 / display and keyboard / unsigned");
+      logline(a1HasIPC(p) ? "A1 / display, keyboard, IPC" : "A1 / display and keyboard");
+#ifdef APERTUM_NATIVE
+      apsVerify(i);
+#else
+      logline("Unsigned");
+#endif
       return;
     }
     logline("pkg search | list | install | remove | info | verify");

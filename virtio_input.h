@@ -1,10 +1,10 @@
+#include "pci_bus.h"
 // VirtIO 1.2, sections 2.7, 4.1 and 5.8. Modern PCI, split event queue.
-// Target: QEMU x86-64, bus 0 function 0, firmware-assigned identity-mapped
+// Target: QEMU x86-64, firmware-assigned identity-mapped
 // MMIO, coherent identity DMA, single CPU. No Boot Services or host agent.
-typedef unsigned short Vi16;
+#include "virtio_pci.h"
 typedef struct { Vi16 type, code; int value; } ViEvent;
-typedef struct { L addr; U len; Vi16 flags, next; } ViDescriptor;
-typedef struct { U id, length; } ViUsed;
+_Static_assert(sizeof(ViEvent)==8, "input event ABI");
 enum { VI_COUNT = 64 };
 typedef struct {
   ViDescriptor desc[VI_COUNT];
@@ -13,61 +13,11 @@ typedef struct {
   ViUsed complete[VI_COUNT];
   ViEvent event[VI_COUNT];
 } ViQueue;
-typedef struct {
-  U deviceSelect, deviceFeatures, driverSelect, driverFeatures;
-  Vi16 vector, queues;
-  B status, generation;
-  Vi16 select, size, irq, enable, offset;
-  U desc[2], driver[2], device[2];
-} ViCommon;
-_Static_assert(sizeof(ViCommon)==56 && sizeof(ViDescriptor)==16 &&
-               sizeof(ViEvent)==8, "virtio ABI");
-
-typedef struct {
-  volatile ViCommon *common;
-  volatile B *config;
-  volatile Vi16 *notify;
-  U multiplier, notifyBytes;
-} ViPci;
 static volatile ViQueue viQueue __attribute__((aligned(4096)));
 static ViPci vi;
 static Vi16 viNext;
 static int viMaxX, viMaxY, viButtons;
 static PointerSample viPending;
-
-static int viCapabilities(U dev, ViPci *bus) {
-  U pos = pciRead(dev + 0x34) & 255;
-  for (int i = 0; pos && i < 48; ++i) {
-    if (pos < 0x40 || pos & 3) return 0;
-    U cap = pciRead(dev + pos);
-    U type = cap >> 24, size = (cap >> 16) & 255;
-    if ((cap & 255) == 9 && (type == 1 || type == 2 || type == 4)) {
-      if (size < (type == 2 ? 20 : 16) || pos + size > 256) return 0;
-      U bar = pciRead(dev + pos + 4) & 255;
-      if (bar > 5) return 0;
-      U reg = dev + 16 + 4 * bar, low = pciRead(reg);
-      if ((low & 3) || ((low & 4) && bar == 5)) return 0;
-      L base = low & ~15u;
-      if (low & 4) base |= (L)pciRead(reg + 4) << 32;
-      U off = pciRead(dev + pos + 8), len = pciRead(dev + pos + 12);
-      if (!base || base >= (1ULL << 47) || (off & 3) ||
-          base + off + len >= (1ULL << 47)) return 0;
-      L addr = base + off;
-#ifdef APERTUM_VM
-      if (!mapDevice(addr, len)) return 0;
-#endif
-      if (type == 1 && len >= sizeof(ViCommon)) bus->common = (volatile ViCommon *)addr;
-      if (type == 4 && len >= 136) bus->config = (volatile B *)addr;
-      if (type == 2 && len >= 2) {
-        bus->notify = (volatile Vi16 *)addr;
-        bus->multiplier = pciRead(dev + pos + 16);
-        bus->notifyBytes = len;
-      }
-    }
-    pos = (cap >> 8) & 255;
-  }
-  return !pos && bus->common && bus->config && bus->notify;
-}
 
 static int viAxis(volatile B *cfg, int axis) {
   cfg[0] = 0x12; // VIRTIO_INPUT_CFG_ABS_INFO
@@ -76,22 +26,16 @@ static int viAxis(volatile B *cfg, int axis) {
   return cfg[2] >= 20 && !info[0] && info[1] > 0 ? info[1] : 0;
 }
 
-static void viAddress(volatile U *reg, const volatile void *p) {
-  reg[0] = (U)(L)p;
-  reg[1] = (L)p >> 32;
-}
-
 static void viKick(void) {
   __atomic_thread_fence(__ATOMIC_SEQ_CST);
   *vi.notify = 0;
 }
 
 static void viInit(void) {
-  for (U slot = 0; slot < 32; ++slot) {
-    U dev = 0x80000000u | (slot << 11);
+  for (U ordinal=0,dev;(dev=pciDevice(ordinal))!=0;ordinal++) {
     if (pciRead(dev) != 0x10521af4) continue;
     ViPci bus = {0};
-    if (!viCapabilities(dev, &bus)) continue;
+    if (!viDiscover(dev, &bus,136)) continue;
     U command = pciRead(dev + 4);
     if (!(command & 2)) continue; // firmware must already have enabled memory decoding
     volatile B *cfg = bus.config;

@@ -14,7 +14,7 @@ from pc.build.fat32 import make_image
 import ssd_test as ssd
 
 
-VERSION = '12'
+VERSION = '13'
 PREFIX = 'ApertumOS-Native' + VERSION + '-'
 EFI = 'EFI/BOOT/BOOTX64.EFI'
 
@@ -36,7 +36,17 @@ isolation для проверки защиты. Для программ A1 и C 
 На установленном диске AFS4 проверьте фоновую запись командой mkfile test 16 x
 под администратором при наличии места. Дождитесь OK, затем введите verify test.
 Команда io status показывает ход работы. Для отмены используйте io cancel
-или Ctrl+C в пустой строке. Одновременно выполняется одна такая операция."""
+или Ctrl+C в пустой строке. Одновременно выполняется одна такая операция.
+Устройства можно проверить командами pci, input, video, audio, disks или net.
+Команда play имя.wav читает короткий файл PCM16 из текущей папки или inbox.
+Команда report создаёт в текущей папке apinfo.txt с моделью процессора,
+идентификаторами PCI и состоянием драйверов. Для просмотра введите open apinfo.txt.
+Для сохранения на одной подключённой флешке FAT32 с MBR введите usb put apinfo.txt.
+Одноимённый файл на флешке сохранится, повторный экспорт будет отклонён.
+Команда pkg policy показывает режим доверия к приложениям A1.
+На новых установках AFS4 команда update показывает состояние резервных
+образов. Обновление ядра требует отдельного доверенного ключа издателя.
+Перед обновлением прочитайте docs/updates-13.md и сохраните резервную копию."""
 
 
 def fat32_guide(commit, efi):
@@ -119,7 +129,8 @@ def package(out, fat32_only=False):
 
 В Live файлы хранятся в памяти до выключения. Для установки выберите I
 при загрузке или введите install в терминале F4. Нужен отдельный диск
-SATA AHCI или NVMe от 128 МиБ с логическим сектором 512 байт.
+SATA AHCI, NVMe или VirtIO Block от 128 МиБ с логическим сектором 512 байт.
+Для VirtIO Block нужны современный интерфейс, FLUSH и серийный номер.
 ВНИМАНИЕ! Установка займёт весь выбранный диск. Заранее сохраните данные
 и отключите лишние диски. Сверьте тип, размер и серийный номер устройства.
 Enter проверяет диск без записи. Если все секторы нулевые, введите INSTALL
@@ -188,6 +199,10 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-{VERSION}.md
             raise ValueError(f'{ssd.USB} does not match the Native {VERSION} Live build')
         folder = 'AP' + VERSION + 'INFO/'
         info = {folder + 'README.txt': fat32_guide(commit, efi)}
+        # Keep a single EFI file on the medium. An offline publisher can
+        # extract the exact installed payload from the pinned FAT32 ZIP.
+        location = f'APU1 {efi.index(payload)} {len(payload)} {sha256(payload).hexdigest()}\r\n'
+        info[folder + 'APU1.TXT'] = location.encode('ascii')
         info.update({folder + name: contents for name, contents in licenses.items()})
         extracted = work / 'BOOTX64.EFI'
         checks = checked_archive(stage / (PREFIX + 'FAT32.zip'), EFI, efi, extracted, info)
@@ -221,7 +236,7 @@ https://github.com/slavyanda/ApertumOS/blob/{commit}/docs/native-{VERSION}.md
             unpacked = folder/'test.raw'
             archive('Disk', disk.read_bytes(), unpacked,
                     'Система уже установлена. Для виртуальной машины подключите копию IMG как '
-                    'RAW-диск SATA AHCI или NVMe. Образ имеет фиксированную длину 512 МиБ. '
+                    'RAW-диск SATA AHCI, NVMe или VirtIO Block. Образ имеет фиксированную длину 512 МиБ. '
                     'Для установки на другой размер используйте Live или USB.')
             ssd.exercise(folder, 'ahci', unpacked)
             print('PASS packaged Live ISO and Disk', flush=True)

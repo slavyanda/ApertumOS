@@ -1,4 +1,5 @@
 #define APERTUM_VM
+#define APERTUM_VIRTIO_GPU
 #define APERTUM_AFS4
 #include "font.h"
 int _fltused = 0;
@@ -99,6 +100,9 @@ static Reset resetSystem;
 #include "setup.h"
 #endif
 static int vmBootGraphics(void *table, Fn *bs);
+#ifndef APERTUM_LIVE
+static void apuFirmware(void *image,Fn *bs);
+#endif
 L boot(void *image, void *table) {
   powerInit(table);
 #ifdef APERTUM_SETUP
@@ -109,6 +113,9 @@ L boot(void *image, void *table) {
   if (cr4 & (1u << 12)) return 3; // no 5-level paging yet
   Fn *bs = *(Fn **)((B *)table + 96);
 
+#ifndef APERTUM_LIVE
+  apuFirmware(image,bs);
+#endif
   if (!vmBootGraphics(table, bs))
     return 3;
   if (!safeBoot) apReserve(bs);
@@ -157,13 +164,16 @@ int clamp(int, int, int);
 #define APERTUM_ASYNC
 #include "block.h"
 #include "disk_pci.h"
+#include "virtio_gpu.h"
 static int streamCanOffload(Drive *d) {
-  return smpOnline>1 && (d->request==ahciIO || d->request==nvIO);
+  return smpOnline>1 && (d->request==ahciIO || d->request==nvIO || d->request==vbIO);
 }
 #include "xhci.h"
 #include "desktop.h"
 #include "xhci_hid.h"
 #include "fat_exchange.h"
+#include "apu_native.h"
+#include "hardware_report.h"
 #include "bootpicker.h"
 #include "efi_pointer.h"
 #include "boot_pointer.h"
@@ -176,8 +186,24 @@ static int vmBootGraphics(void *table, Fn *bs) {
 #ifdef APERTUM_SETUP
   bootMenu(table, bs, graphics);
 #else
-  if (!graphics)
-    return 0;
+  if (!graphics) {
+    // VirtIO GPU without a linear GOP (e.g. virtio-gpu-pci) cannot show
+    // the firmware picker. Stage a 1280x800 desktop for the native driver.
+    if (!vgLocate(0)) return 0;
+    U *base=0;
+    W=preferredW=1280;
+    H=preferredH=800;
+    surfaceBytes=(L)W*H*4;
+    if (bs[8]((void *)2,surfaceBytes*5,&base) || !base) return 0;
+    for (int j=0;j<H;j++) buf[j]=base+j*W;
+    wall=base+W*H;
+    presented=wall+W*H;
+    underWindow=presented+W*H;
+    video=underWindow+W*H;
+    pitch=W;
+    vgStaged=1;
+    return 1;
+  }
   vmBootMenu(table, bs);
 #endif
   return displayBootMode(bs, table, graphics);
@@ -192,12 +218,13 @@ static void kernel() {
     svgaInit();
   ps2();
   timer_init();
+  if (!safeBoot && !svgaFifo) vgInit();
   userInit();
   userSelfTest();
   smpStart();
   userParallelInit();
   xInit();
-  if (xh.running) xPorts();
+  xDiscoverAll();
   storagePCI();
   init();
 #ifdef APERTUM_INSTALLER
@@ -260,6 +287,7 @@ static void kernel() {
     if (prior != ticks || ticks < 4) {
       prior = ticks;
       runtimeClock++;
+      audioPoll();
       repaint |= serviceTick();
     }
     int sec = rtc(0);

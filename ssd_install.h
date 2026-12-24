@@ -18,7 +18,7 @@ static void ssdSelect(int erase) {
 
 static int ssdEligible(Drive *d) {
   return d && d!=systemDrive && !d->failed && !driveOverflow &&
-         (d->request==ahciIO || d->request==nvIO) &&
+         (d->request==ahciIO || d->request==nvIO || (d->request==vbIO && d->serial[0])) &&
          d->sectors>=SSD_MIN && d->sectors<=(1ULL<<48);
 }
 static void ssdOpen(void) {
@@ -75,7 +75,8 @@ static int ssdTick(void) {
     // Drive fields alone would not reveal a device replaced on a SATA port.
     char serial[21]={0};
     L sectors=d->request==ahciIO ? ahciIdentify(d->context,serial) :
-                                   nvIdentify(d->context,serial);
+              d->request==nvIO ? nvIdentify(d->context,serial) :
+                                 vbIdentify(d->context,serial);
     if (sectors!=d->sectors || memcmp(serial,d->serial,20)) {
       d->failed=1;
       ssdStage=SSD_ERROR;
@@ -126,7 +127,7 @@ static void ssdLine(int x,int y,int i,int selected) {
   U fg=selected ? ink : white;
   card(x,y,696,44,selected ? mint : light);
   txt(x+16,y+13,fg,num(i+1));
-  txt(x+62,y+13,fg,d->request==nvIO ? "NVMe" : "SATA / AHCI");
+  txt(x+62,y+13,fg,d->request==nvIO ? "NVMe" : d->request==vbIO ? "VirtIO" : "SATA / AHCI");
   int end=txt(x+222,y+13,fg,decimal64(d->sectors/2048));
   txt(end,y+13,fg," MiB");
   txt(x+458,y+13,fg,d->serial);
@@ -144,7 +145,7 @@ static void ssdDraw(void) {
   if (ssdStage==SSD_LIST) {
     txt(x+32,y+116,white,"Выберите диск стрелками вверх и вниз. Проверьте серийный номер.");
     if (!ssdCount) {
-      txt(x+32,y+184,white,"Подходящих дисков нет. Нужен SATA AHCI или NVMe от 128 МиБ.");
+      txt(x+32,y+184,white,"Нужен диск от 128 МиБ с серийным номером (SATA, NVMe, VirtIO).");
       txt(x+32,y+222,white,"Поддерживаются логические секторы по 512 байт.");
     } else {
       for (int i=0;i<4;i++) {

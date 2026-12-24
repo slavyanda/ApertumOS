@@ -215,9 +215,56 @@ static void reports(void) {
   for (U i=0; i<X_KEYS; i++) assert(d->reports[i][2] == 4+i);
 }
 
+static void hubs(void) {
+  B cfg[]={9,2,25,0,1,1,0,224,0,9,4,0,0,1,9,0,0,0,7,5,129,3,2,0,12};
+  U report=42;
+  XDevice root={.slot=1,.port=4,.speed=3,.ports=15};
+  assert(xInterface(&root,cfg,sizeof cfg,&report) && root.kind==X_HUB);
+  assert(!report && root.packet==2 && root.interval==11);
+  cfg[16]=3;
+  assert(!xInterface(&root,cfg,sizeof cfg,&report)); // SuperSpeed hub
+  XDevice d={0};
+  assert(!xHubPath(&d,&root,0,1) && !xHubPath(&d,&root,16,1));
+  assert(xHubPath(&d,&root,15,3) && d.route==15 && !d.tt);
+  memset(xHosts,0,sizeof xHosts);
+  xCount=2;
+  xHosts[0].dev[0].pressed=1;
+  xHosts[1].dev[0].pressed=4;
+  assert(xButtons()==5);
+  xActive=xHosts+1;
+  xCollect();
+  assert(xActive==xHosts+1);
+  XDevice *path=xh.dev;
+  path[0]=root;
+  for (U j=1;j<=X_DEPTH;j++) {
+    assert(xHubPath(path+j,path+j-1,j,j==X_DEPTH?2:1));
+    assert(path[j].depth==j && path[j].parent==j && path[j].tt==0x101);
+    assert(xHubParent(path+j)==path+j-1);
+    path[j].slot=j+1;
+    path[j].kind=j==X_DEPTH?X_POINTER:X_HUB;
+    path[j].ports=15;
+  }
+  assert(path[5].route==0x54321 && !xHubPath(&d,path+5,7,2));
+  assert(!xHubPath(&d,path+1,3,3)); // No high-speed child of full-speed hub
+  path[0].queued=123;
+  xRoute((XTrb){123,X_SUCCESS<<24,(1<<24)|(3<<16)|(X_TRANSFER<<10)|1});
+  assert(path[0].pending && xh.changes && !path[0].queued);
+  path[5].pressed=2;
+  xh.fatal=1;
+  xRelease(path);
+  for (U j=0;j<=X_DEPTH;j++) assert(!path[j].slot && !path[j].parent);
+  assert(xButtons()==1);
+  xActive=xHosts;
+  XDevice failed={.slot=4,.host=1,.kind=X_STORAGE};
+  assert(!massIO(&failed,BLOCK_FLUSH,0,0,0) && xActive==xHosts);
+}
+
 int main(void) {
   assert(!blockIO(0,0,1,0,0));
   xInit();
+  xDiscoverAll();
+  assert(!xCount);
+  xCount=1;
   assert(!xh.running && !xPoll(0));
   rings();
   descriptors();
@@ -225,5 +272,6 @@ int main(void) {
   keyboard();
   reports();
   completions();
-  puts("PASS xHCI cycles, ERDP, HID descriptors, rollover, BOT, completions and DMA lifetime");
+  hubs();
+  puts("PASS xHCI hosts, hubs, TT routing, release, cycles, ERDP, HID descriptors, rollover, BOT, completions and DMA lifetime");
 }

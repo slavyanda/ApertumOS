@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
+from aps import MAX_SIZE as APS_MAX, signed_size
 
 CHUNK = 1 << 20
 
@@ -136,7 +137,30 @@ def snapshot(raw, which, *, locations=False):
         if kind == 2:
             name += '/'
         if kind == 4:
-            name += '.ospkg'
+            # Preserve the signatures. A combined AFS node contains the
+            # active APS1 record followed by at most one alternate record.
+            if name.endswith('/@publisher') and n==40:
+                name+='.pin'
+            elif n>=264 and struct.unpack_from('<I',raw,offset+4)[0]==n:
+                name+='.ospkg'
+            elif n<=2*APS_MAX:
+                data=raw[offset:offset+n]
+                try:
+                    active=signed_size(data)
+                    if active<n and signed_size(data[active:])!=n-active:
+                        raise ValueError('Bad alternate APS1 size')
+                except ValueError:
+                    name+='.invalid'
+                else:
+                    if active<n:
+                        alternate=name+'.alternate.aps'
+                        if alternate in result:
+                            raise ValueError('Name collision for '+alternate)
+                        result[alternate]=(offset+active,n-active) if locations else data[active:]
+                    n=active
+                    name+='.aps'
+            else:
+                name+='.invalid'
         if name in result:
             raise ValueError('Name collision for '+name)
         result[name] = (offset, n) if locations else raw[offset:offset+n]
