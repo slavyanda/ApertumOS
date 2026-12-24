@@ -24,6 +24,29 @@ static L qword(B *p) { L v; memcpy(&v,p,8); return v; }
 #define APERTUM_AFS4
 #define APERTUM_USER_MODE
 #include "block.h"
+#ifdef APERTUM_ASYNC
+static L ticks;
+static void (*worker)(void *);
+static void *task;
+static int parallel=1,delayed,failFlush;
+static int streamCanOffload(Drive *d) { assert(d==systemDrive); return parallel; }
+// Defer execution to the second poll, like a device with non-zero latency.
+static U smpSubmit(void (*fn)(void *),void *context) {
+  assert(!worker);
+  worker=fn; task=context; delayed=1;
+  return 1;
+}
+static void smpJoin(U id) {
+  assert(id==1 && worker);
+  worker(task);
+  worker=NULL;
+}
+static int smpCollect(U id) {
+  if (delayed) { delayed=0; return 0; }
+  smpJoin(id);
+  return 1;
+}
+#endif
 #include "volume.h"
 #include "fs.h"
 enum { SSD_BYTES=5013 };
@@ -42,6 +65,9 @@ static B *address(L at,U n) {
 }
 static int fake(void *ctx,U op,L at,U n,B *data) {
   (void)ctx;
+#ifdef APERTUM_ASYNC
+  if (op==BLOCK_FLUSH && failFlush) return 0;
+#endif
   if (op==BLOCK_FLUSH) return 1;
   B *p=address(at,n);
   if (op==BLOCK_READ) {
@@ -149,6 +175,99 @@ static void profilesTest(Drive *d) {
   assert(selectProfile(0) && create(ROOT,"space",DIR)>0);
   puts("PASS four profiles, private roots, quotas, 12 torn writes and cross-user metadata");
 }
+#ifdef APERTUM_ASYNC
+static void complete(void) {
+  for (int j=0;j<500 && streamActive();j++) {
+    ticks++;
+    streamTick();
+  }
+  assert(!streamActive() && !worker && !streamPending && !streamTicket);
+  assert(!a4Pinned[0].bytes && !a4Pinned[1].bytes);
+}
+static void asyncTest(Drive *d) {
+  enum { MiB=1<<20 };
+  assert(ssdFormat(d,100));
+  restart(d);
+  assert(!streamStart(-1,ROOT,"bad",0,'x'));
+  currentUid=1;
+  assert(!streamStart(-1,ROOT,"bad",MiB,'x'));
+  currentUid=0;
+  U old=generation;
+  assert(streamStart(-1,ROOT,"first",MiB*2,'f'));
+  assert(!streamStart(-1,ROOT,"conflict",MiB,'b'));
+  streamTick();
+  assert(worker && !stream.done && streamActive() && resolve("first")<0);
+  A4Range pin=a4Pinned[1],other;
+  assert(pin.bytes==MiB*2 && a4Find(-1,MiB,&other));
+  assert(other.first+a4Blocks(other.bytes)<=pin.first);
+  // An unrelated commit retires the pending controller request first.
+  change("typed during a write");
+  assert(syncVolume() && !worker && stream.done && generation==old+1);
+  assert(a4Now[0].first<pin.first);
+  streamInfo();
+  streamCancel();
+  assert(!streamActive() && stream.state==STREAM_CANCELLED && resolve("first")<0);
+  restart(d);
+  assert(resolve("first")<0 && !strcmp(files[0],"typed during a write"));
+  assert(streamStart(-1,ROOT,"first",MiB*2,'f'));
+  U flush=d->flushes;
+  complete();
+  int i=resolve("first");
+  assert(i>0 && stream.state==STREAM_OK && stream.done==MiB*2 && stream.submitted==4);
+  // Only the last part flushes data. The remaining three flushes are
+  // allocation map, nodes and commit header.
+  assert(d->flushes-flush==4);
+  fsCmd("verify","first","","");
+  complete();
+  assert(stream.state==STREAM_OK && !strcmp(result,"CRC OK"));
+  assert(streamStart(i,ROOT,"second",MiB*2,0));
+  streamTick();
+  streamCancel();
+  assert(!worker && resolve("second")<0);
+  parallel=0;
+  assert(streamStart(i,ROOT,"second",MiB*2,0));
+  complete();
+  assert(stream.submitted==0 && stream.state==STREAM_OK);
+  int j=resolve("second");
+  assert(j>0 && a4Now[j].first!=a4Now[i].first);
+  assert(!memcmp(address(a4Now[i].first,1),address(a4Now[j].first,1),MiB*2));
+  parallel=1;
+  assert(streamStart(i,ROOT,"taken",MiB*2,0));
+  streamTick();
+  int taken=create(ROOT,"taken",TXT);
+  assert(taken>0 && syncVolume());
+  complete();
+  assert(stream.state==STREAM_FAILED && resolve("taken")==taken && nodes[taken].type==TXT);
+  assert(streamStart(j,ROOT,"lost",MiB*2,0));
+  streamTick();
+  assert(recycle(j));
+  purge(j);
+  assert(syncVolume());
+  complete();
+  assert(stream.state==STREAM_FAILED && resolve("lost")<0);
+  assert(streamStart(i,ROOT,"logout",MiB*2,0));
+  streamTick();
+  streamForget();
+  assert(!streamActive() && !worker && !stream.name[0] && !streamBuffer[1]);
+  assert(streamStart(-1,ROOT,"late",MiB,'k'));
+  streamTick();
+  failFlush=1;
+  complete();
+  assert(stream.state==STREAM_FAILED && d->failed && resolve("late")<0);
+  failFlush=0;
+  restart(d);
+  assert(resolve("late")<0 && resolve("first")>0 && resolve("second")<0);
+  assert(streamStart(-1,ROOT,"torn",MiB,'p'));
+  failWrite=writes+3; // Two data chunks then failure writing metadata.
+  complete();
+  assert(stream.state==STREAM_FAILED && resolve("torn")<0);
+  failWrite=0;
+  restart(d);
+  assert(resolve("torn")<0 && resolve("first")>0);
+  streamForget();
+  puts("PASS asynchronous AFS4, pins, interleaved commit, cancellation, stale nodes, flush and torn publish");
+}
+#endif
 int main(void) {
   Drive *d=driveAdd("test",0,fake,sectors,2048);
   assert(!ambiguousVolume);
@@ -202,13 +321,22 @@ int main(void) {
   assert(resolve("huge")==-1);
   char command[]="one 1 z", *s=command, *name=word(&s), *amount=word(&s);
   fsCmd("mkfile",name,amount,s);
+#ifdef APERTUM_ASYNC
+  complete();
+#endif
   fsCmd("cp","one","two","");
+#ifdef APERTUM_ASYNC
+  complete();
+#endif
   int i=resolve("one"), j=resolve("two");
   assert(i>0 && j>0 && a4Now[i].first!=a4Now[j].first);
   assert(a4Stream(j,-1,a4Now[j].bytes,0));
   address(a4Now[j].first,1)[2]^=1;
   assert(!a4Stream(j,-1,a4Now[j].bytes,0));
   fsCmd("cp","two","bad","");
+#ifdef APERTUM_ASYNC
+  complete();
+#endif
   assert(resolve("bad")==-1);
   assert(recycle(j) && syncVolume() && restore(j) && syncVolume());
   L unused=a4Now[j].first;
@@ -221,6 +349,9 @@ int main(void) {
   assert(!mounted && ioError && !syncVolume() && before==d->writes);
   address(A4_BASE,1)[47]^=1;
   assert(!apertureVolume(d));
+#ifdef APERTUM_ASYNC
+  asyncTest(d);
+#endif
   profilesTest(d);
   driveRemove(d);
   puts("PASS AFS4 format/readback, 64-bit LBA, overlap, torn commits, fallback, stream CRC and reuse");

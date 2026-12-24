@@ -67,15 +67,50 @@ static A1Message messageReceive(Process *p) {
   pending=(A1Message){0};
   return m;
 }
+enum { PAGE_BYTES=4096, PAGE_LIMIT=4096 };
+typedef struct { L pt[512]; } UserSpace;
+static UserSpace space;
+static L nxBit=1ULL<<63;
+static B pool[2][CAP] __attribute__((aligned(4096)));
+static U allocated[2];
+static int noMemory;
+static void *newPages(U count,U align,U ceiling) {
+  assert(align==1 && ceiling==PAGE_LIMIT && count && count<=CAP/PAGE_BYTES);
+  if (!noMemory) for (int j=0;j<2;j++) if (!allocated[j]) {
+    allocated[j]=count;
+    return pool[j];
+  }
+  return 0;
+}
+static void dropPages(void *data) {
+  for (int j=0;j<2;j++) if (data==pool[j]) {
+    assert(allocated[j]);
+    for (U i=0;i<allocated[j]*PAGE_BYTES;i++) assert(!pool[j][i]);
+    for (int i=0;i<512;i++) assert(!space.pt[i]);
+    allocated[j]=0;
+    return;
+  }
+  assert(0);
+}
+static void userMap(UserSpace *s,U index,B *p,U pages,L flags) {
+  assert(s==&space && flags==nxBit && index+pages<=512);
+  for (U i=0;i<pages;i++) {
+    assert(!s->pt[index+i]);
+    s->pt[index+i]=(L)(p+i*PAGE_BYTES)|5|flags;
+  }
+}
 #include "native_calls.h"
+static void nativeUsage(ApSnapshot *list) {
+  list->online=4;
+  list->privatePages[0]=14;
+}
 
-static B snapshot[CAP];
 static ApCall request;
 static Process process={.pid=125};
 
 static NativePort port(U kind,int inode) {
   return (NativePort){.kind=kind,.uid=1,.caps=nativeRights(kind),.inode=inode,
-                      .serial=inode<0?0:nodeSerial[inode],.missing=inode<0,.snapshot=snapshot};
+                      .serial=inode<0?0:nodeSerial[inode],.missing=inode<0,.space=&space};
 }
 static U invoke(NativePort *p,U op,U a,const char *s) {
   request=(ApCall){.version=AP_VERSION,.op=op,.arg={a}};
@@ -103,8 +138,10 @@ static void fileTests(void) {
   failAt=syncs+2;
   assert(invoke(&p,AP_APPEND,f,"aborted")==AP_IO);
   assert(eq(files[i],"Привет\n") && !changed[i]);
-  assert(invoke(&p,AP_READ,f,NULL)==AP_OK && eq((char *)snapshot,files[i]));
-  assert(invoke(&p,AP_CLOSE,f,NULL)==AP_OK && !snapshot[0]);
+  assert(invoke(&p,AP_READ,f,NULL)==AP_OK && eq((char *)p.snapshot,files[i]));
+  assert(p.snapshotPages==1 && space.pt[AP_FILE_PAGE]==((L)p.snapshot|nxBit|5));
+  assert(invoke(&p,AP_CLOSE,f,NULL)==AP_OK && !p.snapshot && !p.snapshotPages);
+  assert(!space.pt[AP_FILE_PAGE] && !allocated[0] && !allocated[1]);
   assert(invoke(&p,AP_OPEN,0,NULL)==AP_OK && request.arg[0]!=f);
   assert(invoke(&p,AP_READ,f,NULL)==AP_STALE);
   f=p.handle;
@@ -134,10 +171,32 @@ static void fileTests(void) {
   p=port(NATIVE_JOURNAL,i);
   assert(invoke(&p,AP_OPEN,0,NULL)==AP_OK);
   assert(invoke(&p,AP_APPEND,p.handle,"line")==AP_OK && eq(files[i],"new\nline\n"));
+  assert(invoke(&p,AP_READ,p.handle,NULL)==AP_OK && p.snapshotPages==1);
+  B *old=p.snapshot;
   memset(files[i],'x',CAP-1);
   files[i][CAP-1]=0;
   assert(invoke(&p,AP_APPEND,p.handle,"a")==AP_FULL);
+  noMemory=1;
+  assert(invoke(&p,AP_READ,p.handle,NULL)==AP_FULL && p.snapshot==old);
+  assert(eq((char *)old,"new\nline\n") && p.snapshotPages==1);
+  noMemory=0;
   assert(invoke(&p,AP_READ,p.handle,NULL)==AP_OK && request.arg[0]==CAP-1);
+  assert(p.snapshotPages==CAP/PAGE_BYTES && p.snapshot!=old && !p.snapshot[CAP-1]);
+  assert(!space.pt[AP_FILE_PAGE-1] && !space.pt[AP_FILE_PAGE+CAP/PAGE_BYTES]);
+  for (int i=0;i<CAP/PAGE_BYTES;i++)
+    assert(space.pt[AP_FILE_PAGE+i]==((L)(p.snapshot+i*PAGE_BYTES)|nxBit|5));
+  files[i][PAGE_BYTES]=0;
+  assert(invoke(&p,AP_READ,p.handle,NULL)==AP_OK && p.snapshotPages==2);
+  assert(!space.pt[AP_FILE_PAGE+2] && !p.snapshot[PAGE_BYTES]);
+  files[i][PAGE_BYTES-1]=0;
+  assert(invoke(&p,AP_READ,p.handle,NULL)==AP_OK && p.snapshotPages==1);
+  assert(!space.pt[AP_FILE_PAGE+1] && !p.snapshot[PAGE_BYTES-1]);
+  files[i][0]=(char)255;
+  assert(invoke(&p,AP_READ,p.handle,NULL)==AP_BAD && !p.snapshot && !p.snapshotPages);
+  assert(!space.pt[AP_FILE_PAGE] && !allocated[0] && !allocated[1]);
+  assert(invoke(&p,AP_CLOSE,p.handle,NULL)==AP_OK);
+  assert(!nativeSnapshotSize(&p,CAP+1));
+  puts("PASS APC1 snapshot growth, shrink, exhaustion, revoke and zeroization");
 }
 
 int main(void) {
@@ -157,6 +216,7 @@ int main(void) {
   }
   assert(invoke(&p,AP_TOP,0,NULL)==AP_OK);
   ApSnapshot *list=(ApSnapshot *)request.data;
+  assert(list->online==4 && list->privatePages[0]==14 && !list->privatePages[1]);
   assert(list->count==APP_END-BUILTIN && list->tasks[0].state==1 && list->tasks[7].pid==109);
   request=(ApCall){.version=AP_VERSION,.op=AP_SEND,.arg={process.pid,~0u,42}};
   assert(nativeDispatch(&p,&process,&request)==AP_BAD);

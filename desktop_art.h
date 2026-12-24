@@ -71,7 +71,7 @@ static int waveBand(const WaveFold *fold,WaveSweep *s,int y,U *row,int rear) {
   return max(rear,end);
 }
 
-static void waveWallpaper(void) {
+static void waveRows(int begin,int end) {
   // Surf crest and lit undersides.
   WaveShade cloud={0xeaffff,0xa0eaff,0x358aff,0x1435c9,0x071585};
   WaveShade sky={0xc6faff,0x50c4ff,0x2563ff,0x1722b3,0x050e6d};
@@ -92,7 +92,17 @@ static void waveWallpaper(void) {
   };
   enum { FOLDS=sizeof fold/sizeof fold[0] };
   WaveSweep sweep[FOLDS][2]={0};
-  for(int row=0;row<H;row++) {
+  // The antialiasing gradient uses the preceding scanline. Reconstruct
+  // its two cubic parameters independently at each partition boundary.
+  if (begin) {
+    int y=(begin-1)*51200/H;
+    for (int j=0;j<FOLDS;j++) if (y>=fold[j].peak.y*64) {
+      int slope;
+      waveEdge(fold[j].peak,fold[j].left,y,sweep[j],&slope);
+      waveEdge(fold[j].peak,fold[j].right,y,sweep[j]+1,&slope);
+    }
+  }
+  for(int row=begin;row<end;row++) {
     int y=row*51200/H;
     int v=y/200;
     int t=120-v;
@@ -107,4 +117,12 @@ static void waveWallpaper(void) {
     for(int i=0;i<FOLDS;i++)
       if(y>=fold[i].peak.y*64)rear=waveBand(&fold[i],sweep[i],y,buf[row],rear);
   }
+}
+
+static void waveWallpaper(void) {
+#ifdef APERTUM_SMP
+  smpRows(H,waveRows);
+#else
+  waveRows(0,H);
+#endif
 }

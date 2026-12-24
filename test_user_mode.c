@@ -107,6 +107,59 @@ static void benchmark(CounterProgram *p, U budget) {
 }
 #endif
 
+// Access all 16 non-contiguous RAM pages, plus two distant stack pages.
+// No debug hook is installed in published kernels.
+asm(".text\n .globl touchStart,touchEnd\n"
+    "touchStart:\n"
+    "xorq %rax,%rax\n"
+    "1: cmpb $0,(%rdx,%rax)\n jne 2f\n movb $42,(%rdx,%rax)\n"
+    "addq $4096,%rax\n cmpq $65536,%rax\n jb 1b\n"
+    "movb $19,-12000(%rsp)\n movb $23,-16000(%rsp)\n"
+    "movb $1,(%rcx)\n retq\n"
+    "2: ud2\n touchEnd:\n");
+extern const B touchStart[],touchEnd[];
+static void testDemand(void) {
+  U baseline=frameFree,live=demandLive;
+  B *text=newPages(1,1,PAGE_LIMIT);
+  CHECK(text && (L)touchEnd-(L)touchStart<PAGE_BYTES);
+  memcpy(text,touchStart,(L)touchEnd-(L)touchStart);
+  for (int attempt=0;attempt<2;attempt++) {
+    U before=frameFree;
+    UserSpace *s=userCreate(text,1);
+    CHECK(s && before-frameFree==14);
+    for (U j=0;j<USER_RAM;j++) CHECK(!userBacking(s,UV_RAM+j));
+    CHECK(!userResolve(s,userVA(UV_RAM),5) && !userResolve(s,userVA(UV_RAM),20));
+    CHECK(!userResolve(s,userVA(UV_RAM+USER_RAM),6));
+    CHECK(!userResolve(s,userVA(UV_STACK-1),6) && !userResolve(s,userVA(UV_STACK+USER_STACK),6));
+    CHECK(!userResolve(s,userVA(UV_CODE),4) && !userResolve(s,0,4));
+    B answer=0;
+    CHECK(!userReadRam(s,&answer,1));
+    if (!attempt) {
+      // An exhausted pool produces the original fault. The slot is still
+      // destructible and the failed request cannot consume extra frames.
+      U free=frameFree,denied=demandDenied;
+      frameFree=0;
+      int trap=userSlice(s,&answer,1);
+      frameFree=free;
+      CHECK(trap==14 && !answer && demandDenied==denied+1 && demandLive==live);
+    }
+    U faults=demandFaults;
+    CHECK(!userSlice(s,&answer,1) && answer==1);
+    CHECK(demandFaults-faults==18 && demandLive-live==18);
+    CHECK(before-frameFree==14+18 && userResident(s)==14+18);
+    for (U i=0;i<USER_RAM;i++) {
+      B *p=userBacking(s,UV_RAM+i);
+      CHECK(p && *p==42 && !p[1] && !p[PAGE_BYTES-1]);
+      CHECK((s->pt[UV_RAM+i] & (nxBit|7))==(nxBit|7));
+      for (U j=0;j<i;j++) CHECK(p!=userBacking(s,UV_RAM+j));
+    }
+    userDestroy(s);
+    CHECK(frameFree==before && demandLive==live);
+  }
+  CHECK(dropPages(text) && frameFree==baseline);
+  report("Demand zero 14 base pages + 18 on access, exhaustion and cleanup OK\n");
+}
+
 static void kernel(void) {
   timer_init();
   userInit();
@@ -144,6 +197,7 @@ static void kernel(void) {
   }
   userReset(0);
   testTermination();
+  testDemand();
   CHECK(userRun(1, &q, sizeof q) == 0 && q.reg[1] == 257*2*(q.budget/4));
   for (int i = 0; i < USER_SLOTS; i++) {
     userReset(i);

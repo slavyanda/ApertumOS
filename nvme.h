@@ -1,7 +1,9 @@
 // NVMe, namespace 1. Admin and I/O each use a pair of contiguous queues.
-// Up to two page-aligned PRPs per command. Poll phase bits, never reuse DMA
-// pages if the controller does not complete a command.
-enum { NV_DEPTH = 16, NV_LIMIT = 4, NV_SECTORS = 16 };
+// One fixed PRP list per drive. All I/O uses the controller's aligned
+// bounce buffer. Retain all DMA pages if any command does not complete.
+enum { NV_DEPTH = 16, NV_LIMIT = 4, NV_SECTORS = 256,
+       NV_PAGES=NV_SECTORS/(PAGE_BYTES/512) };
+_Static_assert(NV_PAGES<=512 && NV_SECTORS*512==NV_PAGES*PAGE_BYTES,"PRP list bounds");
 typedef struct {
   U *sq;
   volatile U *cq;
@@ -12,6 +14,8 @@ typedef struct {
   U stride, cid;
   NvQueue q[2];
   B *bounce;
+  L *prps;
+  U maximum;
 } NvController;
 static NvController nvControllers[NV_LIMIT];
 static U nvCount;
@@ -63,12 +67,30 @@ static int nvSubmit(NvController *n, U id, U opcode, U ns, L first, L second,
   return 0;
 }
 
+// CAP.MPSMIN must be zero on this driver. Thus each MDTS unit is 4 KiB
+// and zero means that the controller does not specify a transfer ceiling.
+static U nvMaximum(B mdts) {
+  return !mdts || mdts>=5 ? NV_SECTORS : 8u<<mdts;
+}
+static void nvPrepare(NvController *n,B *pool) {
+  n->prps=(L *)(pool+4*PAGE_BYTES);
+  n->bounce=pool+5*PAGE_BYTES;
+  for (U j=1;j<NV_PAGES;j++) n->prps[j-1]=(L)n->bounce+j*PAGE_BYTES;
+}
+static L nvSecond(const NvController *n,U count) {
+  if (count<=8) return 0;
+  if (count<=16) return (L)n->bounce+PAGE_BYTES;
+  return (L)n->prps;
+}
+
 static int nvIO(void *context, U op, L lba, U count, B *data) {
   NvController *n = context;
   if (op == BLOCK_FLUSH) return nvSubmit(n, 1, 0, 1, 0, 0, 0, 0, 0);
+  if ((op!=BLOCK_READ && op!=BLOCK_WRITE) || !data || !count ||
+      count>n->maximum || count>NV_SECTORS) return 0;
   L addr = (L)n->bounce;
   if (op == BLOCK_WRITE) memcpy(n->bounce, data, count * 512);
-  if (!nvSubmit(n, 1, op == BLOCK_WRITE ? 1 : 2, 1, addr, count > 8 ? addr+4096 : 0,
+  if (!nvSubmit(n, 1, op == BLOCK_WRITE ? 1 : 2, 1, addr, nvSecond(n,count),
                 (U)lba, lba >> 32, count - 1)) return 0;
   if (op == BLOCK_READ) memcpy(data, n->bounce, count * 512);
   return 1;
@@ -77,6 +99,9 @@ static int nvIO(void *context, U op, L lba, U count, B *data) {
 static L nvIdentify(NvController *n,char *serial) {
   B *id = n->bounce;
   if (!nvSubmit(n, 0, 6, 0, (L)id, 0, 1, 0, 0) || !dword(id+516)) return 0;
+  U maximum=nvMaximum(id[77]);
+  if (n->maximum && n->maximum!=maximum) return 0;
+  n->maximum=maximum;
   for (U j=0;j<20;j++) {
     B c=id[4+j];
     serial[j]=c>=32 && c<127 ? c : '?';
@@ -99,7 +124,7 @@ static void nvmeStart(U dev, L bar) {
   r[3] = ~0u; // mask interrupts
   r[5] = 0;
   if (!diskWait(r+7, 1, 0)) return;
-  B *pool = newPages(6, 1, DMA_TOP);
+  B *pool = newPages(5+NV_PAGES, 1, DMA_TOP);
   if (!pool) return;
   NvController *n = &nvControllers[nvCount++];
   n->regs = r;
@@ -109,7 +134,7 @@ static void nvmeStart(U dev, L bar) {
     n->q[i].cq = (volatile U *)(pool + (2*i+1)*PAGE_BYTES);
     n->q[i].phase = 1;
   }
-  n->bounce = pool + 4*PAGE_BYTES;
+  nvPrepare(n,pool);
   r[9] = ((NV_DEPTH-1)<<16) | (NV_DEPTH-1);
   r[10] = (U)(L)n->q[0].sq;
   r[11] = 0;
@@ -123,6 +148,6 @@ static void nvmeStart(U dev, L bar) {
   U config = ((NV_DEPTH-1)<<16) | 1;
   if (!nvSubmit(n, 0, 5, 0, (L)n->q[1].cq, 0, config, 1, 0) ||
       !nvSubmit(n, 0, 1, 0, (L)n->q[1].sq, 0, config, (1<<16) | 1, 0)) return;
-  Drive *d = driveAdd("NVMe", n, nvIO, size, NV_SECTORS);
+  Drive *d = driveAdd("NVMe", n, nvIO, size, n->maximum);
   if (d) memcpy(d->serial,serial,20);
 }

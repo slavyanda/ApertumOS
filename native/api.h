@@ -34,6 +34,9 @@ typedef struct {
 typedef struct {
   ApWord total, free, ticks, count;
   ApProcess tasks[AP_PROCESSES];
+  // APC1 Native 12 extension. The original process table is unchanged.
+  ApWord online,protectedCpus,apQuanta,ioPercent;
+  ApWord privatePages[AP_PROCESSES];
 } ApSnapshot;
 
 _Static_assert(sizeof(ApWord)==4 && sizeof(ApCall)==4016, "APC1 layout");

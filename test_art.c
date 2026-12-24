@@ -56,6 +56,16 @@ static void checkMode(int w,int h,const char *path) {
     memset(buf[j],255,W*sizeof(U));
   }
   waveWallpaper();
+  U *expected=malloc(W*H*sizeof *expected);
+  assert(expected);
+  for (int y=0;y<H;y++) {
+    memcpy(expected+y*W,buf[y],W*sizeof *expected);
+    memset(buf[y],0,W*sizeof *expected);
+  }
+  // Compute stripes in reverse order, without sharing sweep history.
+  for (int j=8;j;j--) waveRows(H*(j-1)/8,H*j/8);
+  for (int y=0;y<H;y++) assert(!memcmp(expected+y*W,buf[y],W*sizeof *expected));
+  free(expected);
   for (int j=0;j<H;j++)
     for (int i=0;i<W;i++) assert(buf[j][i] <= 0xffffff);
   assert(buf[0][0]!=buf[0][W-1] && buf[0][0]!=buf[H-1][0]);

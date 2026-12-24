@@ -18,7 +18,10 @@ static B tcp[1024],tls[64],chain[32],tlsBuffer[512];
 static U polls,cancels,dhcp,slices,saves,fs,lastFs;
 typedef U Index;
 static int currentUid;
-static Index *profileImage(void) { return &fs; }
+static U reconstructions;
+static int cached;
+static int sameView(void) { return cached && fs==lastFs; }
+static Index *profileImage(void) { reconstructions++; return &fs; }
 static int hardware=1,isolated=1,mounted=1,ioFault;
 static B changed[COUNT];
 static int svcAdmin(void) { return currentUid==0; }
@@ -210,6 +213,12 @@ static void autosave(void) {
   runtimeClock=600;
   serviceTick();
   assert(saves==1 && lastFs==fs);
+  U previous=reconstructions;
+  cached=1;
+  runtimeClock+=200;
+  serviceTick();
+  assert(reconstructions==previous && saves==1);
+  // A dirty data page still needs a save even if the cached index matches.
   changed[3]=1;
   ioFault=1;
   SvcInfo *p=&svcManager.entries[SVC_AUTOSAVE].info;

@@ -22,6 +22,10 @@ static int validTable(B *t) {
     sum += t[i];
   return !sum;
 }
+#ifdef APERTUM_SMP
+#include "smp_madt.h"
+static ApLayout apLayout;
+#endif
 static void readFixed(B *f) {
   if (!validTable(f) || dword(f + 4) < 90)
     return;
@@ -68,8 +72,12 @@ static void powerInit(B *system) {
       B *f = (B *)(wide ? qword(t + i) : (L)dword(t + i));
       if (f && dword(f) == 0x50434146)
         readFixed(f);
-      if (pmPort)
-        return;
+#ifdef APERTUM_SMP
+      if (f && dword(f)==0x43495041 && !apLayout.count) apParse(f,&apLayout);
+      if (apLayout.count && pmPort) return;
+#else
+      if (pmPort) return;
+#endif
     }
   }
 }

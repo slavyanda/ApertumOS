@@ -18,11 +18,9 @@ static int nativeWeb(char *out,const B *src,U n,int html) {
     q[0]=n;
     q[1]=!!html;
     int trap=nativeResume(&task,10);
-    if (!trap && q[3]==0x31424557 && q[2]<WEB_TEXT_CAP && !s->ram[q[2]] &&
-        nativeText(s->ram,q[2],1)) {
-      memcpy(out,s->ram,q[2]+1);
-      ok=1;
-    }
+    if (!trap && q[3]==0x31424557 && q[2]<WEB_TEXT_CAP &&
+        userReadRam(s,out,q[2]+1) && !out[q[2]] && nativeText((const B *)out,q[2],1)) ok=1;
+    else out[0]=0;
     memset(input,0,pages*PAGE_BYTES);
     dropPages(input);
   }

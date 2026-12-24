@@ -1,4 +1,4 @@
-// A single transition runs on the boot processor. Only embedded text pages
+// Each CPU owns its privilege transition state. Only embedded text pages
 // are executable. A1 packages, arguments, heap and stack are NX.
 #include "a1_engine.h"
 
@@ -18,8 +18,8 @@ enum {
 static L userVA(U page) { return 0xffff800000000000ULL + page * PAGE_BYTES; }
 typedef struct {
   L root[512], pdpt[512], pd[512], pt[512];
-  B data[PAGE_BYTES], ram[USER_RAM * PAGE_BYTES];
-  B package[USER_PACKAGE * PAGE_BYTES], stack[USER_STACK * PAGE_BYTES];
+  B data[PAGE_BYTES];
+  B package[USER_PACKAGE * PAGE_BYTES], stack[PAGE_BYTES]; // Only the top page is committed on launch.
 } UserSpace;
 _Static_assert(sizeof(UserSpace) % PAGE_BYTES == 0, "page-aligned user allocation");
 
@@ -31,40 +31,54 @@ static int userReady(void) { return userPassed; }
 
 // RSP0 must never point into the suspended kernel call. All handlers used
 // during a slice are assembly leaves: even a broken user stack can fault.
-static struct __attribute__((packed)) {
+typedef struct __attribute__((packed)) {
   U reserved;
   L rsp[3], spare, ist[7], last;
   unsigned short unused, ioMap;
-} userTSS;
-_Static_assert(sizeof userTSS == 104, "x86-64 TSS");
-static B userIRQStack[2 * PAGE_BYTES] __attribute__((aligned(16)));
-static volatile L userSavedStack __attribute__((used));
-static volatile U userFaultBits __attribute__((used));
-static volatile U userBudget __attribute__((used));
+} UserTSS;
+_Static_assert(sizeof(UserTSS)==104,"x86-64 TSS");
 
 #include "native_context.h"
 
-// RCX = root, RDX = entry, R8 = initial RSP, R9 = exchange page.
+// RSP0 points to the 16-byte-aligned anchor immediately above the interrupt
+// stack. On a CPL3 trap the CPU pushes 40 bytes. A normalized error and
+// reason put the anchor at [rsp+56]. No user register, FS or GS selects
+// kernel state. Per-core GDTs avoid sharing a busy TSS descriptor.
+typedef struct __attribute__((aligned(64))) UserCpu {
+  NativeRegs *volatile active;
+  volatile L savedStack,faultAddress;
+  volatile U faultBits,budget;
+  U timerUnit;
+  UserTSS tss;
+  L segments[7];
+  B irqStack[2*PAGE_BYTES] __attribute__((aligned(16)));
+  struct UserCpu *anchor __attribute__((aligned(16)));
+} UserCpu;
+_Static_assert(__builtin_offsetof(UserCpu,active)==0 &&
+               __builtin_offsetof(UserCpu,savedStack)==8 &&
+               __builtin_offsetof(UserCpu,faultAddress)==16 &&
+               __builtin_offsetof(UserCpu,faultBits)==24 &&
+               __builtin_offsetof(UserCpu,budget)==28 &&
+               __builtin_offsetof(UserCpu,anchor)%16==0,"CPL3 transition offsets");
+static UserCpu userBsp;
+#define nativeActive (userBsp.active)
+#define userSavedStack (userBsp.savedStack)
+#define userFaultAddress (userBsp.faultAddress)
+#define userFaultBits (userBsp.faultBits)
+#define userBudget (userBsp.budget)
+
+// RCX = root, RDX = private CPU record. Integer registers are kernel-owned.
 // TS blocks use of the kernel's x87/SIMD state. The interpreter is compiled
 // with general registers only. Preserve Win64 nonvolatiles across every exit.
 __attribute__((naked,noinline))
-static int userEnter(L root, L entry, L stack, L exchange) {
+static int userEnter(L root,UserCpu *cpu) {
   asm volatile(
     "pushfq\n cli\n cld\n pushq %rbp\n pushq %rbx\n pushq %rdi\n pushq %rsi\n"
     "pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
-    "movq %cr0,%rax\n pushq %rax\n movq %rsp,userSavedStack(%rip)\n"
+    "movq %cr0,%rax\n pushq %rax\n movq %rsp,8(%rdx)\n"
     "orq $8,%rax\n movq %rax,%cr0\n movq %rcx,%cr3\n"
-    "cmpq $0,nativeActive(%rip)\n jne nativeRestore\n"
-    "pushq $0x23\n pushq %r8\n pushq $0x202\n pushq $0x1b\n pushq %rdx\n"
-    "movw $0x23,%ax\n movw %ax,%ds\n movw %ax,%es\n"
-    "movq %r9,%rcx\n leaq 8192(%rcx),%rdx\n leaq 69632(%rdx),%r8\n"
-    "xorl %eax,%eax\n xorl %ebx,%ebx\n xorl %ebp,%ebp\n"
-    "xorl %edi,%edi\n xorl %esi,%esi\n xorl %r9d,%r9d\n"
-    "xorl %r10d,%r10d\n xorl %r11d,%r11d\n xorl %r12d,%r12d\n"
-    "xorl %r13d,%r13d\n xorl %r14d,%r14d\n xorl %r15d,%r15d\n iretq");
+    "jmp nativeRestore");
 }
-_Static_assert((UV_RAM-UV_DATA)*PAGE_BYTES == 8192 &&
-               (UV_PACKAGE-UV_RAM)*PAGE_BYTES == 69632, "entry ABI offsets");
 
 // Normalized frame: result, error, RIP, CS, RFLAGS, RSP, SS. Never return
 // to an untrusted RIP after an exception or interpret a kernel fault as A1.
@@ -72,11 +86,11 @@ __attribute__((naked,used))
 static void userLeave(void) {
   asm volatile(
     "cld\n cmpw $0x1b,24(%rsp)\n jne fault\n"
-    "cmpq $0,userSavedStack(%rip)\n je fault\n"
-    "movl 8(%rsp),%eax\n movl %eax,userFaultBits(%rip)\n"
+    "movq 56(%rsp),%rcx\n cmpq $0,8(%rcx)\n je fault\n"
+    "movl 8(%rsp),%eax\n movl %eax,24(%rcx)\n"
     "movl (%rsp),%edx\n movq kernelRoot(%rip),%rax\n movq %rax,%cr3\n"
     "movw $16,%ax\n movw %ax,%ds\n movw %ax,%es\n movw %ax,%ss\n"
-    "movq userSavedStack(%rip),%rsp\n movq $0,userSavedStack(%rip)\n"
+    "movq 8(%rcx),%rsp\n movq $0,8(%rcx)\n"
     "popq %rax\n movq %rax,%cr0\n movl %edx,%eax\n"
     "popq %r15\n popq %r14\n popq %r13\n popq %r12\n"
     "popq %rsi\n popq %rdi\n popq %rbx\n popq %rbp\n popfq\n retq");
@@ -93,7 +107,12 @@ USER_TRAP(userNoFPU, "pushq $0\n", 7)
 USER_TRAP(userNoSegment, "", 11)
 USER_TRAP(userStackFault, "", 12)
 USER_TRAP(userProtection, "", 13)
-USER_TRAP(userPageFault, "", 14)
+__attribute__((naked)) static void userPageFault(void) {
+  asm volatile("cmpw $0x1b,16(%rsp)\n jne fault\n"
+               "pushq %rax\n pushq %rcx\n movq 64(%rsp),%rcx\n"
+               "movq %cr2,%rax\n movq %rax,16(%rcx)\n"
+               "popq %rcx\n popq %rax\n pushq $14\n jmp nativeSuspend");
+}
 USER_TRAP(userAlignment, "", 17)
 #undef USER_TRAP
 
@@ -102,7 +121,7 @@ USER_TRAP(userAlignment, "", 17)
 __attribute__((naked))
 static void userTimer(void) {
   asm volatile("cmpw $0x1b,8(%rsp)\n jne tick_irq\n"
-               "decl userBudget(%rip)\n jne tick_irq\n"
+               "pushq %rax\n movq 48(%rsp),%rax\n decl 28(%rax)\n popq %rax\n jne tick_irq\n"
                "incq ticks(%rip)\n pushq %rax\n movb $32,%al\n outb %al,$32\n popq %rax\n"
                "pushq $0\n pushq $32\n jmp nativeSuspend");
 }
@@ -118,6 +137,22 @@ static void userDisableFastCalls(void) {
     asm volatile("wrmsr" :: "a"(0), "d"(0), "c"(0x174));
 }
 
+// Called with IF clear, once on each CPU that can enter user mode.
+static void userCpuInit(UserCpu *cpu) {
+  userDisableFastCalls();
+  cpu->anchor=cpu;
+  cpu->tss.rsp[0]=(L)&cpu->anchor;
+  cpu->tss.ioMap=sizeof cpu->tss;
+  L base=(L)&cpu->tss;
+  memcpy(cpu->segments,gdt,sizeof gdt);
+  cpu->segments[5]=(sizeof cpu->tss-1) | ((base & 0xffffff) << 16) |
+                   (0x89ULL << 40) | ((base & 0xff000000) << 32);
+  cpu->segments[6]=base >> 32;
+  struct __attribute__((packed)) { unsigned short limit; L base; }
+    table={sizeof cpu->segments-1,(L)cpu->segments};
+  asm volatile("lgdt %0\n ltr %w1"::"m"(table),"r"(0x28):"memory");
+}
+
 static void userInit(void) {
   L bytes = (L)userProgramEnd - (L)userProgram;
   if (!nxBit || !bytes || bytes > (UV_DATA-UV_CODE-1)*PAGE_BYTES || userImage)
@@ -128,15 +163,9 @@ static void userInit(void) {
   userImage[0] = 0xcd; userImage[1] = 0x80; // ret lands on int 0x80
   memcpy(userImage + PAGE_BYTES, userProgram, bytes);
 
-  L flags, base = (L)&userTSS;
+  L flags;
   asm volatile("pushfq\n popq %0\n cli" : "=r"(flags) :: "memory");
-  userDisableFastCalls();
-  userTSS.rsp[0] = (L)(userIRQStack + sizeof userIRQStack);
-  userTSS.ioMap = sizeof userTSS; // beyond limit: deny all port I/O
-  gdt[5] = (sizeof userTSS - 1) | ((base & 0xffffff) << 16) |
-           (0x89ULL << 40) | ((base & 0xff000000) << 32);
-  gdt[6] = base >> 32;
-  asm volatile("ltr %w0" :: "r"(0x28) : "memory");
+  userCpuInit(&userBsp);
   setGate(0, userDivide, 0x8e00);
   setGate(1, userDebug, 0x8e00);
   setGate(6, userInvalid, 0x8e00);
@@ -156,6 +185,62 @@ static void userMap(UserSpace *s, U index, B *base, U count, L flags) {
   for (U i = 0; i < count; ++i)
     s->pt[index+i] = (L)(base + i*PAGE_BYTES) | USER_PTE | flags;
 }
+// Allocate only on non-present CPL3 data accesses. Instruction fetch,
+// read-only, guard and supervisor faults must still terminate the caller.
+// The exception gate has already switched back to the kernel CR3 and stack.
+static U demandLive,demandFaults,demandDenied;
+static B *userBacking(UserSpace *s,U page) {
+  return (B *)(s->pt[page]&0x000ffffffffff000ULL);
+}
+static int userResolve(UserSpace *s,L address,U bits) {
+  if (bits!=4 && bits!=6) return 0;
+  L relative=address-userVA(0);
+  if (relative>=512*PAGE_BYTES) return 0;
+  U page=relative/PAGE_BYTES;
+  if ((page-UV_RAM>=USER_RAM && page-UV_STACK>=USER_STACK-1) || s->pt[page]) return 0;
+  B *backing=newPages(1,1,PAGE_LIMIT);
+  if (!backing) { ++demandDenied; return 0; }
+  userMap(s,page,backing,1,nxBit|PTE_WRITE);
+  ++demandFaults;
+  ++demandLive;
+  return 1;
+}
+static void userReleaseLazy(UserSpace *s,U page) {
+  B *p=userBacking(s,page);
+  if (!p) return;
+  s->pt[page]=0;
+  memset(p,0,PAGE_BYTES);
+  dropPages(p);
+  --demandLive;
+}
+static inline int userReadRam(UserSpace *s,void *out,U n) {
+  if (n>USER_RAM*PAGE_BYTES) return 0;
+  for (U j=0;n;++j) {
+    U count=n>PAGE_BYTES?PAGE_BYTES:n;
+    B *p=userBacking(s,UV_RAM+j);
+    if (!p) return 0;
+    memcpy((B *)out+j*PAGE_BYTES,p,count);
+    n-=count;
+  }
+  return 1;
+}
+static int userResume(UserSpace *s,NativeRegs *regs,U budget) {
+  if (nativeActive || userSavedStack || !budget) return USER_DENIED;
+  // Include any new supervisor tables (e.g. BARs added since launch).
+  memcpy(s->root,kernelRoot,256*sizeof(L));
+  userBudget=budget;
+  nativeActive=regs;
+  int trap;
+  do {
+    trap=userEnter((L)s->root,&userBsp);
+    // CR3 reload on re-entry invalidates translations for the new page.
+    // Keep the remaining PIT budget, even across many lazy allocations.
+  } while (trap==14 && regs->sp>=userVA(UV_STACK) && regs->sp<userVA(UV_STACK+USER_STACK) &&
+           userResolve(s,userFaultAddress,userFaultBits));
+  nativeActive=0;
+  return trap;
+}
+
 static UserSpace *userCreate(B *text, U pages) {
   UserSpace *s = newPages(sizeof(UserSpace)/PAGE_BYTES, 1, PAGE_LIMIT);
   if (!s) return 0;
@@ -165,29 +250,43 @@ static UserSpace *userCreate(B *text, U pages) {
   userMap(s, UV_GATE, userImage, 1, 0);
   userMap(s, UV_CODE, text, pages, 0);
   userMap(s, UV_DATA, s->data, 1, nxBit | PTE_WRITE);
-  userMap(s, UV_RAM, s->ram, USER_RAM, nxBit | PTE_WRITE);
   userMap(s, UV_PACKAGE, s->package, USER_PACKAGE, nxBit);
-  userMap(s, UV_STACK, s->stack, USER_STACK, nxBit | PTE_WRITE);
+  userMap(s, UV_STACK+USER_STACK-1, s->stack, 1, nxBit | PTE_WRITE);
   return s;
+}
+static inline U userResident(const UserSpace *s) {
+  if (!s) return 0;
+  U pages=sizeof *s/PAGE_BYTES;
+  for (U i=0;i<USER_RAM;i++) pages+=!!s->pt[UV_RAM+i];
+  for (U i=0;i<USER_STACK-1;i++) pages+=!!s->pt[UV_STACK+i];
+  return pages;
 }
 static void userDestroy(UserSpace *s) {
   if (!s) return;
+  for (U j=0;j<USER_RAM;j++) userReleaseLazy(s,UV_RAM+j);
+  for (U j=0;j<USER_STACK-1;j++) userReleaseLazy(s,UV_STACK+j);
   memset(s, 0, sizeof *s);
   dropPages(s);
 }
 
-static int userSlice(UserSpace *s, void *data, U n) {
-  // Include any new supervisor tables (e.g. BARs added since launch).
-  memcpy(s->root, kernelRoot, 256 * sizeof(L));
+static NativeRegs userPrepare(UserSpace *s,const void *data,U n) {
+  // The A1 interpreter starts with an empty stack on every quantum.
+  for (U j=0;j<USER_STACK-1;j++) {
+    B *p=userBacking(s,UV_STACK+j);
+    if (p) memset(p,0,PAGE_BYTES);
+  }
   memset(s->data, 0, sizeof s->data);
   memcpy(s->data, data, n);
   memset(s->stack, 0, sizeof s->stack);
   // 32 bytes Win64 shadow space and a return address, RSP mod 16 = 8.
   L gate = userVA(UV_GATE);
   memcpy(s->stack + sizeof s->stack - 40, &gate, 8);
-  userBudget = 10;
-  int trap = userEnter((L)s->root, userVA(UV_CODE),
-                       userVA(UV_STACK + USER_STACK) - 40, userVA(UV_DATA));
+  return (NativeRegs){.ip=userVA(UV_CODE),.sp=userVA(UV_STACK+USER_STACK)-40,
+                      .cx=userVA(UV_DATA),.dx=userVA(UV_RAM),.r8=userVA(UV_PACKAGE)};
+}
+static int userSlice(UserSpace *s, void *data, U n) {
+  NativeRegs regs=userPrepare(s,data,n);
+  int trap=userResume(s,&regs,10);
   if (!trap) memcpy(data, s->data, n);
   return trap;
 }
@@ -249,7 +348,7 @@ static int userInterpreterTest(UserSpace *s) {
   A1Exchange q = {.budget = p->count};
   userTestTrap = userSlice(s, &q, sizeof q);
   return !userTestTrap && q.status == A1_EXIT && q.used == p->count &&
-         q.reg[2] == 71 && s->ram[0] == 71;
+         q.reg[2] == 71 && userBacking(s,UV_RAM) && userBacking(s,UV_RAM)[0]==71;
 }
 
 static int userSelfTest(void) {
@@ -279,7 +378,7 @@ static int userSelfTest(void) {
       goto done;
   }
   for (U i = 0; i < sizeof tests/sizeof tests[0]; ++i) {
-    L d[2] = {tests[i].command, (L)b->ram};
+    L d[2] = {tests[i].command, (L)userBacking(b,UV_RAM)};
     userTestError = i + 7;
     userTestTrap = userSlice(a, d, sizeof d);
     if (userTestTrap != tests[i].trap || userFaultBits != tests[i].bits) goto done;
@@ -290,7 +389,7 @@ static int userSelfTest(void) {
   if (!a) goto done;
   B d[2] = {0, 255};
   userTestTrap = userSlice(a, d, sizeof d);
-  if (userTestTrap || d[0] != 0x1b || d[1] || b->ram[0] != 83) goto done;
+  if (userTestTrap || d[0] != 0x1b || d[1] || !userBacking(b,UV_RAM) || userBacking(b,UV_RAM)[0]!=83) goto done;
   userTestError = 18;
   userDestroy(a);
   a = userCreate(userImage + PAGE_BYTES, userImagePages);

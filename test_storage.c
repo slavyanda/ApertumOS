@@ -71,6 +71,25 @@ static void completions(void) {
   }
   assert(!q.phase && !q.head);
 }
+static void prpChecks(void) {
+  static B pages[(5+NV_PAGES)*4096] __attribute__((aligned(4096)));
+  NvController n={0};
+  nvPrepare(&n,pages);
+  assert(n.prps==(L *)(pages+4*PAGE_BYTES) && n.bounce==pages+5*PAGE_BYTES);
+  for (U mdts=0;mdts<256;mdts++) {
+    U expected=mdts>0 && mdts<5 ? 8u<<mdts : 256;
+    assert(nvMaximum(mdts)==expected);
+  }
+  for (U j=1;j<=NV_SECTORS;j++) {
+    L expected=j<=8 ? 0 : j<=16 ? (L)n.bounce+PAGE_BYTES : (L)n.prps;
+    assert(nvSecond(&n,j)==expected);
+    for (U i=1;i<(j+7)/8;i++) assert(n.prps[i-1]==(L)n.bounce+i*PAGE_BYTES);
+  }
+  n.maximum=16;
+  B byte=0;
+  assert(!nvIO(&n,BLOCK_READ,0,17,&byte) && !nvIO(&n,BLOCK_WRITE,0,0,&byte));
+  assert(!ahciIO(0,BLOCK_READ,0,AHCI_SECTORS+1,&byte));
+}
 int main(void) {
   storagePCI();
   assert(!nvCount && !ahciCount);
@@ -80,5 +99,6 @@ int main(void) {
                             0xef,0xcd,0xab,0,0x34,2},14));
   blocks();
   completions();
-  puts("PASS block limits, transfer/flush failures, removal, SATA FIS and NVMe completions");
+  prpChecks();
+  puts("PASS block limits, transfer/flush failures, removal, SATA FIS and NVMe completions, MDTS and PRP lists");
 }

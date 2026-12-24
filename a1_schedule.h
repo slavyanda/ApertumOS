@@ -149,34 +149,52 @@ static void a1Call(Process *p) {
   }
 }
 
+// Take a common input snapshot. Only validated replies are applied, in
+// ascending slot order, preserving FIFO semantics across AP completions.
 static int schedule(void) {
-  int dirty = 0;
-  for (int a = BUILTIN; a < APP_END; a++) {
 #ifdef APERTUM_NATIVE
-    if (a >= A1_END) break;
-#endif
-    Process *p = proc + a;
-    if (!win[a].active || p->halted || p->paused || p->wake > runtimeClock)
-      continue;
-
-    if (!p->priority || p->priority > 4) goto faulted;
-    U budget = p->priority * 256;
-    A1Exchange q;
-    memset(&q, 0, sizeof q);
-    q.ticks = (U)runtimeClock;
-    q.budget = budget;
-    q.pc = p->pc;
-    q.key = p->key;
-    q.seed = p->seed;
-    memcpy(q.reg, p->reg, sizeof q.reg);
-    memcpy(q.output, p->output, sizeof q.output);
-    memcpy(q.bar, p->bar, sizeof q.bar);
-#ifdef APERTUM_USER_MODE
-    if (userRun(a - BUILTIN, &q, sizeof q)) goto faulted;
+  enum { SLOTS=A1_END-BUILTIN };
 #else
-    a1Step(&q, p->ram, (const Package *)p->code);
+  enum { SLOTS=APP_END-BUILTIN };
 #endif
-    if (!a1ValidReply(p, &q, budget)) goto faulted;
+  _Static_assert(SLOTS>0 && SLOTS<=31,"A1 scheduling mask");
+  int dirty=0;
+  U ready=0,invalid=0;
+  for (int i=0;i<SLOTS;i++) {
+    int a=BUILTIN+i;
+    Process *p=proc+a;
+    if (!win[a].active || p->halted || p->paused || p->wake>runtimeClock) continue;
+    if (!p->priority || p->priority>4) invalid|=1u<<i;
+    else ready|=1u<<i;
+  }
+  if (!(ready|invalid)) return 0;
+  A1Exchange batch[SLOTS];
+  int result[SLOTS]={0};
+  for (int i=0;i<SLOTS;i++) if (ready&(1u<<i)) {
+    Process *p=proc+BUILTIN+i;
+    A1Exchange *q=batch+i;
+    *q=(A1Exchange){.ticks=(U)runtimeClock,.budget=p->priority*256,
+                    .pc=p->pc,.key=p->key,.seed=p->seed};
+    memcpy(q->reg,p->reg,sizeof q->reg);
+    memcpy(q->output,p->output,sizeof q->output);
+    memcpy(q->bar,p->bar,sizeof q->bar);
+#ifndef APERTUM_USER_MODE
+    a1Step(q,p->ram,(const Package *)p->code);
+#elif !defined(APERTUM_PARALLEL)
+    result[i]=userRun(i,q,sizeof *q);
+#endif
+  }
+#ifdef APERTUM_PARALLEL
+  _Static_assert(SLOTS==USER_SLOTS,"one CR3 owner per A1 slot");
+  userRunGroup(ready,batch,result);
+#endif
+  for (int i=0;i<SLOTS;i++) {
+    int a=BUILTIN+i;
+    Process *p=proc+a;
+    if (invalid&(1u<<i)) goto faulted;
+    if (!(ready&(1u<<i))) continue;
+    A1Exchange q=batch[i];
+    if (result[i] || !a1ValidReply(p,&q,p->priority*256)) goto faulted;
     p->steps += q.used;
     if (q.status == A1_FAULT) goto faulted;
     a1Quanta++;

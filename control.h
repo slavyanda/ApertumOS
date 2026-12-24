@@ -66,6 +66,11 @@ void modal(int mode) {
 }
 void endSession() {
   if (profiled() && !syncVolume()) { modal(FAILED); return; }
+#ifdef APERTUM_ASYNC
+  streamForget();
+  recordedUid=-1;
+  memset(&recordedView,0,sizeof recordedView);
+#endif
   svcSessionReset();
   fileClipboard.count=0;
   // Closing extra slots first prevents a promotion during logout.
@@ -128,6 +133,9 @@ void handleDialog(int k) {
   if (dialog == OFF || dialog == RESTART) {
     int off = dialog == OFF;
     modal(FAILED);
+#ifdef APERTUM_ASYNC
+    streamForget();
+#endif
     if (syncVolume())
       machinePower(off);
   }

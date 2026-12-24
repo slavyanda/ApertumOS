@@ -2,12 +2,13 @@
 enum { SSD_LIST=1, SSD_SCAN, SSD_CONFIRM, SSD_WRITE, SSD_DONE, SSD_BUSY, SSD_ERROR, SSD_FORMAT };
 static int ssdRequested, ssdStage, ssdCount, ssdChoice, ssdPercent;
 static Drive *ssdTargets[DRIVE_LIMIT], ssdOriginal;
-static L ssdRead;
+static L ssdRead,ssdRepaint;
 static char ssdAnswer[16], ssdExpected[16];
 static int ssdErase, ssdWriting;
 static void ssdSelect(int erase) {
   ssdOriginal=*ssdTargets[ssdChoice];
   ssdRead=ssdPercent=ssdWriting=0;
+  ssdRepaint=ticks;
   ssdErase=erase;
   ssdAnswer[0]=0;
   copy(ssdExpected,erase ? "FORMAT " : "INSTALL");
@@ -93,12 +94,17 @@ static int ssdTick(void) {
   L left=d->sectors-ssdRead;
   U n=left>2048 ? 2048 : (U)left;
   if (!blockIO(d,ssdRead,n,buf,0)) { ssdStage=SSD_ERROR; return 1; }
-  for (U i=0;i<n*64;i++) if (buf[i]) { ssdStage=SSD_BUSY; return 1; }
+  // Read every word before allowing installation on a blank disk.
+  L used=0;
+  for (U i=0;i<n*64;i++) used|=buf[i];
+  if (used) { ssdStage=SSD_BUSY; return 1; }
   ssdRead+=n;
   int old=ssdPercent;
   ssdPercent=ssdRead*100/d->sectors;
-  if (ssdRead==d->sectors) ssdStage=SSD_CONFIRM;
-  return ssdPercent!=old;
+  if (ssdRead==d->sectors) { ssdStage=SSD_CONFIRM; return 1; }
+  if (ssdPercent==old || (ticks-ssdRepaint<10 && old/10==ssdPercent/10)) return 0;
+  ssdRepaint=ticks;
+  return 1;
 }
 
 static int ssdX(void) { return (W-760)/2; }

@@ -6,7 +6,9 @@ typedef struct {
   U kind, uid, caps, handle, serial, nextHandle;
   int inode, pending, missing;
   U queue[NATIVE_EVENTS], head, count;
+  UserSpace *space;
   B *snapshot;
+  U snapshotPages;
   ApView view;
 } NativePort;
 _Static_assert(CAP==AP_FILE_LIMIT && APP_END-BUILTIN<=AP_PROCESSES,"APC1 bounds");
@@ -66,8 +68,29 @@ static int nativeFileLive(const NativePort *p) {
          !hidden(i) && (p->kind!=NATIVE_JOURNAL || (i>0 && nodes[i].parent==ROOT &&
          eq(nodes[i].name,"journal.txt")));
 }
+// Replace the read-only snapshot while its owner is suspended. The next
+// entry reloads CR3. Unpublish all old PTEs before returning their pages.
+static int nativeSnapshotSize(NativePort *p,U bytes) {
+  if (!p->space || bytes>CAP) return 0;
+  U pages=(bytes+PAGE_BYTES-1)/PAGE_BYTES;
+  if (pages==p->snapshotPages) {
+    if (pages) memset(p->snapshot,0,pages*PAGE_BYTES);
+    return 1;
+  }
+  B *fresh=pages?newPages(pages,1,PAGE_LIMIT):0;
+  if (pages && !fresh) return 0;
+  if (p->snapshot) {
+    for (U j=0;j<p->snapshotPages;j++) p->space->pt[AP_FILE_PAGE+j]=0;
+    memset(p->snapshot,0,p->snapshotPages*PAGE_BYTES);
+    dropPages(p->snapshot);
+  }
+  p->snapshot=fresh;
+  p->snapshotPages=pages;
+  if (pages) userMap(p->space,AP_FILE_PAGE,fresh,pages,nxBit);
+  return 1;
+}
 static U nativeFileOpen(NativePort *p,ApCall *q) {
-  if (p->handle || !p->snapshot) return AP_BAD;
+  if (p->handle || !p->space) return AP_BAD;
   if (!nativeFileLive(p)) return AP_MISSING;
   if (!++p->nextHandle) ++p->nextHandle;
   q->arg[0]=p->handle=p->nextHandle;
@@ -77,14 +100,17 @@ static U nativeRead(NativePort *p,ApCall *q) {
   if (!nativeFileLive(p)) return AP_STALE;
   U n=p->missing ? 0 : (U)length(files[p->inode]);
   if (n>=CAP) return AP_BAD;
-  memset(p->snapshot,0,CAP);
+  if (!nativeSnapshotSize(p,n+1)) return AP_FULL;
   // AFS also allows tabs and CR. Convert unsupported controls to spaces;
   // the user renderer receives only complete, printable UTF-8 glyphs.
   if (n) {
     memcpy(p->snapshot,files[p->inode],n);
     for (U j=0;j<n;j++)
       if (p->snapshot[j]<32 && p->snapshot[j]!='\n') p->snapshot[j]=' ';
-    if (!nativeText(p->snapshot,n,1)) return AP_BAD;
+    if (!nativeText(p->snapshot,n,1)) {
+      nativeSnapshotSize(p,0);
+      return AP_BAD;
+    }
   }
   q->arg[0]=n;
   return AP_OK;
@@ -125,6 +151,7 @@ static U nativeAppend(NativePort *p,const B *data,U n) {
   }
   return AP_OK;
 }
+static void nativeUsage(ApSnapshot *list);
 static void nativeSnapshot(ApSnapshot *list) {
   memset(list,0,sizeof *list);
   list->free=frameFree;
@@ -142,6 +169,7 @@ static void nativeSnapshot(ApSnapshot *list) {
     while (n && ((B)title[a][n]&192)==128) --n;
     memcpy(d->name,title[a],n);
   }
+  nativeUsage(list);
 }
 
 // The process ID comes from the live slot. File operations check both the
@@ -157,7 +185,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
   U a=q->arg[0],b=q->arg[1],n=q->bytes;
   if (q->op!=AP_APPEND && q->op!=AP_PRESENT && n) return AP_BAD;
   if (q->op==AP_READ || q->op==AP_APPEND || q->op==AP_CLOSE) {
-    if (!a || a!=p->handle || !p->snapshot) return AP_STALE;
+    if (!a || a!=p->handle || !p->space) return AP_STALE;
   } else if (q->op!=AP_WAIT && q->op!=AP_SEND && a) return AP_BAD;
   q->bytes=0;
   q->arg[0]=q->arg[1]=0;
@@ -183,7 +211,7 @@ static U nativeDispatch(NativePort *p,Process *process,ApCall *q) {
     case AP_APPEND: return nativeAppend(p,q->data,n);
     case AP_CLOSE:
       p->handle=0;
-      memset(p->snapshot,0,CAP);
+      nativeSnapshotSize(p,0);
       return AP_OK;
     case AP_TOP:
       nativeSnapshot((ApSnapshot *)q->data);

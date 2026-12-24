@@ -15,31 +15,11 @@ typedef struct {
 _Static_assert(sizeof(Record) == 512, "record");
 _Static_assert(sizeof(State) < (SLOT - 1) * 512, "slot bounds");
 static State saved, staging;
-// Chained CRC-32 (IEEE) for streaming files and the two-part AFS4 index.
-static U crcMore(U previous, const void *data, U n) {
-  static U table[256];
-  if (!table[1]) for (U j = 0; j < 256; j++) {
-    U c = j;
-    for (U k=0; k<8; ++k) c = (c>>1) ^ (0xedb88320u & -(c&1));
-    table[j] = c;
-  }
-  const B *p = data;
-  U c = ~previous;
-  while (n--) c = table[(c ^ *p++) & 255] ^ (c >> 8);
-  return ~c;
-}
-static U checksum(const void *data, U n) { return crcMore(0,data,n); }
+#include "afs_crc.h"
 #ifdef APERTUM_AFS4
 #include "layout4.h"
 static int afs4;
 #endif
-static int same(const void *a, const void *b, U n) {
-  const B *x = a, *y = b;
-  while (n--)
-    if (*x++ != *y++)
-      return 0;
-  return 1;
-}
 #ifndef APERTUM_LIVE
 #include "gpt_volume.h"
 static int ataReady(int data) {

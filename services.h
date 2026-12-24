@@ -71,6 +71,7 @@ static int svcAutosave(int phase) {
     while (i<COUNT && !changed[i]) i++;
     if (i==COUNT) {
       // A signed-in profile has a filtered view. Compare physical indexes.
+      if (sameView()) return 0;
       Index *image=profileImage();
       if (image && same(image,&lastFs,sizeof fs)) return 0;
     }

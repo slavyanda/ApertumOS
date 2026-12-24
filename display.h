@@ -124,32 +124,19 @@ static int displayBootMode(Fn *bs, void *table, int graphics) {
     bs[9](buf[0]);
   return displayInit(bs, table);
 }
-static U nativeColor(U c) {
-  return swapRGB ? ((c >> 16) | (c & 65280) | ((c & 255) << 16)) : c;
-}
+#include "present.h"
 static void presentDisplay(int left, int top, int right, int bottom) {
-#ifdef APERTUM_VM
-  int changed = 0;
-#endif
+  Damage change={right,bottom,left,top};
   for (int j = top; j < bottom; j++) {
 #ifdef APERTUM_VM
     if (!(j&63)) xCollect();
 #endif
-    U *last = presented + j * W, *outRow = video + j * pitch, *row = buf[j];
-    for (int i = left; i < right; i++) {
-      U c = row[i];
-      if (displayValid && last[i] == c)
-        continue;
-      last[i] = c;
-      outRow[i] = nativeColor(c);
-#ifdef APERTUM_VM
-      changed = 1;
-#endif
-    }
+    presentRow(buf[j],presented+j*W,video+j*pitch,j,left,right,displayValid,&change);
   }
   displayValid = 1;
 #ifdef APERTUM_VM
-  if (changed && !svgaUpdate(left, top, right, bottom)) {
+  if (change.left<change.right &&
+      !svgaUpdate(change.left,change.top,change.right,change.bottom)) {
     // Rewrite the frame once so the re-enabled device traces see every pixel.
     presentDisplay(0, 0, W, H);
   }

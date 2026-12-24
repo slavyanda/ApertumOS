@@ -5,6 +5,18 @@ enum { PROFILE_BIT=0x80000000u, PROFILE_TAG=0x31555041, PROFILE_COUNT=4,
        PROFILE_LIMIT=128 };
 static int currentUid, mirrorProfile;
 static int profiled(void) { return fs.profiles.tag==PROFILE_TAG; }
+// Cache the filtered view only after a confirmed commit. An unchanged
+// keyboard/mouse event needs no reconstruction of other users' metadata.
+static Index recordedView;
+static int recordedUid=-1;
+static int sameView(void) {
+  return profiled() && currentUid>=0 && currentUid==recordedUid &&
+         generation==recordedView.gen && same(&fs,&recordedView,sizeof fs);
+}
+static void recordView(void) {
+  recordedUid=profiled()?currentUid:-1;
+  if (recordedUid>=0) memcpy(&recordedView,&fs,sizeof fs);
+}
 static int validLogin(char *s) {
   if (!s[0]) return 0;
   for (int i=0; i<16; i++) {
@@ -107,6 +119,7 @@ static int readIndex(int which);
 static int selectProfile(int uid) {
   if ((U)uid>=PROFILE_COUNT || !mounted || !lastFs.profiles.user[uid].name[0] ||
       readIndex(slot)!=1 || !same(&testFs,&lastFs,sizeof testFs)) return 0;
+  recordedUid=-1;
   memcpy(&fs,&lastFs,sizeof fs);
   currentUid=uid;
   if (uid) {

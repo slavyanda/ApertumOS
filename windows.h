@@ -98,6 +98,13 @@ void window(int id) {
     int start = tailStart(line, cursor, 55), column = 0;
     for (int i = start; i < cursor; i = step(line, i))
       column++;
+#ifdef APERTUM_ASYNC
+    if (streamActive() && !*line) {
+      int end=txt(x+34,y+274,mint,"I/O   ");
+      end=txt(end,y+274,white,num((U)(stream.done*100/stream.length)));
+      txt(end,y+274,muted,"%     Можно вводить команды    Ctrl+C   отменить");
+    } else
+#endif
     txt(x + 20, y + 274, white, clipName(line + start, 60));
     box(x + 20 + 9 * column, y + 274, 2, 18, mint);
     if (scrollRows)

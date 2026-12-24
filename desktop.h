@@ -339,6 +339,8 @@ void command() {
   else
 #endif
   if (eq(line, "usb") || starts((B *)line,"usb ")) usbFiles(line);
+  else if (eq(line,"io") || eq(line,"io status")) streamInfo();
+  else if (eq(line,"io cancel")) streamCancel();
   else if (eq(line, "disks")) {
     if (liveMode) logline("System: Live RAM");
     if (ambiguousVolume) logline("Multiple Apertum disks. Writes blocked.");
@@ -404,12 +406,15 @@ void command() {
     logline("browser [http:// or https:// URL]");
     logline("disks volume sync trash calc paint gallery games Alt+Shift: RU/EN");
     logline("ls  cat  new  files  settings  timer  clear");
-    logline("info input mem video whoami  lock reboot shutdown gui help");
+    logline("info cpu input mem video whoami  lock reboot shutdown gui help");
     logline("tasks  exit  logout  wait (Ctrl+C to cancel)");
 #ifdef APERTUM_INSTALLER
     logline("install    Check or format a SATA or NVMe drive");
 #endif
-    if (afs4) logline("stat NAME | verify NAME | mkfile NAME MiB [byte]");
+    if (afs4) {
+      logline("stat NAME | verify NAME | mkfile NAME MiB [byte]");
+      logline("io status | io cancel | Ctrl+C on empty prompt");
+    }
     logline("mkdir cd pwd touch write append cp mv rm rmdir open");
     logline("pkg search | install | list | info | verify | remove");
     logline("run ID   ps   kill PID   nice PID 1..4");
@@ -427,6 +432,18 @@ void command() {
   else if (eq(line, "whoami")) {
     logline(profiled() ? fs.profiles.user[currentUid].name : "local");
     logline(svcAdmin() ? "Administrator" : "Standard user");
+  } else if (eq(line,"cpu")) {
+    logCount("Enabled in MADT  ",apLayout.available);
+    logCount("CPL3 CPUs        ",userReady()?userApCount+1:0);
+    logCount("AP A1 quanta     ",userApSlices);
+    logCount("AP page faults   ",userApFaults);
+    logCount("AP timeouts      ",userApTimeouts);
+    logCount("BSP sleeps       ",apSleeps);
+    logCount("CPUs online      ",smpOnline);
+    logCount("Failed starts/IPIs ",smpFailed);
+    U jobs=0;
+    for (U j=1;j<smpOnline;j++) jobs+=__atomic_load_n(&apThreads[j].runs,__ATOMIC_RELAXED);
+    logCount("Completed AP jobs ",jobs);
   } else if (eq(line, "isolation")) {
     logline(userReady() ? "A1 ring 3 / CR3 / NX / guard pages OK" : "A1 disabled");
     logCount("Self-test error  ",userTestError);
@@ -452,6 +469,8 @@ void command() {
   } else if (eq(line, "mem")) {
     logline("Native " NATIVE_VERSION " / 4 KiB pages / identity map");
     logCount("Managed pages: ", frameTotal);
+    logCount("Demand faults  ",demandFaults);
+    logCount("Lazy pages     ",demandLive);
     logCount("Free pages: ", frameFree);
     logCount("Page table pages: ", tablePages);
     logCount("Stack KiB: ", STACK_PAGES * 4);
@@ -784,6 +803,7 @@ void key(int k) {
   if (super && k == 38)
     k = 68;
   if (ctrl && k == 46 && a == TERM) {
+    if (!*line && streamActive()) { streamCancel(); return; }
     scrollRows = waiting = cursor = line[0] = 0;
     indexh = -1;
     logline("^C");

@@ -29,27 +29,32 @@ static int a4Valid(Node *t, A4Range *map, L sectors) {
 
 // Search down from the backup GPT. Protect both the committed generation
 // and earlier reservations in this transaction, including on an I/O retry.
-static int a4Reserve(int id, L bytes) {
+static A4Range a4Pinned[2]; // in-flight source and unpublished output
+static int a4Find(int id,L bytes,A4Range *result) {
   if (!mounted || !afs4 || !systemDrive || systemDrive->failed) return 0;
-  if (!bytes) { a4Now[id]=(A4Range){0}; return 1; }
+  if (!bytes) { *result=(A4Range){0}; return 1; }
   L top=a4Top(systemDrive->sectors);
   if (bytes > (top-A4_START)*512) return 0;
   L need=a4Blocks(bytes);
   while (top >= A4_START+need) {
     L base=top-need, next=top;
-    for (int j=0; j<COUNT*2; ++j) {
+    for (int j=0; j<COUNT*2+2; ++j) {
       if (j==id) continue;
-      A4Range r=j<COUNT ? a4Now[j] : a4Last[j-COUNT];
+      A4Range r=j<COUNT ? a4Now[j] : j<COUNT*2 ? a4Last[j-COUNT] : a4Pinned[j-COUNT*2];
       if (r.bytes && r.first < next && r.first+a4Blocks(r.bytes)>base)
         next=r.first;
     }
     if (next==top) {
-      a4Now[id]=(A4Range){base,bytes};
+      *result=(A4Range){base,bytes};
       return 1;
     }
     top=next;
   }
   return 0;
+}
+
+static int a4Reserve(int id,L bytes) {
+  return (U)id<COUNT && a4Find(id,bytes,a4Now+id);
 }
 
 static char *decimal64(L n) {

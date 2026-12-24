@@ -8,6 +8,25 @@ static NativePort nativePorts[NATIVE_SLOTS];
 static U nativeCalls,nativeSwitches,nativeFaults;
 static char *nativeTitles[]={"Личный журнал","Чтение","Монитор процессов"};
 
+// Include private tables, lazy data, native text and read-only snapshots.
+// Shared interpreter, supervisor mappings and shell surfaces are excluded.
+static void nativeUsage(ApSnapshot *list) {
+  list->online=smpOnline;
+  list->protectedCpus=userReady()?userApCount+1:0;
+  list->apQuanta=userApSlices;
+  list->ioPercent=streamActive()?(U)(stream.done*100/stream.length):~0u;
+  U j=0;
+  for (int a=BUILTIN;a<APP_END;a++) if (win[a].active) {
+    if (a<A1_END) list->privatePages[j]=userResident(userSlots[a-BUILTIN]);
+    else {
+      NativeTask *t=nativeTasks+(a-A1_END);
+      list->privatePages[j]=userResident(t->space)+t->imagePages+
+                            nativePorts[a-A1_END].snapshotPages;
+    }
+    j++;
+  }
+}
+
 static int nativeRecipient(int a) {
   const NativePort *p=&nativePorts[a-A1_END];
   return currentUid>=0 && p->uid==(U)currentUid && p->caps==nativeRights(p->kind) &&
@@ -17,11 +36,8 @@ static int nativeRecipient(int a) {
 static void nativeRelease(int a) {
   NativeTask *t=&nativeTasks[a-A1_END];
   NativePort *p=&nativePorts[a-A1_END];
+  if (p->snapshot) nativeSnapshotSize(p,0);
   nativeDrop(t);
-  if (p->snapshot) {
-    memset(p->snapshot,0,CAP);
-    dropPages(p->snapshot);
-  }
   memset(p,0,sizeof *p);
 }
 
@@ -43,11 +59,11 @@ static int nativeLaunch(U kind,int inode) {
     p->missing=inode<0;
     if (p->caps&AP_RIGHT_READ) {
       if (inode>=0) p->serial=nodeSerial[inode];
-      if (!nativeFileLive(p) || !(p->snapshot=newPages(CAP/PAGE_BYTES,1,PAGE_LIMIT))) {
+      if (!nativeFileLive(p)) {
         nativeRelease(a);
         return 0;
       }
-      userMap(t->space,AP_FILE_PAGE,p->snapshot,CAP/PAGE_BYTES,nxBit);
+      p->space=t->space;
       t->regs.dx=userVA(AP_FILE_PAGE);
     }
     Process *process=&proc[a];

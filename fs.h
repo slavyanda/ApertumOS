@@ -109,13 +109,13 @@ static int create(int dir, char *name, int type) {
     }
   return -1;
 }
-#ifdef APERTUM_DESKTOP
+#if defined(APERTUM_DESKTOP) || defined(APERTUM_ASYNC)
 // Reused inode numbers must not retarget a pending paste or Back action.
 // ROOT is a sentinel and gets its own, constant serial.
 static U nodeSerial[COUNT+1];
 #endif
 static void erase(int i) {
-#ifdef APERTUM_DESKTOP
+#if defined(APERTUM_DESKTOP) || defined(APERTUM_ASYNC)
   nodeSerial[i]++;
 #endif
   nodes[i] = (Node){0};
@@ -329,11 +329,18 @@ static int syncVolume() {
     }
   Index *image=&fs;
 #ifdef APERTUM_USER_MODE
+  if (!dirty && !mirrorProfile && profiled() && sameView()) {
+    ioError=0;
+    return 1;
+  }
   image=profileImage();
   if (!image) { ioError=1; return 0; }
   dirty |= mirrorProfile;
 #endif
   if (!dirty && same(image, &lastFs, sizeof fs)) {
+#ifdef APERTUM_USER_MODE
+    recordView();
+#endif
     ioError = 0;
     return 1;
   }
@@ -371,6 +378,7 @@ static int syncVolume() {
     fs.magic=image->magic;
     fs.crc=image->crc;
   }
+  recordView();
 #endif
   memset(changed, 0, COUNT);
   ioError = 0;
@@ -528,6 +536,9 @@ static void fullPath(int d) {
   }
   logline(path);
 }
+#ifdef APERTUM_ASYNC
+#include "afs_jobs.h"
+#endif
 static void fsCmd(char *cmd, char *a, char *b, char *rest) {
   int i = resolve(a);
   char *name;
@@ -537,8 +548,15 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
     L bytes=a4Now[physicalSlot(i)].bytes;
     a4Log("Bytes  ",bytes);
     a4Log("LBA    ",a4Now[physicalSlot(i)].first);
-    if (eq(cmd,"verify"))
+    if (eq(cmd,"verify")) {
+#ifdef APERTUM_ASYNC
+      if (nodes[i].type==A4_STREAM) {
+        if (!streamStart(i,-1,0,bytes,0)) goto fail;
+        return;
+      }
+#endif
       logline(a4Stream(i,-1,bytes,0) ? "CRC OK" : "CRC or read error");
+    }
     return;
   }
   if (eq(cmd,"mkfile")) {
@@ -549,11 +567,15 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
     }
     int d=destination(a,&name);
     if (!afs4 || !mounted || !mib || !directory(d) || d==INBOX || d==APPS) goto fail;
+#ifdef APERTUM_ASYNC
+    if (!streamStart(-1,d,name,mib<<20,*rest)) goto fail;
+#else
     int j=create(d,name,A4_STREAM);
     if (j<0) goto fail;
     if (!a4Stream(-1,j,mib<<20,*rest)) { erase(j); goto fail; }
     listDir();
     logline(syncVolume() ? "OK" : "Write failed");
+#endif
     return;
   }
 #endif
@@ -622,6 +644,12 @@ static void fsCmd(char *cmd, char *a, char *b, char *rest) {
     if (eq(cmd, "cp")) {
       if (nodes[i].type == DIR)
         goto fail;
+#ifdef APERTUM_ASYNC
+      if (nodes[i].type==A4_STREAM) {
+        if (!streamStart(i,d,name,a4Now[physicalSlot(i)].bytes,0)) goto fail;
+        return;
+      }
+#endif
       int j = create(d, name, nodes[i].type);
       if (j < 0)
         goto fail;

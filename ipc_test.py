@@ -1,4 +1,5 @@
 """Install four A1 packages, exercise IPC and observe an isolated fault on AFS3."""
+import argparse
 import json
 import mmap
 from pathlib import Path
@@ -91,7 +92,10 @@ def check(q):
 
 
 if __name__ == '__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cores',type=int,choices=[1,2,4,8],default=1)
+    args=parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
-        with guest(folder, 'ahci', setup(folder)) as q:
+        with guest(folder, 'ahci', setup(folder), cores=args.cores) as q:
             check(q)

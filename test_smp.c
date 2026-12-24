@@ -1,0 +1,219 @@
+// QEMU-only EFI test. Built in a temporary directory by smp_test.py.
+// Worker scheduler with the same APIC and startup path as the desktop.
+typedef unsigned char B;
+typedef unsigned int U;
+typedef unsigned long long L;
+int _fltused;
+void *memset(void *p, int v, L n) {
+  B *b = p;
+  while (n--) *b++ = v;
+  return p;
+}
+void *memcpy(void *p, const void *q, L n) {
+  B *b = p;
+  const B *a = q;
+  while (n--) *b++ = *a++;
+  return p;
+}
+static inline void out(U port, B v) {
+  asm volatile("outb %0,%w1" ::"a"(v), "Nd"(port));
+}
+// Stand in for a framebuffer outside guest RAM. Never dereferenced.
+static U *video = (void *)0x60000000000ULL, pitch = 1, H = 1;
+#include "pages.h"
+#include "paging.h"
+#include "timer.h"
+#define APERTUM_SMP
+typedef L (*Fn)(void *, ...);
+#include "acpi.h"
+#include "smp_boot.h"
+#include "smp.h"
+#include "user_mode.h"
+#include "user_parallel.h"
+
+static void report(const char *s) {
+  while (*s) out(0xe9, *s++);
+}
+static void number(U n) {
+  if (n > 9) number(n / 10);
+  out(0xe9, '0' + n % 10);
+}
+__attribute__((noreturn)) static void finish(U line) {
+  if (line) {
+    report("FAIL line "); number(line);
+    report(" MADT "); number(apLayout.available);
+    report(" low "); number(apLow);
+    report(" online "); number(smpOnline);
+    report(" failures "); number(smpFailed);
+  }
+  report("\n");
+  out(0x501, line ? 0x11 : 0x10);
+  for (;;) asm volatile("cli\n hlt");
+}
+#define CHECK(test) do { if (!(test)) finish(__LINE__); } while (0)
+
+typedef struct {
+  U id, next, seen;
+} Work;
+static volatile U joined,release;
+static void waitGroup(void *arg) {
+  Work *w=arg;
+  w->id=apIdentity();
+  __atomic_fetch_add(&joined,1,__ATOMIC_RELEASE);
+  while (!__atomic_load_n(&release,__ATOMIC_ACQUIRE)) asm volatile("pause");
+  w->seen=1;
+}
+static U compute(U n) {
+  U v=n;
+  for (int i=0;i<4000;i++) v=v*1664525u+1013904223u;
+  return v;
+}
+static void run(void *arg) {
+  Work *w=arg;
+  w->seen=compute(w->next);
+}
+
+static void parallel(void) {
+  userParallelInit();
+  CHECK(userApCount==smpOnline-1);
+  U start=frameFree;
+  struct { Package package; Ins code[4]; } p = {
+    .package={.size=sizeof p,.count=4},
+    .code={{20,1,0,0,0},{8,1,0,0,1},{19,1,0,0,0},{9,0,0,0,0}}
+  };
+  A1Exchange q[USER_SLOTS]={0};
+  int result[USER_SLOTS]={0};
+  for (U i=0;i<USER_SLOTS;i++) {
+    p.code[1].k=i+1;
+    CHECK(userLoad(i,&p,sizeof p));
+    q[i].budget=1024;
+  }
+  L begin=ticks;
+  for (U pass=1;pass<=256;pass++) {
+    userRunGroup(15,q,result);
+    for (U i=0;i<USER_SLOTS;i++) {
+      CHECK(!result[i] && q[i].used==1024 && q[i].status==A1_MORE);
+      CHECK(q[i].reg[1]==pass*(i+1)*256);
+      CHECK(*(U *)userBacking(userSlots[i],UV_RAM)==q[i].reg[1]);
+      for (U j=0;j<i;j++)
+        CHECK(userBacking(userSlots[i],UV_RAM)!=userBacking(userSlots[j],UV_RAM));
+    }
+  }
+  L duration=ticks-begin;
+  report("A1 batch calls 1024 instructions 1048576 PIT ticks "); number(duration); report("\n");
+  U workers=userApCount<3?userApCount:3;
+  CHECK(userApSlices==workers*256 && userApFaults==workers);
+  report("CPL3 CPUs "); number(userApCount+1);
+  report(" AP quanta "); number(userApSlices);
+  report(" remote first touches "); number(userApFaults); report("\n");
+  for (U i=0;i<USER_SLOTS;i++) userReset(i);
+  CHECK(!demandLive && start==frameFree);
+  // A local timer must preempt even if the worker has no more data faults.
+  // Simultaneously exercise a denied port I/O, a write to the read-only
+  // package and a successful private update on the BSP.
+  B *text=newPages(3,1,PAGE_LIMIT);
+  CHECK(text);
+  B *second=text+PAGE_BYTES,*third=second+PAGE_BYTES;
+  text[0]=0xeb; text[1]=0xfe;
+  second[0]=0xe4; second[1]=0x80; second[2]=0xc3;
+  third[0]=0x41; third[1]=0xc6; third[2]=0; third[3]=0; third[4]=0xc3;
+  for (int i=0;i<3;i++) {
+    userSlots[i]=userCreate(text+i*PAGE_BYTES,1);
+    CHECK(userSlots[i]);
+  }
+  CHECK(userLoad(3,&p,sizeof p));
+  userRunGroup(15,q,result);
+  CHECK(result[0]==32 && result[1]==13 && result[2]==14 && !result[3]);
+  CHECK(!userSlots[0] && !userSlots[1] && !userSlots[2] && userSlots[3]);
+  CHECK(q[3].reg[1]==1024 && userApTimeouts==(smpOnline>1));
+  CHECK(dropPages(text));
+  userReset(3);
+  CHECK(!demandLive && start==frameFree && !userSavedStack && !nativeActive);
+  for (U i=1;i<smpOnline;i++) {
+    UserCpu *c=userWorkers+i-1;
+    CHECK(!c->savedStack && !c->active && c->anchor==c);
+  }
+  CHECK(memoryCheck());
+  report("PASS private CR3, AP TSS, guards, timer deadline, cleanup\n");
+}
+
+static void kernel(void) {
+  timer_init();
+  userInit();
+  CHECK(userSelfTest());
+  report("MADT "); number(apLayout.available); report(" low "); number(apLow); report("\n");
+  smpStart();
+  CHECK(memoryCheck());
+  CHECK(smpOnline==EXPECTED && !smpFailed);
+  CHECK(!smpCollect(0) && !smpCollect(smpOnline));
+  if (smpOnline==1) {
+    CHECK(!smpSubmit(run,0));
+    parallel();
+    report("PASS SMP 1 single-core fallback");
+    finish(0);
+  }
+  Work work[SMP_LIMIT]={0};
+  U tickets[SMP_LIMIT]={0},free=frameFree;
+  for (U j=1;j<smpOnline;j++) {
+    tickets[j]=smpSubmit(waitGroup,work+j);
+    CHECK(tickets[j]==j);
+  }
+  CHECK(!smpSubmit(waitGroup,work));
+  L start=ticks;
+  while (__atomic_load_n(&joined,__ATOMIC_ACQUIRE)!=smpOnline-1) {
+    CHECK(ticks-start<400);
+    asm volatile("pause");
+  }
+  __atomic_store_n(&release,1,__ATOMIC_RELEASE);
+  for (U j=1;j<smpOnline;j++) {
+    smpJoin(tickets[j]);
+    CHECK(work[j].seen==1 && work[j].id==apThreads[j].id && work[j].id!=apIdentity());
+    CHECK(!smpCollect(tickets[j]));
+    CHECK(!*pageEntry(apThreads[j].stack,0));
+    for (U k=1;k<j;k++) CHECK(work[j].id!=work[k].id);
+  }
+  for (U pass=0;pass<128;pass++) {
+    for (U j=1;j<smpOnline;j++) {
+      work[j]=(Work){.next=pass*100+j};
+      tickets[j]=smpSubmit(run,work+j);
+      CHECK(tickets[j]==j);
+    }
+    for (U j=smpOnline-1;j;j--) {
+      smpJoin(tickets[j]);
+      CHECK(work[j].seen==compute(work[j].next));
+    }
+  }
+  CHECK(frameFree==free && memoryCheck());
+  report("BSP wait enabled "); number(apCanWake);
+  report(" sleeps "); number(apSleeps); report(" signals "); number(__atomic_load_n(&apSignals,__ATOMIC_RELAXED));
+  report("\n");
+  CHECK(!apWaiting);
+  if (apCanWake) CHECK(apSleeps && __atomic_load_n(&apSignals,__ATOMIC_RELAXED));
+  for (U j=1;j<smpOnline;j++) {
+    CHECK(apThreads[j].runs==129);
+    report("APIC "); number(apThreads[j].id);
+    report(" jobs "); number(apThreads[j].runs); report("\n");
+  }
+  parallel();
+  report("PASS SMP "); number(smpOnline); report(" AP startup, simultaneous dispatch, IPI, HLT, teardown");
+  finish(0);
+}
+
+static B map[512*1024] __attribute__((aligned(8)));
+L boot(void *image, void *table) {
+  Fn *bs = *(Fn **)((B *)table + 96);
+  powerInit(table);
+  apReserve(bs);
+  for (int i = 0; i < 4; i++) {
+    L len = sizeof map, key, step;
+    U ver;
+    CHECK(!bs[7](&len, map, &key, &step, &ver));
+    if (!bs[29](image, key)) {
+      asm volatile("cli");
+      CHECK(memoryInit(map, len, step));
+      enterKernel((L)kernelRoot, stackBase + (STACK_PAGES+1)*PAGE_BYTES,
+                  &gdtr, kernel);
+    }
+  }
+  finish(__LINE__);
+}

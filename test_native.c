@@ -94,14 +94,14 @@ static void testTasks(void) {
   CHECK(nativeResume(&b,10)==0);
   for (int i=0;i<200 && trap==NATIVE_QUANTUM;i++) trap=nativeResume(&a,5);
   CHECK(trap==NATIVE_CALL && qa[0]==22 && a.calls==2 && a.preemptions);
-  CHECK(((U *)a.space->ram)[0]==22 && ((U *)b.space->ram)[0]==101);
+  CHECK(*(U *)userBacking(a.space,UV_RAM)==22 && *(U *)userBacking(b.space,UV_RAM)==101);
   CHECK(nativeResume(&a,10)==0 && !nativeActive && !userSavedStack);
   nativeDrop(&a);
   nativeDrop(&b);
   for (U error=1;error<=4;error++) {
     CHECK(nativeStart(&a,image));
     qa=(U *)a.space->data;
-    CHECK(!qa[0] && !((U *)a.space->ram)[0]);
+    CHECK(!qa[0] && !userBacking(a.space,UV_RAM));
     CHECK(nativeResume(&a,10)==NATIVE_CALL);
     qa[3]=error;
     CHECK(nativeResume(&a,10)==NATIVE_CALL);

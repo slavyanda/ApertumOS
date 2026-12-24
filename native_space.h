@@ -4,7 +4,7 @@ typedef struct {
   NativeRegs regs;
   UserSpace *space;
   B *image;
-  U bytes, calls, preemptions;
+  U bytes, calls, preemptions, imagePages;
 } NativeTask;
 typedef struct { const B *data; L size; } NativeImage;
 
@@ -37,7 +37,7 @@ static int nativeStart(NativeTask *t,NativeImage bin) {
   *t=(NativeTask){
     .regs={.ip=userVA(UV_CODE), .sp=userVA(UV_STACK+USER_STACK)-8,
            .di=userVA(UV_DATA), .si=userVA(UV_RAM), .dx=userVA(UV_PACKAGE)},
-    .space=s,.image=text,.bytes=code
+    .space=s,.image=text,.bytes=code,.imagePages=rx+ro
   };
   return 1;
 }
@@ -50,11 +50,7 @@ static int nativeResume(NativeTask *t,U budget) {
       t->regs.ip-userVA(UV_CODE)>=t->bytes ||
       t->regs.sp<userVA(UV_STACK) || t->regs.sp>=userVA(UV_STACK+USER_STACK))
     return USER_DENIED;
-  memcpy(t->space->root,kernelRoot,256*sizeof(L));
-  nativeActive=&t->regs;
-  userBudget=budget;
-  int trap=userEnter((L)t->space->root,0,0,0);
-  nativeActive=0;
+  int trap=userResume(t->space,&t->regs,budget);
   if (trap==NATIVE_CALL) ++t->calls;
   if (trap==NATIVE_QUANTUM) {
     ++t->preemptions;

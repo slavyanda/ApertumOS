@@ -1,12 +1,12 @@
-// Saved outside the user page tables. SYSV integer ABI, one active BSP
-// transition at a time. No user pointer is used as a kernel destination.
+// Saved outside the user page tables. SYSV integer ABI, one active
+// transition per CPU. No user pointer is used as a kernel destination.
 typedef struct {
   L ax, bx, cx, dx, si, di, bp, r8, r9, r10, r11, r12, r13, r14, r15;
   L ip, sp, flags;
 } NativeRegs;
 _Static_assert(sizeof(NativeRegs)==144, "CPL3 register ABI");
 enum { NATIVE_CALL=129, NATIVE_QUANTUM=32, NATIVE_CONST=20 };
-static NativeRegs *volatile nativeActive __attribute__((used));
+
 
 // userEnter has already saved the kernel stack and installed the new CR3.
 // Allow only arithmetic flags and DF across preemption. The kernel forces
@@ -14,7 +14,7 @@ static NativeRegs *volatile nativeActive __attribute__((used));
 __attribute__((naked,used))
 static void nativeRestore(void) {
   asm volatile(
-    "movq nativeActive(%rip),%rax\n"
+    "movq (%rdx),%rax\n"
     "pushq $0x23\n pushq 128(%rax)\n movq 136(%rax),%rcx\n"
     "andl $0xcd5,%ecx\n orl $0x202,%ecx\n pushq %rcx\n"
     "pushq $0x1b\n pushq 120(%rax)\n"
@@ -32,8 +32,8 @@ __attribute__((naked,used))
 static void nativeSuspend(void) {
   asm volatile(
     "cld\n cmpw $0x1b,24(%rsp)\n jne fault\n"
-    "cmpq $0,nativeActive(%rip)\n je userLeave\n"
-    "pushq %rax\n movq nativeActive(%rip),%rax\n"
+    // After saving RAX the CPU-private link lies 64 bytes above RSP.
+    "pushq %rax\n movq 64(%rsp),%rax\n movq (%rax),%rax\n testq %rax,%rax\n jz fault\n"
     "movq %rbx,8(%rax)\n movq %rcx,16(%rax)\n movq %rdx,24(%rax)\n"
     "movq %rsi,32(%rax)\n movq %rdi,40(%rax)\n movq %rbp,48(%rax)\n"
     "movq %r8,56(%rax)\n movq %r9,64(%rax)\n movq %r10,72(%rax)\n"

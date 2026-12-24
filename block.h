@@ -1,6 +1,7 @@
 // One outstanding request per device. A write is complete only after flush.
 // Drivers own their bounce buffers, so incomplete DMA never targets a caller's
-// stack or AFS data. The main thread alone calls the block layer.
+// stack or AFS data. The boot processor owns drives and serializes
+// requests with a possible in-flight transfer on an AHCI or NVMe worker.
 enum { BLOCK_READ, BLOCK_WRITE, BLOCK_FLUSH, DRIVE_LIMIT = 24 };
 typedef int (*DiskRequest)(void *, U, L, U, B *);
 typedef struct {
@@ -39,7 +40,7 @@ static void driveRemove(Drive *d) {
   } else memset(d, 0, sizeof *d);
 }
 
-static int blockIO(Drive *d, L lba, U count, void *data, int write) {
+static int blockRaw(Drive *d, L lba, U count, void *data, int write, int durable) {
   if (!d || d->failed || !d->request || !data || !count ||
       lba >= d->sectors || count > d->sectors - lba) return 0;
   B *bytes = data;
@@ -53,7 +54,7 @@ static int blockIO(Drive *d, L lba, U count, void *data, int write) {
     bytes += (L)n * 512;
     count -= n;
   }
-  if (write) {
+  if (write && durable) {
     if (!d->request(d->context, BLOCK_FLUSH, 0, 0, 0)) goto failed;
     d->flushes++;
   }
@@ -61,4 +62,14 @@ static int blockIO(Drive *d, L lba, U count, void *data, int write) {
 failed:
   d->failed = 1;
   return 0;
+}
+
+#ifdef APERTUM_ASYNC
+static void blockBarrier(void);
+#endif
+static int blockIO(Drive *d,L lba,U count,void *data,int write) {
+#ifdef APERTUM_ASYNC
+  blockBarrier();
+#endif
+  return blockRaw(d,lba,count,data,write,1);
 }

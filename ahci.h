@@ -1,6 +1,6 @@
 // AHCI 1.x. One command slot, one contiguous PRD, SATA disks only.
 // Page 0 holds the list (0), receive FIS area (1024) and table (2048).
-enum { AHCI_LIMIT = 8, AHCI_SECTORS = 64 };
+enum { AHCI_LIMIT = 8, AHCI_SECTORS = 256 };
 typedef struct { volatile U *regs; B *area; } AhciPort;
 static AhciPort ahciPorts[AHCI_LIMIT];
 static U ahciCount;
@@ -50,6 +50,7 @@ static int ahciRun(AhciPort *a, U command, L lba, U count) {
 static int ahciIO(void *context, U op, L lba, U count, B *data) {
   AhciPort *a = context;
   if (op == BLOCK_FLUSH) return ahciRun(a, 0xea, 0, 0);
+  if ((op!=BLOCK_READ && op!=BLOCK_WRITE) || !data || !count || count>AHCI_SECTORS) return 0;
   B *bounce = a->area + PAGE_BYTES;
   if (op == BLOCK_WRITE) memcpy(bounce, data, count * 512);
   if (!ahciRun(a, op == BLOCK_WRITE ? 0x35 : 0x25, lba, count)) return 0;

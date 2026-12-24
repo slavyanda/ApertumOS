@@ -19,15 +19,19 @@ void start(ApCall *q,ApView *view) {
     number(r,(list->total-list->free)/256);
     add(r," из ");
     number(r,list->total/256);
-    add(r," МиБ занято в пуле");
-    add(line(view,1,AP_COLOR_DIM),"PID     Режим      Состояние     Шаги       Программа");
+    add(r," МиБ    CPU    ");
+    number(r,list->online);
+    add(r,"    CPL3    ");
+    number(r,list->protectedCpus);
+    add(line(view,1,AP_COLOR_DIM),"PID     Режим      Состояние   КиБ    Шаги       Программа");
     for (ApWord i=0;i<list->count && i<8;++i) {
       const ApProcess *p=&list->tasks[i];
       r=line(view,2+i,p->state==3?AP_COLOR_ALERT:AP_COLOR_TEXT);
       number(r,p->pid);
       pad(r,8); add(r,p->native?"CPL3 C":"CPL3 A1");
       pad(r,19); add(r,p->state==3?"FAULT":p->state==2?"PAUSED":p->state==1?"WAIT":"READY");
-      pad(r,33); number(r,p->steps); pad(r,44); add(r,p->name);
+      pad(r,31); number(r,list->privatePages[i]*4);
+      pad(r,38); number(r,p->steps); pad(r,49); add(r,p->name);
     }
     r=line(view,10,AP_COLOR_DIM);
     if (sender) {
@@ -37,7 +41,14 @@ void start(ApCall *q,ApView *view) {
       number(r,word);
       add(r,delivered?"    Echo OK":"    Echo failed");
     } else add(r,"IPC     Отправьте слово на мой PID для проверки связи");
-    add(line(view,11,AP_COLOR_DIM),"Шаги   команды A1 или вызовы C     Пробел   обновить");
+    r=line(view,11,AP_COLOR_DIM);
+    add(r,"Кванты A1 на других ядрах    ");
+    number(r,list->apQuanta);
+    if (list->ioPercent<=100) {
+      add(r,"    I/O    ");
+      number(r,list->ioPercent);
+      add(r,"%");
+    } else add(r,"    Пробел   обновить");
     show(q,view);
     waitFor(q,50);
   }

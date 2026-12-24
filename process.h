@@ -229,7 +229,13 @@ static void processWindow(int a, int x, int y) {
   Process *p = proc + a;
   int u = txt(x, y, mint, "PID ");
   u = txt(u, y, mint, num(p->pid));
-  txt(u, y, muted, "    A1    /    64 KiB    /    isolated");
+#ifdef APERTUM_USER_MODE
+  u=txt(u,y,muted,"    A1    /    CPL3    /    ");
+  u=txt(u,y,muted,num(userResident(userSlots[a-BUILTIN])*4));
+  txt(u,y,muted," КиБ");
+#else
+  txt(u,y,muted,"    A1    /    64 KiB");
+#endif
   for (int j = 0; j < 6; j++) {
     int v = y + 48 + j * 43;
     if (p->bar[j]) {

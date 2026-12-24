@@ -83,7 +83,9 @@ static inline U pciRead(U addr) {
   return in32(0xcfc);
 }
 
+#define APERTUM_SMP
 #include "acpi.h"
+#include "smp_boot.h"
 #ifdef APERTUM_SETUP
 typedef void (*Reset)(U, L, L, void *);
 static Reset resetSystem;
@@ -109,6 +111,7 @@ L boot(void *image, void *table) {
 
   if (!vmBootGraphics(table, bs))
     return 3;
+  if (!safeBoot) apReserve(bs);
   for (int k = 0; k < 4; k++) {
     L len = sizeof map, key, step;
     U ver;
@@ -144,12 +147,19 @@ void machinePower(int off) {
 int clamp(int, int, int);
 #include "virtio_input.h"
 #include "timer.h"
+#include "smp.h"
 #define APERTUM_USER_MODE
 #include "user_mode.h"
+#define APERTUM_PARALLEL
+#include "user_parallel.h"
 #define APERTUM_NATIVE
 #include "native_space.h"
+#define APERTUM_ASYNC
 #include "block.h"
 #include "disk_pci.h"
+static int streamCanOffload(Drive *d) {
+  return smpOnline>1 && (d->request==ahciIO || d->request==nvIO);
+}
 #include "xhci.h"
 #include "desktop.h"
 #include "xhci_hid.h"
@@ -184,6 +194,8 @@ static void kernel() {
   timer_init();
   userInit();
   userSelfTest();
+  smpStart();
+  userParallelInit();
   xInit();
   if (xh.running) xPorts();
   storagePCI();
@@ -234,6 +246,7 @@ static void kernel() {
     }
     if (xPoll(psButtons | viButtons)) commit = dirty = 1;
     dirty |= fileScrollTick();
+    dirty |= streamTick();
     if (repeatDelete()) commit = dirty = 1;
 #ifdef APERTUM_INSTALLER
     dirty |= ssdTick();
@@ -276,6 +289,12 @@ static void kernel() {
 #ifdef APERTUM_INSTALLER
     if (ssdStage==SSD_SCAN || ssdStage==SSD_WRITE) continue;
 #endif
+    if (streamActive()) {
+      // Local pieces are already complete. An AP wakes the BSP on
+      // completion, and timer IRQs keep the desktop responsive meanwhile.
+      if (streamTicket) smpWait(streamTicket);
+      continue;
+    }
     if (ticks > 3)
       asm volatile("hlt");
     else

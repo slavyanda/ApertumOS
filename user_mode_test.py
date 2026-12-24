@@ -33,10 +33,10 @@ def build(directory, bench=False):
     (directory / 'test.img').write_bytes(make_image({'EFI/BOOT/BOOTX64.EFI': efi}))
 
 
-def boot(directory, cpu, expected, bench=False):
+def boot(directory, cpu, expected, bench=False, smp=1):
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF')).resolve()
     cmd = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-cpu', cpu,
-           '-m', '256', '-display', 'none', '-net', 'none', '-vga', 'std',
+           '-smp', str(smp), '-m', '256', '-display', 'none', '-net', 'none', '-vga', 'std',
            '-no-reboot', '-debugcon', 'file:debug.log',
            '-device', 'isa-debug-exit,iobase=0x501,iosize=0x1',
            '-drive', f'if=pflash,readonly=on,format=raw,file={ovmf}/OVMF_CODE_4M.fd',
