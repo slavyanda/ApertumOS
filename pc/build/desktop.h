@@ -256,6 +256,8 @@ void logline(char *s) {
   } while (*s);
 }
 static void closeApp(int a);
+// The firmware preview has no APT1 editor with a pending close handshake.
+static void requestClose(int a) { closeApp(a); }
 #include "volume.h"
 
 #define APERTUM_DESKTOP

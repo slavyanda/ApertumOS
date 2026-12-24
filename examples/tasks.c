@@ -2,6 +2,7 @@
 // Two windows can update the same list. A stale revision must be reloaded
 // before another save, and a draft survives the reload.
 #include "app.h"
+#include "state_save.h"
 enum { FORMAT=0x314b5354, LIMIT=40, GLYPHS=45 };
 typedef struct { ApWord done; char text[92]; } Item;
 typedef struct { ApWord format,count; Item item[LIMIT]; } List;
@@ -55,8 +56,7 @@ static ApWord refresh(ApCall *q,Model *m) {
 }
 static ApWord save(ApCall *q,Model *m,ApWord selected) {
   ApWord bytes=itemBytes(m->next.count);
-  moveBytes(q->data,&m->next,bytes);
-  ApWord result=call(q,AP_STATE_SAVE,bytes,m->revision,0);
+  ApWord result=saveState(q,&m->next,bytes,m->revision);
   if (result==AP_STALE) return refresh(q,m)==AP_OK?AP_STALE:AP_IO;
   if (result==AP_OK) {
     m->revision=q->arg[0];

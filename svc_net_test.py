@@ -174,10 +174,13 @@ def check(q, events, adapter):
     q.request('quit')
 
 
-def run(folder,adapter):
+def run(folder,adapter,*,source=None,cores=1,scenario=check):
     disk = folder/'network.raw'
-    shutil.copyfile('reference.raw', disk)
-    assert disk.stat().st_size == 268435456
+    if source is not None and (not source.is_file() or source.is_symlink()):
+        raise ValueError('Use a regular image for the installed guest')
+    shutil.copyfile(source or 'reference.raw', disk)
+    if source is None:
+        assert disk.stat().st_size == 268435456
     ovmf = Path(os.environ.get('OVMF', '/usr/share/OVMF'))
     nic, dev = socket.socketpair()
     lan, uplink = socket.socketpair()
@@ -185,7 +188,7 @@ def run(folder,adapter):
     events = []
     # Hub 1 deliberately joins two backends (QEMU warns about no NIC on
     # this hub). The NIC is on the other side of the private socket relay.
-    cmd = ['qemu-system-x86_64', '-machine', 'q35,i8042=off', '-cpu', 'max', '-m', '1536',
+    cmd = ['qemu-system-x86_64', '-machine', 'q35,i8042=off', '-cpu', 'max', '-smp', str(cores), '-m', '1536',
            '-vga', 'std', '-display', 'none',
            '-drive', f'if=pflash,readonly=on,format=raw,file={ovmf}/OVMF_CODE_4M.fd',
            '-drive', f'if=pflash,snapshot=on,format=raw,file={ovmf}/OVMF_VARS_4M.fd',
@@ -212,7 +215,7 @@ def run(folder,adapter):
         try:
             q = Monitor(console, folder)
             try:
-                check(q, events, adapter)
+                scenario(q, events, adapter)
             except Exception:
                 print(events, flush=True)
                 if process.poll() is None:
